@@ -1,27 +1,28 @@
-// Code hooks in gc.exe. gc.exe has no relocations, so its functions sit at fixed addresses
-// (docs/PATHFINDING.md). A hook overwrites the first instructions of a game function with a jump to
-// the hook, and copies them into a trampoline that runs them and jumps back to the rest of the
-// function, so the hook can still call the original:
+// Function hooks by code patching in memory. The first bytes of a game function become a jump to
+// the hook, and a trampoline runs those bytes, then jumps back into the function:
 //
-//   game function:  jmp hook | nop ... | rest of the function
-//   trampoline:     first instructions of the function | jmp rest of the function
+//   game function:  [jmp hook][nop...][rest of the function]
+//                                     ^
+//   trampoline:     [stolen bytes][jmp]
 //
-// The copied instructions must not depend on their address (no relative jumps or calls), and
-// `stolen_length` must end on an instruction boundary; the caller checks both in a disassembly.
+// gc.exe has no relocations, so its functions are always at the addresses found in the game file.
 #include <stdint.h>
 #include <string.h>
 #include <windows.h>
 
 #include "mod.h"
 
-#define JUMP_OPCODE 0xe9                  // x86 jump with a 32-bit offset from the next instruction
-#define JUMP_SIZE 5                       // size of that jump
-#define NOP_OPCODE 0x90                   // x86 instruction that does nothing
-#define MAX_STOLEN_BYTES 16               // most instruction bytes that a hook moves
+// x86 `jmp rel32`: opcode, then a 4-byte offset from the end of the jump.
+#define JUMP_OPCODE 0xe9
+#define JUMP_SIZE 5
+#define NOP_OPCODE 0x90
+// Most instruction bytes that one hook may move; it also sizes the trampoline. TODO: confirm why
+// 16 was chosen.
+#define MAX_STOLEN_BYTES 16
 #define TRAMPOLINE_BYTES (MAX_STOLEN_BYTES + JUMP_SIZE)
 
 
-// `write_jump` writes a jump to `target` at `code`.
+// `write_jump` writes a 5-byte relative jump to `target` at `code`.
 static void write_jump(uint8_t *code, const void *target) {
     uintptr_t next_instruction = (uintptr_t)&code[JUMP_SIZE];
     int32_t offset = (int32_t)((uintptr_t)target - next_instruction);
@@ -30,11 +31,16 @@ static void write_jump(uint8_t *code, const void *target) {
 }
 
 
-// `install_hook` builds the trampoline, then patches the game function to jump to `hook`.
+// `install_hook` redirects the function at `address` to `hook` and returns a trampoline that
+// runs the original function, or NULL on failure. `stolen_length` must cover whole instructions,
+// at least the 5 bytes of the jump; `remove_hook()` frees the trampoline.
 void *install_hook(uintptr_t address, int stolen_length, const void *hook) {
     if (stolen_length < JUMP_SIZE || stolen_length > MAX_STOLEN_BYTES)
         return NULL;
     uint8_t *function_code = (uint8_t *)address;
+
+    // The stolen bytes run unchanged at the trampoline address. A relative jump or call among
+    // them would therefore reach a wrong address.
     DWORD allocation_type = MEM_COMMIT | MEM_RESERVE;
     uint8_t *trampoline = VirtualAlloc(NULL, TRAMPOLINE_BYTES, allocation_type,
                                        PAGE_EXECUTE_READWRITE);
@@ -43,7 +49,8 @@ void *install_hook(uintptr_t address, int stolen_length, const void *hook) {
     memcpy(trampoline, function_code, (size_t)stolen_length);
     write_jump(&trampoline[stolen_length], &function_code[stolen_length]);
 
-    // The code pages of gc.exe are read-only, so the patch opens them for writing first.
+    // The game code is read-only and executable. The NOPs fill the rest of the last stolen
+    // instruction, which would otherwise hold cut instruction bytes.
     DWORD old_protection;
     if (!VirtualProtect(function_code, (SIZE_T)stolen_length, PAGE_EXECUTE_READWRITE,
                         &old_protection))
@@ -56,7 +63,9 @@ void *install_hook(uintptr_t address, int stolen_length, const void *hook) {
 }
 
 
-// `remove_hook` copies the first instructions back from the trampoline, then frees it.
+// `remove_hook` restores the function at `address` from the stolen bytes at the trampoline
+// start, then frees the trampoline. The caller must make sure that no thread runs the hook or
+// the trampoline at that moment.
 bool remove_hook(uintptr_t address, void *trampoline, int stolen_length) {
     uint8_t *function_code = (uint8_t *)address;
     DWORD old_protection;

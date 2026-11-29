@@ -12,7 +12,7 @@
 //   point that moves along the route at the speed of the squad, and the formation is built around
 //   it. Each member has a slot, a point that moves with the anchor. Each member drives along its
 //   own lane, the path of its slot beside the route.
-// - The ORCA avoidance (optimal reciprocal collision avoidance) is the code of formation following
+// - The ORCA avoidance (optimal reciprocal collision avoidance) is the formation-following step
 //   that changes the speed or direction of a unit so that it does not touch other units.
 // - The final parking position of a unit is where it stops at the destination.
 //
@@ -39,7 +39,7 @@ const FACTION_SEPARATOR = ":";
 
 // These values control the playback time.
 const MILLISECONDS_PER_SECOND = 1000;
-const SCRUB_STEPS = 1000; // This matches the max attribute of the #scrub slider.
+const SCRUB_STEPS = 1000; // This matches the `max` attribute of the `#scrub` slider.
 const END_TOLERANCE_SECONDS = 0.01; // A press of play this close to the end starts again at 0.
 const ARROW_KEY_STEP_SECONDS = 1;
 
@@ -176,7 +176,7 @@ function setPlaying(shouldPlay) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// `advancePlayback` makes one playback step. requestAnimationFrame calls it with the time
+// `advancePlayback` makes one playback step. `requestAnimationFrame` calls it with the time
 // `nowMilliseconds`. It moves the moment on by the real time since the last step times the
 // playback speed, and it stops the playback at the end of the run.
 // ------------------------------------------------------------------------------------------------
@@ -210,7 +210,7 @@ function initialize() {
   readColors();
 
   // Make the faction tabs, the scenario tabs and the mode buttons change the page address. The
-  // hashchange handler below then shows the run.
+  // `hashchange` handler below then shows the run.
   const buildHash = (name, modeName, faction) => {
     const runHash = modeName === DEFAULT_MODE ? name : name + "-" + modeName;
     if (faction === FACTIONS[0].name)
@@ -313,8 +313,8 @@ function initialize() {
 
   // Show the named run when the page address changes. Rebuild the map when the window size or the
   // color theme changes. A resize waits for the next animation frame, so that a burst of resize
-  // events causes one rebuild. The theme follows the system theme and the data-theme attribute of
-  // the root element.
+  // events causes one rebuild. The theme follows the system theme and the `data-theme` attribute
+  // of the root element.
   window.addEventListener("hashchange", () => showAddress(readHash()));
   let pendingFrameId = 0;
   window.addEventListener("resize", () => {

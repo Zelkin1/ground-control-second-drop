@@ -1,118 +1,131 @@
-// Calls into the code of the real gc.exe (docs/PATHFINDING.md): the passability grid, the base game
-// path search, the zero-width ray and the formation layout of the game (game.c). The simulator
-// maps gc.exe into its own memory with `gc_load` (game_image.c), which must run before every other
-// function; the game mod runs inside gc.exe and needs no `gc_load`.
-//
-// The grid has `GC_GRID_SIZE` x `GC_GRID_SIZE` cells of `GC_CELL_METERS`, with cell (0, 0) at the
-// map origin. A cell value goes from 0 to 3, and a cell blocks a unit when its value is larger
-// than the terrain class of the unit. The cell functions of this file read and write the grid of
-// the calling thread (see `gc_use_grid`), but the path search and the ray of the game always read
-// the grid of the path finder.
 #ifndef GAME_H
 #define GAME_H
+
+// Access to the game's terrain grid and to the game functions for path search, ray casts, and
+// formation layout. These functions use `gc.exe` code and data at fixed addresses. They work
+// inside the game, and in the simulator after `gc_load()` has mapped `gc.exe` into its process.
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#define GC_CELL_METERS 6.25f                                   // side of a grid cell
-#define GC_GRID_SIZE 1024                                      // cells on each side of the grid
-#define GC_GRID_BYTES (GC_GRID_SIZE * GC_GRID_SIZE / 4)        // grid size, 4 cells per byte
-#define GC_CELL_VALUE_MASK 3                                   // bits of one cell value
-#define GC_CELL_CLIFF 3                                        // value that blocks every unit
-#define GC_CELL_OUTSIDE 4                                      // value of a point off the map
-#define GC_CELL_Y_SHIFT 10                                     // shift of `cell_y` in a cell index
-#define GC_CELL_X_MASK 0x3ff                                   // bits of `cell_x` in a cell index
-#define GC_SEARCH_FORWARD true                                 // forward search
-#define GC_SEARCH_BACKWARD false                               // backward search
-#define GC_RAY_CLEAR (-1)                                      // ray result without blocking cell
-#define GC_RAY_STEP_ALONG_Y 0                                  // last ray step crossed a y side
+// The terrain grid has 1024 x 1024 square cells. Each cell holds a 2-bit terrain value, and the
+// rows are stored by increasing y, 4 cells per byte. A unit can enter a cell whose value is at
+// most its terrain class.
+#define GC_CELL_METERS 6.25f        // cell side length
+#define GC_GRID_SIZE 1024           // cells per row and per column
+#define GC_CELLS_PER_BYTE 4
+#define GC_BITS_PER_CELL 2
+#define GC_GRID_ROW_BYTES (GC_GRID_SIZE / GC_CELLS_PER_BYTE)
+#define GC_GRID_BYTES (GC_GRID_SIZE * GC_GRID_ROW_BYTES)
+#define GC_CELL_VALUE_MASK 3
+#define GC_CELL_CLIFF 3             // highest terrain value
+#define GC_CELL_OUTSIDE 4           // never stored; returned for points off the map
+// Terrain class of aircraft. It is above every cell value; aircraft can therefore enter any cell.
+#define GC_AIRCRAFT_TERRAIN_CLASS 4
 
-#define GC_REQUEST_SIZE 0x40                                   // size of a PathRequest of the game
-#define GC_OPERATOR_NEW 0x5e89be                               // `operator new` of the game
-#define GC_OPERATOR_DELETE 0x5e89e7                            // `operator delete` of the game
+// A cell index packs both cell coordinates into one `int`: y in the high bits, x in the low 10.
+#define GC_CELL_Y_SHIFT 10
+#define GC_CELL_X_MASK 0x3ff
 
-// Path request of the game, with its search state and its nodes. `gc_init_request` builds it,
-// and `gc_free_request` frees its nodes.
+#define GC_SEARCH_FORWARD true        // values of `is_forward` in `gc_start_search()`
+#define GC_SEARCH_BACKWARD false
+#define GC_RAY_CLEAR (-1)             // `gc_cast_ray()` reached its end without a blocked cell
+#define GC_RAY_STEP_ALONG_Y 0         // see `gc_get_last_ray_side()`
+
+// Size of the game's path search request object, and addresses of the game's `operator new` and
+// `operator delete`. The game allocates path and formation points with them.
+#define GC_REQUEST_SIZE 0x40
+#define GC_OPERATOR_NEW 0x5e89be
+#define GC_OPERATOR_DELETE 0x5e89e7
+
+// Storage for one game path search request. Only the game functions read its contents.
 typedef struct GcRequest {
     uint8_t bytes[GC_REQUEST_SIZE];
 } GcRequest;
 
-// `gc_load` maps gc.exe from `exe_path` and patches it for calls from the simulator. It returns
-// false when the file cannot be read or mapped.
+// Maps `gc.exe` at its base address and runs its setup, so that the other functions can call
+// game code. Only the simulator needs this, and it defines `gc_load()` itself. Returns false when
+// the file cannot be read or mapped.
 bool gc_load(const char *exe_path);
 
-// `gc_is_outside_grid` tells whether the cell `(cell_x, cell_y)` lies outside the grid.
+// Returns true when the cell lies outside the 1024 x 1024 grid.
 bool gc_is_outside_grid(int cell_x, int cell_y);
 
-// `gc_set_cell` sets the value of a cell. A cell outside the grid stays unchanged.
+// Writes the terrain value of one cell, in the grid that `gc_get_grid()` returns. Cells outside
+// the grid are ignored.
 void gc_set_cell(int cell_x, int cell_y, int value);
 
-// `gc_get_cell` returns the value of a cell, or `GC_CELL_CLIFF` outside the grid.
+// Reads the terrain value of one cell, in the grid that `gc_get_grid()` returns. Cells outside
+// the grid read as `GC_CELL_CLIFF`.
 int gc_get_cell(int cell_x, int cell_y);
 
-// `gc_clear_grid` sets every cell of the grid of the path finder to free terrain.
+// Sets every cell of the game grid to 0.
 void gc_clear_grid(void);
 
-// `gc_load_slp` copies the grid of a .SLP map file, `GC_GRID_BYTES` long, into the path finder,
-// with its rows in reverse order as the game loads them.
+// Copies the terrain grid from the bytes of a `.slp` map file into the game grid.
+// `slp_bytes` must hold `GC_GRID_BYTES` bytes.
 void gc_load_slp(const uint8_t *slp_bytes);
 
-// `gc_copy_grid` copies the grid of the path finder into `grid_copy`, which holds
-// `GC_GRID_BYTES`.
+// Copies the game grid into `grid_copy`, which must hold `GC_GRID_BYTES` bytes.
 void gc_copy_grid(uint8_t *grid_copy);
 
-// `gc_use_grid` makes the cell functions of this thread use `grid_copy`, or the grid of the path
-// finder for NULL. The caller keeps `grid_copy` alive while the thread uses it.
+// Makes the cell functions of the calling thread read and write `grid_copy` instead of the game
+// grid, until the thread passes NULL. The caller keeps ownership of the copy. The game functions
+// (search, ray cast, formation layout) still read the game grid.
 void gc_use_grid(const uint8_t *grid_copy);
 
-// `gc_init_request` builds a path request of the game in `request`.
+// Returns the grid that the cell functions use on the calling thread.
+const uint8_t *gc_get_grid(void);
+
+// Prepares `request` for `gc_start_search()`. Release it with `gc_free_request()`.
 void gc_init_request(GcRequest *request);
 
-// `gc_free_request` frees the nodes of a path request of the game.
+// Releases the memory that the game holds for `request`, but not the `GcRequest` itself.
 void gc_free_request(GcRequest *request);
 
-// `gc_start_search` starts a base game path search from `(from_x, from_y)` to `(to_x, to_y)`.
-// `is_forward` picks the forward search or the backward search, which runs from the destination
-// toward the start. `corner_gap` is the gap that the path keeps at corners, and `tolerance` is how
-// close to the destination the path can end.
+// Starts a game path search between two map points. A forward search grows from the `from`
+// point toward the `to` point, and a backward one the other way; both directions take the points
+// in the same order. `corner_gap` is the distance between blocked cell corners and the path
+// corners placed next to them. The search ends when a path point lies within `tolerance` of the
+// target point.
 void gc_start_search(GcRequest *request, bool is_forward, float from_x, float from_y, float to_x,
                      float to_y, int terrain_class, float corner_gap, float tolerance);
 
-// Results of `gc_update_search`.
+// Results of `gc_update_search()`.
 enum {
     GC_SEARCH_FAILED = -1,
     GC_SEARCH_RUNNING = 0,
     GC_SEARCH_FOUND = 1,
 };
 
-// `gc_update_search` runs up to `expansion_budget` expansions of a path search, and returns
-// whether it found the destination, still runs, or failed.
+// Runs the search for at most `expansion_budget` node expansions. Returns `GC_SEARCH_RUNNING`
+// when the budget ran out before the search ended; another call then continues it.
 int gc_update_search(GcRequest *request, int expansion_budget);
 
-// `gc_get_path` copies up to `max_points` points of the path of a finished search into `points`,
-// as x, y pairs from the start to the destination, and returns their number.
+// Copies the path of a found search into `points` as x, y pairs, and returns the number of
+// points. At most `max_points` points are copied.
 int gc_get_path(GcRequest *request, float *points, int max_points);
 
-// `gc_cast_ray` casts the zero-width ray of the game from `(from_x, from_y)` to `(to_x, to_y)`.
-// It returns `GC_RAY_CLEAR`, or the cell index (`cell_y << GC_CELL_Y_SHIFT | cell_x`) of the
-// first cell that blocks `terrain_class`.
+// Casts a ray between two map points through the game grid. Returns the cell index of the first
+// cell whose value is above `terrain_class`, or `GC_RAY_CLEAR`.
 int gc_cast_ray(float from_x, float from_y, float to_x, float to_y, int terrain_class);
 
-// `gc_get_last_ray_side` returns the cell side that the last step of the last ray crossed, which
-// is `GC_RAY_STEP_ALONG_Y` for a y side.
+// Returns `GC_RAY_STEP_ALONG_Y` when the last `gc_cast_ray()` entered the blocked cell by
+// crossing a cell border along y, and another value when it crossed one along x.
 int gc_get_last_ray_side(void);
 
-// `gc_get_cell_at` returns the value of the cell under the map point `(x, y)`, or
-// `GC_CELL_OUTSIDE` off the map.
+// Returns the terrain value at a map point, or `GC_CELL_OUTSIDE` when the point lies on or
+// outside the map edge.
 int gc_get_cell_at(float x, float y);
 
-// `gc_read_cell_at` works as `gc_get_cell_at`, and also returns the cell coordinates, which stay
-// unset off the map.
-int gc_read_cell_at(float x, float y, int *cell_x, int *cell_y);
+// Same as `gc_get_cell_at()`, and also writes the cell coordinates of the point. The
+// coordinates are left unchanged when the point lies outside the map.
+int gc_get_cell_and_coordinates_at(float x, float y, int *cell_x, int *cell_y);
 
-// `gc_lay_out_formation` lays out `position_count` final parking positions of a squad with the
-// formation layout of the game, its first row centered on the row center and facing `direction`.
-// It writes them into `positions` as x, y pairs, and returns false when the layout fails.
+// Computes the unit positions of a formation with the game's layout function. The row center and
+// direction place the formation on the map, and `formation_type` selects its shape. Writes
+// `position_count` x, y pairs to `positions`, and returns false when the game function could not
+// place all of them.
 bool gc_lay_out_formation(float row_center_x, float row_center_y, float direction_x,
                           float direction_y, int position_count, float unit_radius,
                           int terrain_class, int formation_type, float *positions);

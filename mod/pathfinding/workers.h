@@ -1,0 +1,24 @@
+// Pool of worker threads (workers.c) that runs jobs in parallel. sim.h includes this header,
+// and so does workers.c, which includes windows.h instead of sim.h; otherwise, the two would
+// need separate copies of the `WorkerJob` typedef.
+#ifndef WORKERS_H
+#define WORKERS_H
+
+// A job that a worker thread runs, with the `argument` given to `submit_job`.
+typedef void WorkerJob(void *argument);
+
+// `stop_workers` ends the worker threads, and waits up to 2 seconds for them. Only the first
+// call acts; it also runs at exit, on a console close or Ctrl+C event, and on a crash. Jobs
+// submitted after it run on the thread that calls `wait_for_jobs`.
+void stop_workers(void);
+
+// `submit_job` queues `job` to run with `argument`, and at the first call starts one worker
+// thread per processor core but one. The job runs with the floating-point modes of the calling
+// thread. At most 128 jobs may be queued between two calls to `wait_for_jobs`; more could
+// overwrite jobs that have not run yet.
+void submit_job(WorkerJob *job, void *argument);
+// `wait_for_jobs` runs queued jobs on the calling thread too, and returns once all jobs are
+// done.
+void wait_for_jobs(void);
+
+#endif

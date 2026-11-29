@@ -1,21 +1,3 @@
-// Route smoothing of formation following (`--smooth`). The smoothing replaces the prepared route
-// of a squad with a cubic B-spline whose control points start on the route. Control points next to
-// blocking terrain move away from it, so that the curve gets wide gentle bends and the lanes stay
-// parallel, instead of local bulges at blocking terrain.
-//
-// Each displacement iteration samples the curve at curve positions,
-// `CURVE_POSITION_SPACING_METERS` apart. At each curve position, a clearance test checks the
-// wanted clearance (the clearance that the formation needs there) and the body clearance (the
-// clearance for the body of the widest squad member). A cramped position, a curve position
-// without its wanted clearance, displaces the control points near it away from the closest
-// blocking terrain. With `--widebends`, widening iterations then spread bends that are too sharp
-// for the top speed of the squad. With `--tightbends`, they also shorten the curve and pull bends
-// that are wider than needed to their inner side, while the displacements keep the clearance. A
-// curve with a curve position that lacks body clearance leaves the route unchanged.
-//
-// A smoothing can run in parts over several ticks (`run_smoothing` with a budget of clearance
-// tests) and in worker threads, so its state is thread-local. A memo of clearance tests and a
-// cache of cosines make repeated tests cheap without changing any result.
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -24,142 +6,143 @@
 #include "sim.h"
 #include "formation.h"
 
-#define REROUTE_MAX_LENGTH_FACTOR 1.25f              // longest smoothed re-route, share of route
-#define CONTROL_SPACING_METERS 16.0f                 // largest control point spacing
-#define CONTROL_SPARE_POINTS 8                       // room for end repeats past `MAX_WAYPOINTS`
-#define CURVE_POSITION_SPACING_METERS 4.0f           // spacing of the curve positions
-#define MAX_FULL_ROUTE_METERS 8000.0f                // longer routes get larger spacings
-#define CURVE_PIECE_POINTS 4                         // control points of one B-spline piece
-#define START_REPEATS 3                              // copies of the route start
-#define END_REPEATS 2                                // copies of the route end
-#define FIXED_END_POINTS 3                           // fixed control points at each end
-#define SMOOTHING_ITERATIONS 60                      // most displacement iterations
-#define BODY_PATIENCE_ITERATIONS 10                  // iterations to gain body clearance
-#define BODY_MARGIN_METERS 0.5f                      // body clearance past the widest radius
-#define PASSAGE_MIDDLE_MARGIN_METERS 0.25f           // margin to the middle of a passage
-#define AWAY_SEARCH_MARGIN_METERS 1.0f               // away search past the wanted clearance
-#define DISPLACEMENT_STEP_METERS 0.25f               // move of a displacement at full strength
-#define DISPLACEMENT_SPREAD_METERS 64.0f             // reach of a displacement, each way
-#define DISPLACEMENT_FADE_METERS 80.0f               // transition length of a displacement
-#define WIDEN_ITERATIONS 40                          // widening iterations that move the curve
-#define WIDEN_STEP_FRACTION 0.5f                     // excess share removed per iteration
-#define WIDEN_PATIENCE_ITERATIONS 30                 // iterations after the last better curve
-#define NO_BEST_ITERATION (-1)                       // no better curve yet
-#define WIDENING_SECOND_DERIVATIVE_GAIN 6.0f         // second difference per unit widening step
-#define BEND_STENCIL_METERS 8.0f                     // reach of a bend measurement, each way
-#define TIGHTEN_STEP_FRACTION 0.5f                   // share of the way to the neighbor midpoint
-#define TIGHTEN_CURVATURE_FRACTION 0.9f              // tightening limit, share of the widening one
-#define TIGHTEN_MIN_MOVE_METERS 0.05f                // smallest move that counts as tightening
-#define TIGHTEN_MIN_GAIN_METERS 0.5f                 // shortening that makes a better curve
+// Route smoothing turns the polyline route into a uniform cubic B-spline curve. Control points
+// start evenly along the route. Where a curve position lacks clearance, nearby control points
+// move away from the closest obstacle. Optionally, later passes then widen bends that are
+// tighter than the squad can drive at full speed. The work runs in steps with a budget of
+// clearance tests, which lets a caller spread one smoothing over several calls.
+//
+// All state is thread-local. The smoothing runs on worker threads too, one job per thread.
 
-#define CLEARANCE_MEMO_START_BITS 14                 // first memo size, as a power of 2
-#define CLEARANCE_MEMO_MAX_LOAD 0.5f                 // largest filled share before growth
-#define CLEARANCE_KEY_WORDS 4                        // key: bits of point x, y, tangent x, y
-#define COS_CACHE_BITS 12                            // cosine cache size, as a power of 2
-#define COS_CACHE_SIZE (1 << COS_CACHE_BITS)         // entries of the cosine cache
-#define HASH_BITS 32                                 // bits of a hash
-#define HASH_MULTIPLIER_X 2654435761u                // first 32-bit prime of xxHash
-#define HASH_MULTIPLIER_Y 2246822519u                // second 32-bit prime of xxHash
-#define HASH_MULTIPLIER_TANGENT_X 3266489917u        // third 32-bit prime of xxHash
-#define HASH_MULTIPLIER_TANGENT_Y 668265263u         // fourth 32-bit prime of xxHash
+#define REROUTE_MAX_LENGTH_FACTOR 1.25f         // longest rerouted curve, relative to the route
+#define CONTROL_SPACING_METERS 16.0f            // control point spacing on routes up to 8 km
+#define CONTROL_SPARE_POINTS 8                  // room beyond `MAX_WAYPOINTS` for end repeats
+#define CURVE_POSITION_SPACING_METERS 4.0f      // curve position spacing on routes up to 8 km
+#define MAX_FULL_ROUTE_METERS 8000.0f           // longer routes get wider spacings
+#define CURVE_PIECE_POINTS 4                    // control points that shape one cubic piece
+#define START_REPEATS 3                         // copies of the route start among the controls
+#define END_REPEATS 2                           // extra copies of the route end
+#define FIXED_END_POINTS 3                      // control points at each end that never move
+#define SMOOTHING_ITERATIONS 60                 // most displacement passes
+#define BODY_PATIENCE_ITERATIONS 10             // passes before a blocked body can stop the job
+#define BODY_MARGIN_METERS 0.5f                 // body clearance beyond the largest unit radius
+#define PASSAGE_MIDDLE_MARGIN_METERS 0.25f      // margin in passages narrower than the formation
+#define AWAY_SEARCH_MARGIN_METERS 1.0f          // obstacle search reach beyond target clearance
+#define DISPLACEMENT_STEP_METERS 0.25f          // largest control point move per pass
+#define DISPLACEMENT_SPREAD_METERS 64.0f        // route reach of one displacement on each side
+#define DISPLACEMENT_FADE_METERS 80.0f          // distance at which a displacement fades to 0
+#define WIDEN_ITERATIONS 40                     // most passes that move points to widen bends
+#define WIDEN_STEP_FRACTION 0.5f
+#define WIDEN_PATIENCE_ITERATIONS 30            // passes without a better curve before stopping
+#define NO_BEST_ITERATION (-1)                  // no widened curve was better yet
+#define WIDENING_SECOND_DERIVATIVE_GAIN 6.0f    // 1^2 + 2^2 + 1^2, see `widen_bends()`
+#define BEND_STENCIL_METERS 8.0f                // reach of the points that measure curvature
+#define TIGHTEN_STEP_FRACTION 0.5f              // of the way to the neighbors' midpoint
+#define TIGHTEN_CURVATURE_FRACTION 0.9f         // of the widening curvature limit
+#define TIGHTEN_MIN_MOVE_METERS 0.05f           // smaller tightening moves are skipped
+#define TIGHTEN_MIN_GAIN_METERS 0.5f            // least shortening that counts as better
 
+#define CLEARANCE_MEMO_START_BITS 14            // the memo starts with 2^14 entries
+#define CLEARANCE_MEMO_MAX_LOAD 0.5f            // the memo doubles when half full
+#define CLEARANCE_KEY_WORDS 4                   // point x, y and tangent x, y as raw bits
+#define COS_CACHE_BITS 12
+#define COS_CACHE_SIZE (1 << COS_CACHE_BITS)
+#define HASH_BITS 32
 
-// One entry of the cosine cache: the bits of the angle and its cosine.
+// Multiplicative hashing with the xxHash32 primes 1 to 4. The top bits of each product index
+// the table.
+#define HASH_MULTIPLIER_X 2654435761u
+#define HASH_MULTIPLIER_Y 2246822519u
+#define HASH_MULTIPLIER_TANGENT_X 3266489917u
+#define HASH_MULTIPLIER_TANGENT_Y 668265263u
+
+// One slot of the direct-mapped cosine cache, keyed by the raw bits of the angle.
 typedef struct {
     uint32_t angle_bits;
     bool is_used;
     float cosine;
 } CosEntry;
 
-
-// Clearances and spacings of one smoothing. `displacement_spread` counts control points each way,
-// `displacement_fade_points` is the transition length in control points, and
-// `bend_stencil_positions` counts curve positions each way.
+// Settings of one smoothing job for the clearance tests and control point moves.
 typedef struct {
-    float position_spacing;
-    float body_clearance;
-    float formation_clearance;
+    float position_spacing;             // distance between tested curve positions
+    float body_clearance;               // radius that the largest unit body needs
+    float formation_clearance;          // radius that the whole formation width needs
     int terrain_class;
-    int displacement_spread;
-    float displacement_fade_points;
-    int bend_stencil_positions;
+    int displacement_spread;            // control points moved on each side of a position
+    float displacement_fade_points;     // fade length, in control points
+    int bend_stencil_positions;         // positions between the curvature points
 } CurveClearance;
 
-
-// One entry of the clearance memo, an open-addressing hash table with linear probing. An entry of
-// an older generation counts as empty, so a new generation empties the memo at once.
+// A memoized clearance test of one curve position. The entry is valid only while its
+// `generation` matches `clearance_generation`.
 typedef struct {
     uint32_t key[CLEARANCE_KEY_WORDS];
     uint32_t generation;
-    float wanted;
+    float wanted;                       // target clearance radius at the position
     bool is_body_clear;
     bool is_wanted_clear;
 } ClearanceEntry;
 
-
-// Phase of a smoothing, in the order in which they run.
 typedef enum {
     SMOOTHING_DISPLACEMENTS,
     SMOOTHING_WIDENING,
     SMOOTHING_FINISHED,
 } SmoothingPhase;
 
-
-// State of the smoothing of one squad. `total_length` is the length of the prepared route, and
-// `turn_radius` is the smallest radius of the route at which the innermost lane keeps the
-// full-speed minimum radius. `lead_in_control_count` counts the first control points, up to the
-// last lead-in point of the route. `best_length` is the length of the best curve, which only
-// `--tightbends` uses. `stamp_hash` identifies the stamped cells at the start.
+// State of the smoothing job of this thread, kept between `run_smoothing()` calls.
 typedef struct {
     Squad *squad;
     CurveClearance clearance;
     SmoothingPhase phase;
-    float total_length;
+    float total_length;                 // length of the polyline route
     float turn_radius;
     int control_count;
-    int lead_in_control_count;
+    int lead_in_control_count;          // control points up to the last lead-in point
     int curve_count;
     int displacement_iteration_index;
-    bool has_clearance;
-    bool is_curve_clear;
+    bool has_clearance;                 // every position had full clearance in the last pass
+    bool is_curve_clear;                // every position had body clearance in the last pass
     float max_curvature;
-    float best_excess;
+    float best_excess;                  // bend excess of the best curve so far
     float best_length;
-    int max_cramped_count;
+    int max_cramped_count;              // positions without target clearance before widening
     int widening_iteration_index;
     int best_widening_iteration_index;
-    bool is_widening;
-    uint32_t stamp_hash;
+    bool is_widening;                   // the last widening pass still moved points
+    uint32_t stamp_hash;                // `hash_stamped_cells()` when the memo was valid
 } Smoothing;
 
 static _Thread_local CosEntry *cos_cache;
 
+// Open-addressing hash table of clearance tests, with `1 << clearance_memo_bits` entries.
+// Raising `clearance_generation` empties it at once.
 static _Thread_local ClearanceEntry *clearance_memo;
 static _Thread_local int clearance_memo_bits;
 static _Thread_local int clearance_memo_count;
 static _Thread_local uint32_t clearance_generation;
 
-// Number of clearance tests of this thread so far, the misses of the memo.
+// Clearance tests run on this thread, the unit of the `run_smoothing()` budget.
 static _Thread_local int clearance_test_count;
 
 static _Thread_local Smoothing smoothing;
 
-// Control points of the curve, of the widened curve, and of the widened curve before its
-// displacements, and the control points that the widening may no longer move.
+// Control points: the displaced ones, the copy being widened, that copy before its last
+// displacement pass, and the points that widening must leave in place.
 static _Thread_local V2 *smoothing_control;
-static _Thread_local V2 *widened;
+static _Thread_local V2 *widened_control;
 static _Thread_local V2 *before_displacements;
 static _Thread_local bool *is_frozen;
 
-// Curve positions of the best curve so far and of the widened curve.
+// Curve positions of the best curve so far and of the widened controls.
 static _Thread_local V2 *smoothing_curve;
 static _Thread_local V2 *widened_curve;
 
 
-// `find_away_direction` returns the unit direction from the closest point of blocking terrain
-// within `radius` to `point`, or zero when no blocking terrain lies that close.
+// `find_away_direction()` returns the unit vector from the closest blocked cell within
+// `radius` to `point`, or a zero vector, which moves nothing, when no cell is that close.
 static V2 find_away_direction(V2 point, float radius, int terrain_class) {
-    float best_squared = radius * radius;        // smallest squared distance
+    float min_distance_squared = radius * radius;
     V2 closest = point;
     int min_cell_y = get_cell_coordinate(point.y - radius);
     int max_cell_y = get_cell_coordinate(point.y + radius);
@@ -170,9 +153,9 @@ static V2 find_away_direction(V2 point, float radius, int terrain_class) {
             if (gc_get_cell(cell_x, cell_y) <= terrain_class)
                 continue;
             V2 cell_point = get_closest_cell_point(cell_x, cell_y, point);
-            float d_squared = length_squared(sub(cell_point, point));
-            if (d_squared < best_squared) {
-                best_squared = d_squared;
+            float distance_squared = length_squared(sub(cell_point, point));
+            if (distance_squared < min_distance_squared) {
+                min_distance_squared = distance_squared;
                 closest = cell_point;
             }
         }
@@ -183,28 +166,28 @@ static V2 find_away_direction(V2 point, float radius, int terrain_class) {
 }
 
 
-// `compute_bspline_weights` computes the weights of the four control points of a uniform cubic
-// B-spline piece at `fraction` of the piece, and in `slopes`, their derivatives by `fraction`.
+// `compute_bspline_weights()` computes the four uniform cubic B-spline basis weights at
+// `fraction` (0 to 1) within a curve piece, and their derivatives in `slopes`.
 static void compute_bspline_weights(float fraction, float weights[CURVE_PIECE_POINTS],
                                     float slopes[CURVE_PIECE_POINTS]) {
-    float t_squared = fraction * fraction;
-    float t_cubed = t_squared * fraction;
+    float fraction_squared = fraction * fraction;
+    float fraction_cubed = fraction_squared * fraction;
     float rest = 1 - fraction;
     weights[0] = rest * rest * rest / 6;
-    weights[1] = (3 * t_cubed - 6 * t_squared + 4) / 6;
-    weights[2] = (-3 * t_cubed + 3 * t_squared + 3 * fraction + 1) / 6;
-    weights[3] = t_cubed / 6;
+    weights[1] = (3 * fraction_cubed - 6 * fraction_squared + 4) / 6;
+    weights[2] = (-3 * fraction_cubed + 3 * fraction_squared + 3 * fraction + 1) / 6;
+    weights[3] = fraction_cubed / 6;
 
     slopes[0] = -rest * rest / 2;
-    slopes[1] = (3 * t_squared - 4 * fraction) / 2;
-    slopes[2] = (-3 * t_squared + 2 * fraction + 1) / 2;
-    slopes[3] = t_squared / 2;
+    slopes[1] = (3 * fraction_squared - 4 * fraction) / 2;
+    slopes[2] = (-3 * fraction_squared + 2 * fraction + 1) / 2;
+    slopes[3] = fraction_squared / 2;
 }
 
 
-// `evaluate_bspline` returns the point of the piece `piece_index` of the curve at `fraction`, and
-// in `tangent`, its derivative by `fraction`. The piece uses the control points from
-// `piece_index` to `piece_index + 3`.
+// `evaluate_bspline()` returns the curve point at `fraction` within piece `piece_index`, shaped
+// by the four control points from that index on, and writes the tangent (the derivative per
+// piece) to `tangent`.
 static V2 evaluate_bspline(const V2 *control, int piece_index, float fraction, V2 *tangent) {
     float weights[CURVE_PIECE_POINTS];
     float slopes[CURVE_PIECE_POINTS];
@@ -221,7 +204,8 @@ static V2 evaluate_bspline(const V2 *control, int piece_index, float fraction, V
 }
 
 
-// `read_float_bits` returns the bits of `value`.
+// `read_float_bits()` returns the raw bits of `value`. `memcpy()` copies them without the
+// undefined behavior of a pointer cast.
 static uint32_t read_float_bits(float value) {
     uint32_t bits;
     memcpy(&bits, &value, sizeof bits);
@@ -229,8 +213,9 @@ static uint32_t read_float_bits(float value) {
 }
 
 
-// `get_cached_cos` returns the cosine of `angle` from the cosine cache, or computes it and stores
-// it in the slot of the hash of its bits. The cache only replaces calls with the same result.
+// `get_cached_cos()` returns `cosf(angle)` from a direct-mapped cache, where a new angle
+// replaces the old entry in its slot. The cache is one of several speed-ups that leave the
+// output unchanged. TODO: confirm how much time the cache alone saves.
 static float get_cached_cos(float angle) {
     uint32_t bits = read_float_bits(angle);
     uint32_t hash = bits * HASH_MULTIPLIER_X;
@@ -244,51 +229,67 @@ static float get_cached_cos(float angle) {
 }
 
 
-// `displace_control_points` moves the control points around a cramped position along `away`, by
-// `DISPLACEMENT_STEP_METERS` times a raised cosine of their distance from it. `control_coordinate`
-// places the cramped position among the control points, with a fraction.
+// `displace_control_points()` moves the control points around a cramped curve position along
+// `away`. `control_coordinate` locates the position among the control points. The move is
+// `DISPLACEMENT_STEP_METERS` at the position and fades with a raised cosine over
+// `displacement_fade_points`.
+//
+//   move
+//   step |           .-'''-.
+//        |       .-'    |    '-.
+//      0 +----'---------+---------'----> control index
+//           c - fade    c    c + fade      c = `control_coordinate`
+//
+//   Only the `displacement_spread` points on each side of `c` move.
+//
 static void displace_control_points(V2 *control, int control_count,
                                     const CurveClearance *clearance, float control_coordinate,
                                     V2 away) {
-    // The first and the last `FIXED_END_POINTS` control points keep the curve on the route ends.
     int cramped_control_index = (int)control_coordinate;
     int first_index = cramped_control_index - clearance->displacement_spread;
     int last_index = cramped_control_index + clearance->displacement_spread;
     for (int control_index = first_index; control_index <= last_index; control_index++) {
+        // The fixed end points keep the curve on the route start and end. The same test also
+        // skips indexes outside the array.
         bool is_at_start = control_index < FIXED_END_POINTS;
         bool is_at_end = control_index >= control_count - FIXED_END_POINTS;
         if (is_at_start || is_at_end)
             continue;
         float d = fabsf(control_index - control_coordinate);        // distance in control points
-        float spread_points = d / clearance->displacement_fade_points;
-        float spread = fminf(1, spread_points);
-        float fade = 0.5f * (1 + get_cached_cos(PI * spread));
+        float unclamped_fraction = d / clearance->displacement_fade_points;
+        float fade_fraction = fminf(1, unclamped_fraction);
+        float fade = 0.5f * (1 + get_cached_cos(PI * fade_fraction));
         V2 displacement = mul(away, DISPLACEMENT_STEP_METERS * fade);
         control[control_index] = add(control[control_index], displacement);
     }
 }
 
 
-// `put_control_points` lays control points along the route of a squad, at most `control_spacing`
-// apart, and returns their number. The repeated end points make the curve start and end on the
-// route ends. `lead_in_control_count` receives the number of control points up to the last
-// lead-in point, or 0 without lead-in points.
+// `put_control_points()` places the control points along the route, at most `control_spacing`
+// apart and on every route point, and returns their count. The route start appears three
+// times and the route end three times (its own point and `END_REPEATS` copies); a uniform
+// cubic B-spline passes through a point repeated three times.
+//
+//   route:     S -------------------- P ----------- E
+//   controls:  S S S    c    c    c   P    c    c   E E E
+//
 static int put_control_points(const Squad *squad, float control_spacing, V2 *control,
                               int *lead_in_control_count) {
-    int count = 0;        // number of control points
+    int count = 0;
     for (int repeat_index = 0; repeat_index < START_REPEATS; repeat_index++) {
         control[count] = squad->route[0];
         count++;
     }
 
-    // `CONTROL_SPARE_POINTS` leaves room for the end repeats after `MAX_WAYPOINTS`.
+    // At `MAX_WAYPOINTS`, the rest of the route is dropped and the curve jumps to the end;
+    // `CONTROL_SPARE_POINTS` leaves room for the end copies.
     *lead_in_control_count = 0;
     for (int point_index = 1; point_index < squad->route_count; point_index++) {
         if (count >= MAX_WAYPOINTS)
             break;
         V2 from = squad->route[point_index - 1];
         V2 segment = sub(squad->route[point_index], from);
-        int pieces = (int)ceilf(len(segment) / control_spacing);        // pieces of the segment
+        int pieces = (int)ceilf(len(segment) / control_spacing);
         for (int piece_index = 1; piece_index <= pieces; piece_index++) {
             if (count >= MAX_WAYPOINTS)
                 break;
@@ -309,28 +310,35 @@ static int put_control_points(const Squad *squad, float control_spacing, V2 *con
 }
 
 
-// `find_wanted_clearance` returns the wanted clearance at a curve position: the formation
-// clearance, or in a narrow passage, half the passage width minus a margin, so that the curve runs
-// down the middle, but at least the body clearance.
+// `find_wanted_clearance()` returns the target clearance radius at a curve position. It is the
+// full formation clearance where the passage across the position fits the formation width.
+// In narrower passages, it is the radius of a circle centered in the passage, but never less
+// than the body clearance.
+//
+//   Cross section at `point`, facing along `tangent`, with right as given by `get_right()`:
+//
+//   wall |<---- left_free ---->o<---- right_free ---->| wall
+//        |<------------- passage_width -------------->|
+//
+//   The circle centered in the passage has the radius `passage_width / 2` minus a margin.
+//
 static float find_wanted_clearance(V2 point, V2 tangent, const CurveClearance *clearance) {
-    // The rays stop once they measure a passage wide enough for the formation clearance, which
-    // keeps the result exact, because free distances are multiples of the probe step.
     float formation_width = 2 * (clearance->formation_clearance + PASSAGE_MIDDLE_MARGIN_METERS);
     float wide_width = formation_width + FREE_DISTANCE_STEP_METERS;
 
-    // When the free distance to the right alone holds the formation clearance in its middle, the
-    // left ray is not needed. Each ray reaches at least half the wide width, so that a passage of
-    // that width counts as wide also for a formation clearance above `LANE_MAX_DISTANCE_METERS`.
     V2 direction = get_direction(tangent, LENGTH_SQUARED_EPSILON, v2(1, 0));
     V2 right = get_right(direction);
     V2 left = mul(right, -1);
     float ray_limit = fmaxf(LANE_MAX_DISTANCE_METERS, wide_width / 2);
+
+    // Free space to the right that alone fits the formation width makes the left ray needless.
     float right_limit = fminf(wide_width, ray_limit);
     float right_free = measure_free_distance(point, right, clearance->terrain_class, right_limit);
     float right_clearance = right_free / 2 - PASSAGE_MIDDLE_MARGIN_METERS;
     if (right_clearance >= clearance->formation_clearance)
         return clearance->formation_clearance;
 
+    // The left ray measures only what the passage still lacks.
     float left_limit = fminf(wide_width - right_free, ray_limit);
     float left_free = measure_free_distance(point, left, clearance->terrain_class, left_limit);
     float passage_width = right_free + left_free;
@@ -340,12 +348,15 @@ static float find_wanted_clearance(V2 point, V2 tangent, const CurveClearance *c
 }
 
 
-// `test_position_clearance` runs the clearance test of a curve position into `entry`. The body
-// circle needs no test when the wanted circle, which is at least as large, is clear.
+// `test_position_clearance()` fills `entry` with the target clearance at a curve position and
+// whether the target and body circles are clear.
 static void test_position_clearance(V2 point, V2 tangent, const CurveClearance *clearance,
                                     ClearanceEntry *entry) {
     entry->wanted = find_wanted_clearance(point, tangent, clearance);
     entry->is_wanted_clear = is_circle_clear(point, entry->wanted, clearance->terrain_class);
+
+    // The body circle is never larger than the target circle; it needs its own test only
+    // when the target circle is blocked and larger.
     entry->is_body_clear = entry->is_wanted_clear;
     bool must_test_body = !entry->is_wanted_clear && entry->wanted > clearance->body_clearance;
     if (must_test_body)
@@ -354,15 +365,14 @@ static void test_position_clearance(V2 point, V2 tangent, const CurveClearance *
 }
 
 
-// `start_clearance_generation` empties the clearance memo by starting a new generation.
+// `start_clearance_generation()` empties the clearance memo by making all entries stale.
 static void start_clearance_generation(void) {
     clearance_generation++;
     clearance_memo_count = 0;
 }
 
 
-// `hash_clearance_key` returns the hash of a key of the clearance memo, a multiplicative hash of
-// its four words.
+// `hash_clearance_key()` hashes the four key words of a curve position.
 static uint32_t hash_clearance_key(const uint32_t *key) {
     uint32_t point_hash = key[0] * HASH_MULTIPLIER_X ^ key[1] * HASH_MULTIPLIER_Y;
     uint32_t tangent_x_hash = key[2] * HASH_MULTIPLIER_TANGENT_X;
@@ -371,13 +381,16 @@ static uint32_t hash_clearance_key(const uint32_t *key) {
 }
 
 
-// `find_clearance_entry` returns the entry of the clearance memo for `key`, or the empty entry
-// where `key` belongs. The top bits of the hash give the first slot to probe.
+// `find_clearance_entry()` returns the memo entry that holds `key`, or else the first stale
+// entry on its probe path, where the key can be inserted. Linear probing steps to the next
+// entry on each collision.
 static ClearanceEntry *find_clearance_entry(const uint32_t *key) {
-    // The memo never fills up, so the probing always ends.
     uint32_t index_mask = (1u << clearance_memo_bits) - 1;
     uint32_t entry_index = hash_clearance_key(key) >> (HASH_BITS - clearance_memo_bits);
     size_t key_bytes = CLEARANCE_KEY_WORDS * sizeof *key;
+
+    // The memo is at most half full and always has stale entries, which ends the loop.
+    // Entries are never removed within a generation; a removal would break probe paths.
     while (true) {
         ClearanceEntry *entry = &clearance_memo[entry_index];
         bool is_stale = entry->generation != clearance_generation;
@@ -388,8 +401,8 @@ static ClearanceEntry *find_clearance_entry(const uint32_t *key) {
 }
 
 
-// `grow_clearance_memo` doubles the size of the clearance memo and moves the entries of the
-// current generation into it.
+// `grow_clearance_memo()` doubles the memo and inserts the entries of the current generation
+// again, as their positions depend on the table size.
 static void grow_clearance_memo(void) {
     ClearanceEntry *old_memo = clearance_memo;
     int old_size = 1 << clearance_memo_bits;
@@ -406,10 +419,12 @@ static void grow_clearance_memo(void) {
 }
 
 
-// `find_position_clearance` returns the clearance test of a curve position, from the memo when
-// the same point and tangent were tested in this generation. Each miss runs a test and counts it.
+// `find_position_clearance()` returns the clearance test of a curve position, from the memo or
+// from a new test. Only new tests count toward `clearance_test_count`.
 static const ClearanceEntry *find_position_clearance(V2 point, V2 tangent,
                                                      const CurveClearance *clearance) {
+    // The key holds the exact bits. Only a position recomputed from unchanged control points
+    // hits the memo, and its result then matches a new test.
     uint32_t key[CLEARANCE_KEY_WORDS] = {
         read_float_bits(point.x),
         read_float_bits(point.y),
@@ -420,7 +435,7 @@ static const ClearanceEntry *find_position_clearance(V2 point, V2 tangent,
     if (entry->generation == clearance_generation)
         return entry;
 
-    // The memo grows before it would be more than `CLEARANCE_MEMO_MAX_LOAD` full.
+    // Growing moves the entries; the free entry is looked up again in the new table.
     float max_count = CLEARANCE_MEMO_MAX_LOAD * (1 << clearance_memo_bits);
     if (clearance_memo_count + 1 > max_count) {
         grow_clearance_memo();
@@ -435,8 +450,9 @@ static const ClearanceEntry *find_position_clearance(V2 point, V2 tangent,
 }
 
 
-// `start_smoothing_caches` allocates the clearance memo and the cosine cache of the thread once,
-// and empties the memo for a new smoothing.
+// `start_smoothing_caches()` allocates the caches of this thread on first use and empties the
+// clearance memo. The zeroed entries of a new memo hold generation 0, which the raised
+// generation makes stale.
 static void start_smoothing_caches(void) {
     if (clearance_memo == NULL) {
         clearance_memo_bits = CLEARANCE_MEMO_START_BITS;
@@ -447,8 +463,7 @@ static void start_smoothing_caches(void) {
 }
 
 
-// `round_up_to_int` returns the smallest integer at or above a positive `value`, as a faster
-// replacement of `ceilf` of MinGW with the same results.
+// `round_up_to_int()` returns the smallest integer that is not below a positive `value`.
 static int round_up_to_int(float value) {
     int truncated = (int)value;
     if ((float)truncated < value)
@@ -457,29 +472,32 @@ static int round_up_to_int(float value) {
 }
 
 
-// `displace_curve_clear` runs one displacement iteration: it samples the curve of `control` into
-// `curve`, and each cramped position displaces the control points near it. It returns true when
-// every curve position has its wanted clearance, and `is_curve_clear` tells whether each has body
-// clearance.
+// `displace_curve_clear()` samples the curve about every `position_spacing` into `curve`, and
+// pushes the control points away from obstacles at each position without clearance. It
+// returns whether all positions had full clearance; `is_curve_clear` reports body clearance.
 static bool displace_curve_clear(V2 *control, int control_count, const CurveClearance *clearance,
                                  V2 *curve, int *curve_count, bool *is_curve_clear) {
     int terrain_class = clearance->terrain_class;
     bool has_clearance = true;
     *is_curve_clear = true;
     *curve_count = 0;
-    int pieces = control_count - CURVE_PIECE_POINTS + 1;        // number of curve pieces
+    int pieces = control_count - CURVE_PIECE_POINTS + 1;
     for (int piece_index = 0; piece_index < pieces; piece_index++) {
-        // A piece runs near the chord between its two middle control points, and the number of
-        // its curve positions follows the chord length.
+        // Each piece runs near the chord between its two middle control points, whose length
+        // sets the number of positions.
+        //
+        //   control[piece_index] -- [start_index] ====== [end_index] -- [piece_index + 3]
+        //                                       piece runs near here
+        //
         int start_index = piece_index + 1;
         int end_index = piece_index + 2;
         V2 chord = sub(control[end_index], control[start_index]);
         float chord_length = len(chord);
-        int count = 1;        // curve positions of the piece
+        int count = 1;
         if (chord_length > 0)
             count = round_up_to_int(chord_length / clearance->position_spacing);
         for (int position_index = 0; position_index < count; position_index++) {
-            // The last curve position stays free for the route end.
+            // One entry stays free for the route end, which `finish_smoothing()` appends.
             if (*curve_count >= MAX_WAYPOINTS - 1)
                 break;
             float fraction = (float)position_index / count;
@@ -488,8 +506,7 @@ static bool displace_curve_clear(V2 *control, int control_count, const CurveClea
             curve[*curve_count] = point;
             (*curve_count)++;
 
-            // A cramped position displaces the control points at once, so later curve positions
-            // of the same iteration already read the moved curve.
+            // The pushed control points already shape the later positions of this pass.
             const ClearanceEntry *test = find_position_clearance(point, tangent, clearance);
             if (test->is_body_clear && test->is_wanted_clear)
                 continue;
@@ -505,35 +522,41 @@ static bool displace_curve_clear(V2 *control, int control_count, const CurveClea
 }
 
 
-// `measure_polygon_curvature` returns the curvature of the control polygon at an inner control
-// point, and its second difference in `d2`. A control point between two coinciding neighbors has
-// the curvature 0.
-static float measure_polygon_curvature(const V2 *control, int control_index, V2 *d2) {
-    // The curvature of the polygon is `|d1 x d2| / |d1|^3`, from its first and second
-    // differences `d1` and `d2` at the control point.
+// `measure_polygon_curvature()` returns the curvature of the control polygon at
+// `control_index`, by the curvature formula |x' y'' - y' x''| / |r'|^3 with differences in
+// place of derivatives. It writes the second difference, which points into the bend.
+//
+//                 here
+//                 /|\
+//                / | \        second difference = (before - here) + (after - here)
+//               /  v  \       = 2 * (midpoint of `before` and `after` - `here`)
+//         before         after
+//
+static float measure_polygon_curvature(const V2 *control, int control_index,
+                                       V2 *second_difference) {
     V2 before = control[control_index - 1];
     V2 here = control[control_index];
     V2 after = control[control_index + 1];
-    V2 d1 = mul(sub(after, before), 0.5f);
-    *d2 = add(sub(before, here), sub(after, here));
-    float s = len(d1);        // length of the first difference
+    V2 d1 = mul(sub(after, before), 0.5f);        // central first difference
+    *second_difference = add(sub(before, here), sub(after, here));
+    float s = len(d1);                            // length of the first difference
     if (s < ROUTE_EPSILON_METERS)
         return 0;
-    float bend = fabsf(det2(d1, *d2));
+    float bend = fabsf(det2(d1, *second_difference));
     return bend / (s * s * s);
 }
 
 
-// `widen_bends` runs one widening iteration: each free control point where the curvature of the
-// control polygon exceeds `max_curvature` moves to take away `WIDEN_STEP_FRACTION` of the excess.
-// It returns true when any bend was too sharp.
+// `widen_bends()` moves the free control points to spread each bend tighter than
+// `max_curvature` over more points. It returns whether any point was that tight.
 static bool widen_bends(V2 *control, int control_count, float max_curvature,
                         const bool *is_frozen) {
-    // `widening_steps` holds the widening step of each control point. The fixed ends and the
-    // frozen control points have none.
     static _Thread_local V2 *widening_steps;
     if (!widening_steps)
         widening_steps = malloc(sizeof(V2) * (MAX_WAYPOINTS + CONTROL_SPARE_POINTS));
+
+    // Target step of each tight point: the share of its second difference that exceeds the
+    // curvature limit.
     bool is_any_tight = false;
     int first_free_index = FIXED_END_POINTS;
     int end_free_index = control_count - FIXED_END_POINTS;
@@ -542,7 +565,7 @@ static bool widen_bends(V2 *control, int control_count, float max_curvature,
         bool is_fixed = control_index < first_free_index || control_index >= end_free_index;
         if (is_fixed || is_frozen[control_index])
             continue;
-        V2 d2;
+        V2 d2;        // second difference at the point
         float curvature = measure_polygon_curvature(control, control_index, &d2);
         if (curvature <= max_curvature)
             continue;
@@ -551,8 +574,8 @@ static bool widen_bends(V2 *control, int control_count, float max_curvature,
         widening_steps[control_index] = mul(d2, excess_fraction);
     }
 
-    // The move `2 * s_i - s_(i-1) - s_(i+1)` changes the second difference at a control point by
-    // `-6 * s_i`, which `WIDENING_SECOND_DERIVATIVE_GAIN` cancels.
+    // Gradient step toward the targets: each point moves by twice its own target minus its
+    // neighbors' targets, divided by the squared weights 1, -2, 1 of a second difference.
     float move_scale = WIDEN_STEP_FRACTION / WIDENING_SECOND_DERIVATIVE_GAIN;
     for (int control_index = first_free_index; control_index < end_free_index; control_index++) {
         if (is_frozen[control_index])
@@ -567,8 +590,9 @@ static bool widen_bends(V2 *control, int control_count, float max_curvature,
 }
 
 
-// `is_tighter_than_allowed` tells whether the control polygon at a control point turns tighter
-// than `max_curvature` and tighter than `old_curvature`, its curvature before a move.
+// `is_tighter_than_allowed()` tests whether the polygon curvature at `control_index` is above
+// both `max_curvature` and `old_curvature`. A bend that was already tighter may stay so, as
+// long as it does not get tighter.
 static bool is_tighter_than_allowed(const V2 *control, int control_index, float max_curvature,
                                     float old_curvature) {
     V2 unused;
@@ -577,13 +601,11 @@ static bool is_tighter_than_allowed(const V2 *control, int control_index, float 
 }
 
 
-// `tighten_bends` runs one tightening iteration (`--tightbends`): each free control point moves
-// part of the way to the midpoint of its neighbors, which shortens the curve and pulls bends to
-// their inner side. It returns true when a control point moved `TIGHTEN_MIN_MOVE_METERS` or more.
+// `tighten_bends()` moves each free control point halfway toward the midpoint of its
+// neighbors, which straightens and shortens the curve. A move that would make the point or
+// its neighbors tighter than allowed is undone. It returns whether any point moved.
 static bool tighten_bends(V2 *control, int control_count, float max_curvature,
                           const bool *is_frozen) {
-    // A move that would turn the polygon tighter than `max_curvature`, at the control point or
-    // at one of its two neighbors, is undone, so the curve gets no kink where it is held back.
     bool has_moved = false;
     float min_move_squared = TIGHTEN_MIN_MOVE_METERS * TIGHTEN_MIN_MOVE_METERS;
     int end_free_index = control_count - FIXED_END_POINTS;
@@ -597,17 +619,17 @@ static bool tighten_bends(V2 *control, int control_count, float max_curvature,
         if (length_squared(move) < min_move_squared)
             continue;
 
-        // The curvatures before the move count for the three control points that it bends.
+        // Curvatures at the point and its two neighbors, before and after the move.
         float old_curvatures[3];
         for (int offset = -1; offset <= 1; offset++) {
             V2 unused;
-            int index = control_index + offset;        // control point bent by the move
+            int index = control_index + offset;
             old_curvatures[offset + 1] = measure_polygon_curvature(control, index, &unused);
         }
         control[control_index] = add(here, move);
         bool is_too_tight = false;
         for (int offset = -1; offset <= 1; offset++) {
-            int index = control_index + offset;        // control point bent by the move
+            int index = control_index + offset;
             float old_curvature = old_curvatures[offset + 1];
             is_too_tight |= is_tighter_than_allowed(control, index, max_curvature, old_curvature);
         }
@@ -620,13 +642,11 @@ static bool tighten_bends(V2 *control, int control_count, float max_curvature,
 }
 
 
-// `measure_bend_excess` returns the bend excess of a curve: the sum over the curve positions of
-// the curvature above `max_curvature`, times the length of the next curve step. The curvature
-// comes from the circle through the curve positions `stencil_positions` before, at, and after.
+// `measure_bend_excess()` sums, along the curve, how far the curvature exceeds
+// `max_curvature`, times the step to the next position. The curvature at a position is that
+// of the circle through it and the positions `stencil_positions` before and after it.
 static float measure_bend_excess(const V2 *curve, int curve_count, float max_curvature,
                                  int stencil_positions) {
-    // The circle through three points has the curvature `4 * area / (a * b * c)`, from the area
-    // of their triangle and its three side lengths.
     float excess = 0;
     int end_index = curve_count - stencil_positions;
     for (int position_index = stencil_positions; position_index < end_index; position_index++) {
@@ -635,7 +655,8 @@ static float measure_bend_excess(const V2 *curve, int curve_count, float max_cur
         V2 after = curve[position_index + stencil_positions];
         V2 to_here = sub(here, before);
         V2 to_after = sub(after, before);
-        float sides = len(to_here) * len(sub(after, here)) * len(to_after);        // side product
+        // Circle through three points: curvature = 4 * triangle area / product of the sides.
+        float sides = len(to_here) * len(sub(after, here)) * len(to_after);
         if (sides < ROUTE_EPSILON_METERS)
             continue;
         float curvature = 2 * fabsf(det2(to_here, to_after)) / sides;
@@ -649,13 +670,11 @@ static float measure_bend_excess(const V2 *curve, int curve_count, float max_cur
 }
 
 
-// `count_cramped_positions` returns the number of inner curve positions of a curve without their
-// wanted clearance, and in `is_body_clear`, whether every inner curve position has body clearance.
+// `count_cramped_positions()` returns how many inner curve positions lack the target
+// clearance, and reports whether all of them have body clearance.
 static int count_cramped_positions(const V2 *curve, int curve_count,
                                    const CurveClearance *clearance, bool *is_body_clear) {
-    // The tangent here is the chord between the two neighbors, so these tests rarely match the
-    // memo entries of the displacement iterations.
-    int count = 0;        // number of cramped positions
+    int count = 0;
     *is_body_clear = true;
     for (int position_index = 1; position_index < curve_count - 1; position_index++) {
         V2 point = curve[position_index];
@@ -670,14 +689,13 @@ static int count_cramped_positions(const V2 *curve, int curve_count,
 }
 
 
-// `allocate_smoothing_arrays` allocates the control points and curve positions of the thread
-// once. The control points need room for the end repeats past `MAX_WAYPOINTS`.
+// `allocate_smoothing_arrays()` allocates the point arrays of this thread on first use.
 static void allocate_smoothing_arrays(void) {
     if (smoothing_control)
         return;
     size_t control_capacity = MAX_WAYPOINTS + CONTROL_SPARE_POINTS;
     smoothing_control = malloc(sizeof(V2) * control_capacity);
-    widened = malloc(sizeof(V2) * control_capacity);
+    widened_control = malloc(sizeof(V2) * control_capacity);
     before_displacements = malloc(sizeof(V2) * control_capacity);
     is_frozen = malloc(sizeof(bool) * control_capacity);
     smoothing_curve = malloc(sizeof(V2) * MAX_WAYPOINTS);
@@ -685,9 +703,10 @@ static void allocate_smoothing_arrays(void) {
 }
 
 
-// `is_hairpin_curve` tells whether the curve of a re-routing squad is more than
-// `REROUTE_MAX_LENGTH_FACTOR` times as long as its prepared route. A displacement could otherwise
-// turn a start beside a parking disc into a backward hairpin.
+// `is_hairpin_curve()` tests whether the curve of a rerouting squad is more than
+// `REROUTE_MAX_LENGTH_FACTOR` times as long as its polyline route; the route then keeps its
+// corners. This guards against hairpin turns in reroutes around parked squads.
+// TODO: confirm why only rerouting squads are tested.
 static bool is_hairpin_curve(const Squad *squad) {
     if (!squad->is_rerouting)
         return false;
@@ -697,11 +716,13 @@ static bool is_hairpin_curve(const Squad *squad) {
 }
 
 
-// `finish_smoothing` ends the smoothing and replaces the route of the squad with the best curve,
-// which ends on the route end, unless the curve is a hairpin.
+// `finish_smoothing()` ends the job and replaces the squad route with the best curve, unless
+// `is_hairpin_curve()` rejects it.
 static void finish_smoothing(void) {
     Squad *squad = smoothing.squad;
     smoothing.phase = SMOOTHING_FINISHED;
+
+    // The sampled positions stop short of the curve end; the exact route end closes the curve.
     smoothing_curve[smoothing.curve_count] = squad->route[squad->route_count - 1];
     smoothing.curve_count++;
     if (is_hairpin_curve(squad))
@@ -711,9 +732,9 @@ static void finish_smoothing(void) {
 }
 
 
-// `start_widening` starts the widening phase from the curve of the displacement iterations. A
-// widened curve must reduce the bend excess of that curve, or with `--tightbends` keep it and be
-// shorter, without more cramped positions.
+// `start_widening()` switches the job to the widening phase. It records the bend excess,
+// length, and cramped position count of the displaced curve, which a widened curve must beat
+// or keep.
 static void start_widening(void) {
     float max_curvature = 1 / smoothing.turn_radius;
     int curve_count = smoothing.curve_count;
@@ -726,11 +747,11 @@ static void start_widening(void) {
     smoothing.max_cramped_count = count_cramped_positions(smoothing_curve, curve_count,
                                                           &smoothing.clearance,
                                                           &is_first_body_clear);
-    memcpy(widened, smoothing_control, sizeof(V2) * smoothing.control_count);
+    memcpy(widened_control, smoothing_control, sizeof(V2) * smoothing.control_count);
     memset(is_frozen, 0, sizeof(bool) * smoothing.control_count);
 
-    // The lead-in turn is tighter than the bend limit of the route on purpose. Without the freeze,
-    // the widening would move it outward, and the squad would turn wider than its new order needs.
+    // The lead-in arc stays frozen; widening would otherwise move the route start away from
+    // the current motion of the squad.
     for (int control_index = 0; control_index < smoothing.lead_in_control_count; control_index++)
         is_frozen[control_index] = true;
     smoothing.is_widening = true;
@@ -740,8 +761,9 @@ static void start_widening(void) {
 }
 
 
-// `end_displacements` ends the displacement phase. A curve without body clearance everywhere ends
-// the smoothing and leaves the route unchanged.
+// `end_displacements()` ends the displacement phase. A curve without body clearance
+// everywhere is dropped and the polyline route stays. Otherwise the job widens bends, if the
+// `is_wide_bend_on` switch is on, or finishes.
 static void end_displacements(void) {
     if (!smoothing.is_curve_clear) {
         smoothing.phase = SMOOTHING_FINISHED;
@@ -754,10 +776,9 @@ static void end_displacements(void) {
 }
 
 
-// `run_displacement_iteration` runs one displacement iteration on the curve. The phase ends when
-// the curve has its wanted clearance everywhere, or after `SMOOTHING_ITERATIONS`. With
-// `--smoothstop`, it also ends when the curve still lacks body clearance after
-// `BODY_PATIENCE_ITERATIONS`, which leaves the route unchanged.
+// `run_displacement_iteration()` runs one displacement pass. The phase ends when the curve
+// has full clearance or the passes run out. With the `is_smoothing_stop_on` switch, it also
+// ends when the body still lacks clearance after `BODY_PATIENCE_ITERATIONS` passes.
 static void run_displacement_iteration(void) {
     smoothing.has_clearance = displace_curve_clear(smoothing_control, smoothing.control_count,
                                                    &smoothing.clearance, smoothing_curve,
@@ -766,9 +787,6 @@ static void run_displacement_iteration(void) {
     smoothing.displacement_iteration_index++;
     int iteration_count = smoothing.displacement_iteration_index;
 
-    // In the test runs, curves that ended with body clearance had it after 5 iterations, except
-    // for rare curves that lost and gained it by turns. A curve that still lacks it later would
-    // nearly always fail after all iterations, so the stop saves their cost.
     bool is_patience_over = iteration_count >= BODY_PATIENCE_ITERATIONS;
     bool is_hopeless = is_smoothing_stop_on && is_patience_over && !smoothing.is_curve_clear;
     bool is_out_of_iterations = iteration_count >= SMOOTHING_ITERATIONS;
@@ -777,9 +795,9 @@ static void run_displacement_iteration(void) {
 }
 
 
-// `is_better_curve` tells whether a widened curve with the bend excess `excess` and the length
-// `length` is better than the best curve: a smaller bend excess, or with `--tightbends` the same
-// or a smaller one and a curve shorter by `TIGHTEN_MIN_GAIN_METERS`.
+// `is_better_curve()` tests whether a widened curve beats the best one: by a lower bend
+// excess, or, with the `is_tight_bend_on` switch, by the same excess and a clearly shorter
+// length.
 static bool is_better_curve(float excess, float length) {
     if (excess < smoothing.best_excess)
         return true;
@@ -788,43 +806,47 @@ static bool is_better_curve(float excess, float length) {
 }
 
 
-// `run_widening_iteration` runs one widening iteration: it widens the bends (and tightens them
-// with `--tightbends`), displaces the widened curve away from blocking terrain, and keeps the
-// widened curve as the best curve when it is better. Control points that a displacement moved
-// are frozen for the widening.
+// `run_widening_iteration()` widens (and optionally tightens) the bends of the widened control
+// points, restores clearance with a displacement pass, and keeps the resulting curve if it is
+// better and no more cramped than the displaced curve.
 static void run_widening_iteration(void) {
-    // Widening steps stop after `WIDEN_ITERATIONS`, but the displacements go on. The tightening
-    // stays below `max_curvature`, so that it does not undo the widening.
+    // After `WIDEN_ITERATIONS`, or once no point moves, only displacement passes run, until the
+    // curve has clearance again.
     int control_count = smoothing.control_count;
     float max_curvature = smoothing.max_curvature;
     bool has_steps_left = smoothing.widening_iteration_index < WIDEN_ITERATIONS;
     bool may_widen = smoothing.is_widening && has_steps_left;
     if (may_widen)
-        smoothing.is_widening = widen_bends(widened, control_count, max_curvature, is_frozen);
+        smoothing.is_widening = widen_bends(widened_control, control_count, max_curvature,
+                                            is_frozen);
     else
         smoothing.is_widening = false;
+    // Tightening keeps bends below a lower limit than widening; otherwise it could undo the
+    // widening.
     if (may_widen && is_tight_bend_on) {
         float tight_curvature = TIGHTEN_CURVATURE_FRACTION * max_curvature;
-        smoothing.is_widening |= tighten_bends(widened, control_count, tight_curvature, is_frozen);
+        smoothing.is_widening |= tighten_bends(widened_control, control_count, tight_curvature,
+                                               is_frozen);
     }
 
-    // Without the freeze, the widening could undo the displacements in each iteration.
+    // Points that the displacement moves stay frozen from then on. TODO: confirm that widening
+    // would otherwise push them back toward the obstacles.
     size_t control_bytes = sizeof(V2) * control_count;
-    memcpy(before_displacements, widened, control_bytes);
+    memcpy(before_displacements, widened_control, control_bytes);
     int widened_count = 0;
     bool is_widened_clear = false;
     const CurveClearance *clearance = &smoothing.clearance;
-    bool has_widened_clearance = displace_curve_clear(widened, control_count, clearance,
+    bool has_widened_clearance = displace_curve_clear(widened_control, control_count, clearance,
                                                       widened_curve, &widened_count,
                                                       &is_widened_clear);
     for (int control_index = 0; control_index < control_count; control_index++) {
-        V2 displacement = sub(widened[control_index], before_displacements[control_index]);
+        V2 displacement = sub(widened_control[control_index], before_displacements[control_index]);
         if (length_squared(displacement) > 0)
             is_frozen[control_index] = true;
     }
 
-    // A better curve has a smaller bend excess, body clearance everywhere, and no more cramped
-    // positions than the curve before the widening.
+    // A better curve must keep body clearance everywhere and lose no target clearance.
+    // `length` is needed only for the tightening test.
     float excess = measure_bend_excess(widened_curve, widened_count, max_curvature,
                                        clearance->bend_stencil_positions);
     float length = 0;
@@ -843,35 +865,27 @@ static void run_widening_iteration(void) {
         }
     }
 
-    // The phase ends when the widening found no sharp bend and the displacements cleared the
-    // curve, `WIDEN_PATIENCE_ITERATIONS` after the last better curve, or after all iterations.
+    // Stop when nothing moves and the curve has clearance, when no better curve came for
+    // `WIDEN_PATIENCE_ITERATIONS` passes, or when the passes run out.
     int best_index = smoothing.best_widening_iteration_index;
     int stale_count = smoothing.widening_iteration_index - best_index;
     bool is_stale = stale_count >= WIDEN_PATIENCE_ITERATIONS;
     smoothing.widening_iteration_index++;
     bool has_ended = !smoothing.is_widening && has_widened_clearance;
-    int max_count = WIDEN_ITERATIONS + SMOOTHING_ITERATIONS;        // most widening iterations
+    int max_count = WIDEN_ITERATIONS + SMOOTHING_ITERATIONS;
     bool is_out_of_iterations = smoothing.widening_iteration_index >= max_count;
     if (has_ended || is_stale || is_out_of_iterations)
         finish_smoothing();
 }
 
 
-// `count_spacings` returns the number of spacings in `meters`, rounded to the nearest whole
-// number, and at least 1.
-static int count_spacings(float meters, float spacing) {
-    int count = (int)roundf(meters / spacing);
-    if (count < 1)
-        return 1;
-    return count;
-}
-
-
-// `begin_smoothing` starts the smoothing of the route of a squad in this thread. On a route longer
-// than `MAX_FULL_ROUTE_METERS`, the spacings grow with the route length. The widening limits the
-// bend radius to `full_speed_min_radius + half_width`, so that the innermost lane keeps it.
+// `begin_smoothing()` starts the smoothing job of this thread for the squad route; then
+// `run_smoothing()` does the work. `half_width` is half the formation width, and
+// `full_speed_min_radius` the smallest turn radius that units can drive at full speed.
 void begin_smoothing(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                      int terrain_class) {
+    // Spacings grow on routes longer than `MAX_FULL_ROUTE_METERS`; otherwise the control
+    // points and curve positions would reach their array limits and cut the curve short.
     start_smoothing_caches();
     allocate_smoothing_arrays();
     float total_length = measure_points_length(squad->route, squad->route_count);
@@ -882,7 +896,8 @@ void begin_smoothing(Squad *squad, float max_radius, float half_width, float ful
     int control_count = put_control_points(squad, control_spacing, smoothing_control,
                                            &lead_in_control_count);
 
-    // `stamp_hash` lets `run_smoothing` notice a change of the stamped parked squads.
+    // The route runs through the formation middle. A route radius of `full_speed_min_radius +
+    // half_width` keeps the inner formation edge on a radius that units can drive at full speed.
     smoothing = (Smoothing){
         .squad = squad,
         .clearance = {
@@ -904,17 +919,18 @@ void begin_smoothing(Squad *squad, float max_radius, float half_width, float ful
 }
 
 
-// `run_smoothing` runs the smoothing of this thread until it finishes, or until it has run
-// `max_clearance_tests` clearance tests in this call. It returns true when the smoothing finished.
+// `run_smoothing()` continues the smoothing job of this thread for about `max_clearance_tests`
+// new clearance tests, and returns whether the job finished.
 bool run_smoothing(int max_clearance_tests) {
-    // Memo entries from before a change of the stamped cells would hold stale clearance tests.
+    // Callers may stamp parked units anew between calls, and tests made with other stamped
+    // cells would be wrong. A changed stamp hash therefore empties the memo.
     uint32_t stamp_hash = hash_stamped_cells();
     if (stamp_hash != smoothing.stamp_hash) {
         start_clearance_generation();
         smoothing.stamp_hash = stamp_hash;
     }
 
-    // An iteration that starts within the budget runs to its end, so a call can exceed it.
+    // The budget is checked between passes only; the last pass can exceed it.
     int first_test_count = clearance_test_count;
     while (smoothing.phase != SMOOTHING_FINISHED) {
         if (clearance_test_count - first_test_count >= max_clearance_tests)
@@ -928,13 +944,13 @@ bool run_smoothing(int max_clearance_tests) {
 }
 
 
-// `get_clearance_test_count` returns the number of clearance tests of this thread so far.
+// `get_clearance_test_count()` returns the clearance tests run on this thread so far.
 int get_clearance_test_count(void) {
     return clearance_test_count;
 }
 
 
-// `smooth_route` runs the whole smoothing of the route of a squad in one call.
+// `smooth_route()` smooths the squad route in one call, without a test budget.
 void smooth_route(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                   int terrain_class) {
     begin_smoothing(squad, max_radius, half_width, full_speed_min_radius, terrain_class);

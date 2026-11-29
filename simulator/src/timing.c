@@ -1,10 +1,11 @@
-// Wall clock for the timing of ticks, with the performance counter of Windows. This file includes
-// windows.h, so it does not include sim.h.
+// Wall-clock timer for measuring how long the simulator takes to compute each tick. This file
+// includes windows.h and not sim.h. TODO: confirm why; bridge.c compiles both together.
+
 #include <windows.h>
 
 
-// `read_clock_seconds` returns the time of the performance counter, in seconds. Only differences
-// of two readings have a meaning.
+// `read_clock_seconds` returns the Windows high-resolution performance counter in seconds.
+// Only differences between two readings are meaningful; the zero point is arbitrary.
 double read_clock_seconds(void) {
     LARGE_INTEGER frequency;
     LARGE_INTEGER count;

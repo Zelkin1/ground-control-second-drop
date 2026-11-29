@@ -1,0 +1,170 @@
+// Declarations that only the simulator uses: map tools, unit types and profiles, scenarios,
+// rollout recording, the result table, the replay trace, and the clock. They are kept out of
+// sim.h, which the game mod also compiles.
+#ifndef SIMULATOR_H
+#define SIMULATOR_H
+
+#include "sim.h"
+
+// `find_spots` loads the map `searched_map_name` and tries `try_count` random medium tank
+// routes on it. For each route with a path, it prints the route ends, the ratio of path length
+// to straight distance, the turn count, and the narrowest passage.
+void find_spots(const char *searched_map_name, int try_count);
+
+// `search_test_route` searches a path for `unit_type` from `start` to `end` with the game
+// search, backward only when the forward search fails. It stores the path in `path_points` and
+// returns its point count, or 0 when no path is found.
+int search_test_route(V2 start, V2 end, const UnitType *unit_type);
+
+// `check_path_search` loads the map `map_name_to_check` and compares `search_count` random
+// searches of the game code with its C copy. It prints the totals and the number of
+// differences. The totals are not reset; a second call would add to those of the first.
+void check_path_search(const char *map_name_to_check, int search_count);
+
+// Unit profiles (`--profile`), the armor profiles of the game. `PROFILE_SPEED_MODIFIER` holds
+// the factor that each profile applies to the top speed of a unit when the unit spawns.
+enum { PROFILE_BALANCED, PROFILE_DEFENSIVE, PROFILE_OFFENSIVE, PROFILE_SPEED, PROFILE_COUNT };
+
+// Names that `--faction` and `--profile` accept, indexed by the faction values of sim.h and
+// by the profile values.
+extern const char *FACTION_NAME[FACTION_COUNT];
+extern const char *PROFILE_NAME[PROFILE_COUNT];
+extern const float PROFILE_SPEED_MODIFIER[PROFILE_COUNT];
+
+// Crayven unit types that the scenarios use. The types of the other factions are reached
+// through `get_faction_unit_type`.
+extern const UnitType MEDIUM_TANK;
+extern const UnitType LIGHT_TANK;
+extern const UnitType HEAVY_TANK;
+extern const UnitType MARINE;
+extern const UnitType COMMAND_APC;
+
+// `get_faction_unit_type` returns the unit type of `faction` that has the same role as the
+// Crayven type `unit_type`. A type that is not a Crayven type is returned unchanged.
+const UnitType *get_faction_unit_type(const UnitType *unit_type, int faction);
+
+// Number of scenarios, and number of those that run when no scenario is named.
+#define SCENARIO_COUNT 24
+#define RUN_ORDER_COUNT 21
+
+// Formation layouts of the scenario squads (`--layout`).
+enum { LAYOUT_SQUARE, LAYOUT_LINE, LAYOUT_COUNT };
+
+// Speed boost of the scenarios (`--boost`, `--boostcycle`, `--booststagger`). `NO_BOOST` as
+// the start time turns the boost off, and `NO_BOOST_CYCLE` as the cycle length gives one
+// boost of fixed length instead of a cycle of boosts and pauses.
+#define NO_BOOST -1e9f
+#define NO_BOOST_CYCLE 0.0f
+
+// Command-line variants that apply to all scenarios.
+extern const char *LAYOUT_NAME[LAYOUT_COUNT];   // names that `--layout` accepts
+extern int scenario_faction;                    // `--faction` value
+extern int max_member_count;                    // `--members` limit, or 0 for full squads
+extern int scenario_layout;                     // `--layout` value
+extern int scenario_profile;                    // `--profile` value
+extern float boost_start_seconds;               // start of the first squad boost
+extern float boost_cycle_seconds;               // length of each boost and of each pause
+extern float boost_stagger_seconds;             // delay of each squad boost after the boost
+                                                // of the squad with the next lower index
+
+// `update_speed_effects` sets the top speed and acceleration of each unit for this tick, from
+// the base values, the boosts, and the reverse speed limit.
+void update_speed_effects(void);
+
+// Scenario names on the command line and in the results, the description of each scenario
+// in the trace, and the scenarios that run when none is named, in their order.
+extern const char *SCENARIO_NAME[SCENARIO_COUNT];
+extern const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT];
+extern const int SCENARIO_RUN_ORDER[RUN_ORDER_COUNT];
+
+// Orders of the scenario, per squad. An order with `order_seconds` above 0 comes at that time,
+// and the others at the start. A zero `order_facings` entry leaves the facing to the move
+// order. The second order comes at `second_order_seconds`.
+extern V2 order_destinations[MAX_SQUADS];
+extern V2 order_facings[MAX_SQUADS];
+extern bool has_order[MAX_SQUADS];
+extern float order_seconds[MAX_SQUADS];
+extern V2 second_order_destinations[MAX_SQUADS];
+extern float second_order_seconds[MAX_SQUADS];
+extern bool has_second_order[MAX_SQUADS];
+
+// Further order of a scenario, for scenarios that give a squad more than two orders.
+typedef struct {
+    int squad_index;
+    float seconds;                              // run time at which the order is given
+    V2 destination;
+    bool is_given;
+} TimedOrder;
+
+// Timed order list. Orders beyond `MAX_TIMED_ORDERS` are dropped without notice.
+#define MAX_TIMED_ORDERS 128
+extern TimedOrder timed_orders[MAX_TIMED_ORDERS];
+extern int timed_order_count;
+
+// `set_up_scenario` loads the map of a scenario and places its squads and orders. A nonzero
+// `seed` moves the squads and units by small random amounts, with a different random sequence
+// for each scenario; seed 0 places them exactly.
+void set_up_scenario(int scenario_index, unsigned seed);
+
+// Team of the scenario squads, and the game formation types of the square and line layouts.
+#define SCENARIO_TEAM 1
+#define SQUARE_FORMATION_TYPE 1
+#define LINE_FORMATION_TYPE 0
+
+// `add_squad` adds a parked squad of `member_count` units, laid out by the game layout for
+// `formation_type`, centered on `row_center` and facing `direction`. It exits the program when
+// the layout fails.
+void add_squad(const UnitType *unit_type, int member_count, int team, V2 row_center,
+               V2 direction, int formation_type);
+// `is_free_spot` tells whether a unit of `radius` and `terrain_class` can start at `point`:
+// the map cell must be passable for the class, and the unit must keep a small gap from all
+// units placed so far.
+bool is_free_spot(V2 point, float radius, int terrain_class);
+// `set_order` sets the first order of a squad, given on the first tick unless the scenario
+// also sets a delay in `order_seconds`.
+void set_order(int squad_index, V2 destination);
+// `set_second_order` sets an order that replaces the current one at `seconds`.
+void set_second_order(int squad_index, float seconds, V2 destination);
+// `clear_scenario` removes all units, squads, and scenario orders.
+void clear_scenario(void);
+
+// `set_up_training_orders` places random squads and orders for the neural network training
+// run of `seed`. It draws the run again, up to a limit, until at least one squad has an order.
+void set_up_training_orders(unsigned seed);
+
+// Rollout file (`--rollout`) for training the neural network. For each unit that the network
+// drives, it holds one record per network decision, with the network inputs and outputs, the
+// decision of the hand-made driving as labels, and the reward since the decision before it.
+// `open_rollout_file` creates the file and returns false when it cannot.
+// `record_rollout_tick` and `end_rollout_run` write nothing while no file is open.
+bool open_rollout_file(const char *path);
+void close_rollout_file(void);
+void begin_rollout_run(int run_index);
+void record_rollout_tick(void);
+void end_rollout_run(void);
+
+// `measure` updates the measurements of all units and squads after a tick, for the result
+// table.
+void measure(void);
+
+// `print_result_header` prints the column names of the result table.
+void print_result_header(void);
+
+extern FILE *trace_file;                        // file of the replay trace, or NULL for none
+
+// Replay trace and result table. `begin_trace_run` starts the trace object of a run, and
+// `write_trace_frame` adds the unit positions of one frame. `report_squad` prints the result
+// row of a squad and, while `trace_file` is open, adds the squad to the trace; a squad
+// without an order gets no result row. After the last frame, `write_trace_grid` adds the
+// terrain cells of the box that holds all unit positions of the run, with a margin. The
+// caller writes the JSON brackets between these parts (`run_scenario()` in sim.c).
+void begin_trace_run(int scenario_index);
+void write_trace_frame(bool is_first);
+void report_squad(int scenario_index, int squad_index);
+void write_trace_grid(void);
+
+// `read_clock_seconds` reads the high-resolution clock, for compute time measurements. Only
+// differences between two readings are meaningful.
+double read_clock_seconds(void);
+
+#endif

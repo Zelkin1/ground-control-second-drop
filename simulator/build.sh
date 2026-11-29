@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# This script builds build/sim.exe with the bundled llvm-mingw. The exe is linked at 0x10000
-# without ASLR (address space layout randomization, which loads an exe at a random address), so
-# that the real gc.exe image fits at 0x400000 inside the .bss of sim.exe (see
-# simulator/src/game/game_image.c). The linker lays out the .bss of the objects in the order of
-# `SOURCES`, so game_image.c comes first: the large unit and squad arrays of sim.c would otherwise
-# start the space past 0x400000.
+# This script builds build/sim.exe with the bundled llvm-mingw. The real gc.exe image must sit at
+# 0x400000, inside the .bss of sim.exe (see simulator/src/game/game_image.c). The exe is linked at
+# 0x10000 without ASLR (address space layout randomization, which loads an exe at a random
+# address): at the default base 0x400000 or at a random address, sim.exe itself could cover that
+# address. The linker lays out the .bss of the objects in the order of `SOURCES`, and game_image.c
+# comes first: after the large unit and squad arrays of sim.c, the space for the gc.exe image
+# would start past 0x400000.
 # `-msse2 -mfpmath=sse` makes the float math of the simulator itself use SSE, not the x87 unit.
 # TODO: confirm why. Code hooked into the game needs SSE to keep full precision, because the game
 # sets the x87 precision mode, but it is not known whether the simulator needs it too.
 #
-# Sources: the simulator compiles the squad movement code of the mod from mod/pathfinding/: sim.h,
-# the switches, the clearance fields of the maps, the worker threads, the base game steps in
-# game/ and formation following with the coordination between squads in formation/.
+# Sources: the script compiles the mod's squad movement code from mod/pathfinding/: sim.h, the
+# switches, the map clearance fields, the worker threads, the base game steps in game/, formation
+# following with the coordination between squads in formation/, and neural pathing in neural/.
 # simulator/src/ holds the simulator alone: the main loop, the unit types, the scenarios, the
-# metrics, the timing, and in simulator/src/game/ the rebuilt movement of the original game and
-# the mapping of gc.exe.
+# metrics, the timing, the training rollouts and orders, the path search check, and in
+# simulator/src/game/ the rebuilt movement of the original game and the mapping of gc.exe.
 # `INCLUDE_FLAGS` lets every file include each header by its plain name, such as "sim.h".
 #
 # Speed: each source file compiles to its own object file in build/obj, all files at the same
@@ -24,17 +25,17 @@
 # notice that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-COMPILER=toolchain/llvm-mingw/bin/i686-w64-mingw32-clang
+COMPILER=tools/toolchain/llvm-mingw/bin/i686-w64-mingw32-clang
 COMPILE_FLAGS=(-std=c11 -O2 -msse2 -mfpmath=sse -Wall -Wextra)
 PATHFINDING_DIR=mod/pathfinding
 INCLUDE_FLAGS=(-I"$PATHFINDING_DIR" -I"$PATHFINDING_DIR/game" -I"$PATHFINDING_DIR/formation"
-    -Isimulator/src)
+    -I"$PATHFINDING_DIR/neural" -Isimulator/src)
 LINK_FLAGS=(-static -Wl,--image-base,0x10000 -Wl,--disable-dynamicbase)
 SOURCES=(
     simulator/src/game/game_image.c
-    simulator/src/sim.c simulator/src/find.c simulator/src/units.c simulator/src/scenarios.c simulator/src/metrics.c
-    simulator/src/timing.c simulator/src/game/movement.c simulator/src/game/physics.c simulator/src/game/squad.c
-    simulator/src/game/boarding.c
+    simulator/src/sim.c simulator/src/find.c simulator/src/units.c simulator/src/scenarios.c
+    simulator/src/metrics.c simulator/src/timing.c simulator/src/game/movement.c
+    simulator/src/game/physics.c simulator/src/game/squad.c simulator/src/game/boarding.c
     "$PATHFINDING_DIR/maps.c" "$PATHFINDING_DIR/workers.c" "$PATHFINDING_DIR/switches.c"
     "$PATHFINDING_DIR/game/game.c" "$PATHFINDING_DIR/game/mover_steps.c"
     "$PATHFINDING_DIR/game/reroute.c" "$PATHFINDING_DIR/game/moving_ahead.c"
@@ -43,6 +44,10 @@ SOURCES=(
     "$PATHFINDING_DIR/formation/formation.c" "$PATHFINDING_DIR/formation/steering.c"
     "$PATHFINDING_DIR/formation/coordination.c" "$PATHFINDING_DIR/formation/tuning.c"
     "$PATHFINDING_DIR/formation/stamping.c" "$PATHFINDING_DIR/formation/detour.c"
+    "$PATHFINDING_DIR/neural/neural_net.c" "$PATHFINDING_DIR/neural/neural_inputs.c"
+    "$PATHFINDING_DIR/neural/neural_driving.c" "$PATHFINDING_DIR/neural/distance_field.c"
+    simulator/src/rollout.c simulator/src/training_orders.c simulator/src/search_check.c
+    "$PATHFINDING_DIR/game/path_search.c"
 )
 OBJECT_DIR=build/obj
 mkdir -p "$OBJECT_DIR"
@@ -54,7 +59,7 @@ is_object_current() {
     local object=$2
     [ -f "$object" ] && [ "$object" -nt "$source" ] || return 1
     for header in "$PATHFINDING_DIR"/*.h "$PATHFINDING_DIR"/game/*.h \
-        "$PATHFINDING_DIR"/formation/*.h; do
+        "$PATHFINDING_DIR"/formation/*.h "$PATHFINDING_DIR"/neural/*.h simulator/src/*.h; do
         [ "$object" -nt "$header" ] || return 1
     done
 }

@@ -1,16 +1,13 @@
-// Modern screen sizes in the video menu (`modern_resolution` in gcmod.ini). The video menu of
-// gc.exe offers 640x480, 800x600 and 1024x768 as size indexes 0 to 2 (index 3 is 1600x1200 of the
-// command line option -1600, which the menu never lists). The mod adds 1920x1080, 2560x1440 and
-// 3840x2160 as indexes 4 to 6 to that list, up to the desktop size, and applies them in place of
-// the game. Once per pass of its main
-// loop, the game compares the menu choice with what it applied last, and after a change it
-// releases the D3DX context of its renderer and creates it again at the new size (0x403f20). The
-// hook on that function does the same for the new indexes, which the game code cannot read.
+// Modern screen sizes: adds 1920x1080, 2560x1440 and 3840x2160 to the video menu, whose own sizes
+// are 640x480, 800x600 and 1024x768. The mod resizes the D3DX renderer itself to a modern size,
+// since the game's apply function would find no width for it, and saves the size in the
+// `resolution` line of gcmod.ini. At the next start, `hook_set_renderer_size` creates the
+// renderer at that saved size, and `hook_apply_video_menu` puts it into the menu choice.
 //
-// The game saves the width that it applied in data/gcvideo.dat, and at the next start it would
-// end with the fatal error "Unsupported resolution" for a width that is not one of its own, before
-// the core loads. So that field keeps 1024 (the start width), the core saves a new size in the
-// `resolution` line of gcmod.ini, and it chooses that size again once the intro movies end.
+// Addresses are code and data addresses in gc.exe, and the other numbers below are byte offsets
+// in game objects or vtable slots. Each `*_STOLEN_BYTES` count is the length of the whole
+// instructions that the hook overwrites at its address.
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,108 +18,89 @@
 
 #define THISCALL __attribute__((thiscall))
 
-// Function that applies the choice of the video menu (no arguments, returns a byte: 1 keeps the
-// game running). The main loop of WinMain (0x404210) calls it while the renderer is active. Its
-// first instruction is mov eax, fs:[0] (6 bytes, decompilation/tools/gcdis.py dis 403f20).
+// Applies the choices of the video menu. The main loop (in `WinMain`, 0x404210) calls it at each
+// iteration while the renderer is active. It compares the menu choices with the settings applied
+// last, and after a change, it releases the D3DX context and creates it again at the new size.
 #define APPLY_VIDEO_MENU_ADDRESS 0x403f20
 #define APPLY_VIDEO_MENU_STOLEN_BYTES 6
 
-// Function that adds one entry to the list of sizes of the video menu (thiscall: list, label,
-// size index; it copies the label). Only the builder of the video page (0x47e380) calls it, once
-// per size. Its first instructions are push ebx, push ebp, mov ebx, ecx and push 0xc (6 bytes).
+// Adds one labeled entry to a row of screen sizes in the video menu.
 #define ADD_SIZE_ENTRY_ADDRESS 0x463200
 #define ADD_SIZE_ENTRY_STOLEN_BYTES 6
 
-// Function that appends a widget to a menu page, which shows each widget on a line of its own
-// (thiscall: page, widget, flag; the builder of the video page passes the flag 0). Its first
-// instructions are push ebx, push esi, push edi and mov esi, ecx (5 bytes).
+// Adds a widget to a menu page.
 #define ADD_PAGE_WIDGET_ADDRESS 0x467cc0
 #define ADD_PAGE_WIDGET_STOLEN_BYTES 5
 
-// A size list is a row of check boxes (0x60 bytes, constructor 0x462d80, thiscall: one byte, 0
-// in the video page). `+0x34` points to the size index that the row shows checked and sets on a
-// click; every row bound to the same index acts as one choice. Slot 4 of its vtable (0x4620c0,
-// thiscall: left, top, right, bottom) sets its area, -1 for a size taken from its content.
-// The game allocates widgets with its operator new 0x5e89be (cdecl: size), and a page deletes
-// them when it closes.
-#define GAME_NEW_ADDRESS 0x5e89be
-#define CONSTRUCT_SIZE_ROW_ADDRESS 0x462d80
-#define SIZE_ROW_BYTES 0x60
-#define SIZE_ROW_INDEX_POINTER 0x34
+// Size row: the menu widget that lists screen sizes. Slot 4 of the widget vtable (0x4620c0) sets
+// the widget area from its left, top, right and bottom edges.
+#define GAME_NEW_ADDRESS 0x5e89be             // the game's `operator new`
+#define CONSTRUCT_SIZE_ROW_ADDRESS 0x462d80   // size row constructor
+#define SIZE_ROW_BYTES 0x60                   // byte count of a size row object
+#define SIZE_ROW_INDEX_POINTER 0x34           // points to the size index that the row sets
 #define SET_AREA_SLOT 4
-#define AREA_FROM_CONTENT -1
+#define AREA_FROM_CONTENT -1                  // edge that the widget takes from its content
 
-// Pointers to game objects, at fixed addresses in gc.exe.
-#define SETTINGS_POINTER_ADDRESS 0x6a8094   // settings block of the game
-#define RENDERER_POINTER_ADDRESS 0x6a8090   // renderer of the game
-#define APP_POINTER_ADDRESS 0x6997cc        // application object, whose states 0x4018a0 runs
-#define MOUSE_POINTER_ADDRESS 0x69b694      // mouse object
+// Global pointers to the game objects.
+#define SETTINGS_POINTER_ADDRESS 0x6a8094     // video settings
+#define RENDERER_POINTER_ADDRESS 0x6a8090
+#define APP_POINTER_ADDRESS 0x6997cc          // application, which plays the start-up movies
+#define MOUSE_POINTER_ADDRESS 0x69b694
 
-// Fields of the settings block: the choice of the video menu, then what the game applied.
-#define MENU_DEVICE_INDEX 0x7c4             // device in the device table
-#define MENU_SIZE_INDEX 0x7c8               // size index
-#define MENU_IS_FULLSCREEN 0x7cc            // byte
-#define MENU_IS_32_BIT 0x818                // byte: 32-bit color, else 16-bit
-#define DEVICE_TABLE 0x98c                  // `DEVICE_ENTRY_SIZE` bytes per device, from index 0
+// Video settings fields. `MENU_*` fields hold the choices of the menu, and `APPLIED_*` fields the
+// settings in use.
+#define MENU_DEVICE_INDEX 0x7c4               // index in `DEVICE_TABLE`
+#define MENU_SIZE_INDEX 0x7c8                 // index of the chosen size entry
+#define MENU_IS_FULLSCREEN 0x7cc
+#define MENU_IS_32_BIT 0x818                  // color depth
+#define DEVICE_TABLE 0x98c                    // array of Direct3D device entries
 #define APPLIED_DEVICE_INDEX 0xd00
-#define APPLIED_WIDTH 0xd08                 // the width that gcvideo.dat saves
-#define APPLIED_IS_WINDOWED 0xd0c           // byte
-#define APPLIED_IS_32_BIT 0xd0d             // byte
+#define APPLIED_WIDTH 0xd08
+#define APPLIED_IS_WINDOWED 0xd0c
+#define APPLIED_IS_32_BIT 0xd0d
 
-// Fields of one entry of the device table (0x402d90 fills it). The widest width of the menu is
-// 1024 for a hardware device, unless the capability file of the game or -1600 sets another.
+// Entries of `DEVICE_TABLE`.
 #define DEVICE_ENTRY_SIZE 0x10
-#define DEVICE_MAX_WIDTH 0xc
+#define DEVICE_MAX_WIDTH 0xc                  // largest screen width that the device supports
 
-// Size indexes. The game lists the new sizes only after its 1024x768 entry, which it adds only
-// for a device whose widest width is above 800. 1024x768 is also the size of the start.
+// Size entry indices. The game's menu lists 640x480, 800x600 and 1024x768 as indices 0 to 2.
+// Index 3 is 1600x1200, from the command line option -1600, which the menu never lists. The
+// modern sizes take indices 4 to 6.
 #define START_SIZE_INDEX 2
 #define START_WIDTH 1024
 #define START_HEIGHT 768
 #define FIRST_MODERN_SIZE_INDEX 4
-#define NO_SIZE_INDEX -1
+#define NO_SIZE_INDEX -1                      // no modern size
 
-// Renderer. The D3DX renderer (constructor 0x431cd0) has this vtable; the software renderer
-// (0x51bfe0) has another and stays at the sizes of the game. Slot 1 (0x431e30) releases the D3DX
-// context; slot 2 (0x431eb0, thiscall: width, height, flag) stores the size and creates the
-// context again. The game passes the flag 1 for a change after the start, which skips the
-// capability lookup.
+// D3DX renderer. `RENDERER_WIDTH` and `RENDERER_HEIGHT` hold the layout size, which `ui_scale.c`
+// sets below the screen size while it scales the interface.
 #define D3DX_RENDERER_VTABLE 0x611588
 #define RENDERER_WIDTH 0x1c
 #define RENDERER_HEIGHT 0x20
-#define RELEASE_CONTEXT_SLOT 1
-#define SET_SIZE_SLOT 2
-#define IS_SIZE_CHANGE 1
+#define RELEASE_CONTEXT_SLOT 1                // vtable slot
+#define SET_SIZE_SLOT 2                       // vtable slot
+#define IS_SIZE_CHANGE 1                      // set-size flag of a change after the first screen
 
-// Slot 2 of the D3DX renderer, which the game calls with the flag 0 at the start (0x401140,
-// before the first screen) and after a change of device. Its first instructions are mov edx,
-// [esp + 8] and mov eax, [esp + 4] (8 bytes).
+// Sets the renderer screen size, also when the game creates its first screen.
 #define SET_RENDERER_SIZE_ADDRESS 0x431eb0
 #define SET_RENDERER_SIZE_STOLEN_BYTES 8
 
-// The application object holds the Bink movie that it plays first, or NULL without one. Its
-// states 0, 1 and 2 open the movies sierra, massive and intro, each with the state that follows
-// it (1, 2 or 3) as the next state; state 7 plays the open movie and then goes to the next state.
-// The movie draws with the DirectDraw surfaces of the D3DX context that existed when it opened,
-// so a new context while it plays would leave it with released surfaces. When the player skips a
-// movie, the game destroys it with 0x418460 (thiscall, no arguments) and its operator delete
-// 0x5e89e7 (cdecl: pointer).
-#define APP_MOVIE 0
+// Application fields, and the functions that free a movie when the player skips it.
+#define APP_MOVIE 0                           // open start-up movie, or NULL
 #define APP_STATE 4
-#define APP_NEXT_STATE 8
-#define DESTROY_MOVIE_ADDRESS 0x418460
-#define GAME_DELETE_ADDRESS 0x5e89e7
+#define APP_NEXT_STATE 8                      // state after the open movie
+#define DESTROY_MOVIE_ADDRESS 0x418460        // movie destructor
+#define GAME_DELETE_ADDRESS 0x5e89e7          // the game's `operator delete`
 
-// 0x419330 (thiscall on the mouse object: left, top, right, bottom) sets the screen area in which
-// the game moves its cursor.
+// Keeps the cursor inside a rectangle in layout pixels.
 #define SET_MOUSE_AREA_ADDRESS 0x419330
 
-#define SIZE_TEXT_SIZE 16                   // room for "3840x2160"
+#define SIZE_TEXT_SIZE 16                     // room for "3840x2160" or "off"
 
 typedef bool (*ApplyVideoMenuFunction)(void);
 typedef void(THISCALL *DestroyMovieFunction)(void *movie);
 typedef void (*GameDeleteFunction)(void *object);
-typedef void(THISCALL *AddSizeEntryFunction)(void *size_list, const char *label, int size_index);
+typedef void(THISCALL *AddSizeEntryFunction)(void *size_row, const char *label, int size_index);
 typedef void(THISCALL *AddPageWidgetFunction)(void *page, void *widget, int flag);
 typedef void *(*GameNewFunction)(size_t byte_count);
 typedef void *(THISCALL *ConstructSizeRowFunction)(void *size_row, int flag);
@@ -132,13 +110,15 @@ typedef HRESULT(THISCALL *SetSizeFunction)(void *renderer, int width, int height
 typedef void(THISCALL *SetMouseAreaFunction)(void *mouse, int left, int top, int right,
                                              int bottom);
 
+// A screen size that the mod adds, and the label of its entry in the size row.
 typedef struct {
     int width;
     int height;
-    const char *label;                      // text of the entry, in the form of the game's own
+    const char *label;
 } ModernSize;
 
-// New sizes of the video menu; size index `FIRST_MODERN_SIZE_INDEX` + array index.
+// The modern sizes in the order of the size row. Element `i` has the size entry index
+// `FIRST_MODERN_SIZE_INDEX + i`.
 static const ModernSize MODERN_SIZES[] = {
     {
         .width = 1920,
@@ -158,30 +138,42 @@ static const ModernSize MODERN_SIZES[] = {
 };
 #define MODERN_SIZE_COUNT (int)(sizeof MODERN_SIZES / sizeof MODERN_SIZES[0])
 
-static ApplyVideoMenuFunction original_apply_video_menu;   // trampoline of 0x403f20
-static SetSizeFunction original_set_renderer_size;         // trampoline of 0x431eb0
-static AddSizeEntryFunction original_add_size_entry;       // trampoline of 0x463200
-static AddPageWidgetFunction original_add_page_widget;     // trampoline of 0x467cc0
-static void *game_size_row;           // size list of the game in the video page being built
-static void *modern_size_row;         // row of the new sizes that goes on the line below it
-static bool is_size_offered[MODERN_SIZE_COUNT];   // the display has a mode of that size
-static int saved_size_index = NO_SIZE_INDEX;      // size of the `resolution` line of gcmod.ini
-static bool is_restore_pending;       // the saved size still has to go into the menu choice
-static int resized_size_index = NO_SIZE_INDEX;    // size index of the last change of the hook
-static int resized_width;             // size of the renderer after that change
+static ApplyVideoMenuFunction original_apply_video_menu;
+static SetSizeFunction original_set_renderer_size;
+static AddSizeEntryFunction original_add_size_entry;
+static AddPageWidgetFunction original_add_page_widget;
+
+// Rows of the video menu page that the game is building: its own size row, and the row of
+// modern sizes that goes right after it on the page.
+static void *game_size_row;
+static void *modern_size_row;
+
+// Indexed like `MODERN_SIZES`: whether the size row shows each size.
+static bool is_size_offered[MODERN_SIZE_COUNT];
+
+// Size entry index of the `resolution` line in gcmod.ini. While `is_restore_pending` is set, the
+// first apply of the video menu still has to choose that size.
+static int saved_size_index = NO_SIZE_INDEX;
+static bool is_restore_pending;
+
+// Size entry index and resulting screen size of the last resize by `resize_renderer()`.
+static int resized_size_index = NO_SIZE_INDEX;
+static int resized_width;
 static int resized_height;
-static int desktop_width;             // size of the Windows desktop
+
+static int desktop_width;
 static int desktop_height;
 
 
-// `get_modern_size` returns the new size of the size index `size_index`.
+// `get_modern_size` returns the modern size of a size entry index from `FIRST_MODERN_SIZE_INDEX`
+// up.
 static const ModernSize *get_modern_size(int size_index) {
     return &MODERN_SIZES[size_index - FIRST_MODERN_SIZE_INDEX];
 }
 
 
-// `get_start_width` returns the width that the hook leaves in the applied field during a new
-// size: 1024, but at most the widest width of the chosen device, as the game would apply it.
+// `get_start_width` returns the start width of 1024, limited to the largest width that the device
+// chosen in the menu supports.
 static int get_start_width(const void *settings) {
     int device_index = read_int(settings, MENU_DEVICE_INDEX);
     int device_offset = DEVICE_TABLE + device_index * DEVICE_ENTRY_SIZE;
@@ -190,26 +182,29 @@ static int get_start_width(const void *settings) {
 }
 
 
-// `is_device_change` tells whether the menu chooses another device, or a change between window
-// and full screen. The game then makes a new renderer, which the hook leaves to the game.
+// `is_device_change` returns whether the menu chooses another Direct3D device or another window
+// mode than the ones in use. A size change in place cannot apply such a change.
 static bool is_device_change(const void *settings) {
     bool is_same_device =
         read_int(settings, MENU_DEVICE_INDEX) == read_int(settings, APPLIED_DEVICE_INDEX);
     bool is_fullscreen = read_byte(settings, MENU_IS_FULLSCREEN) != 0;
     bool is_windowed = read_byte(settings, APPLIED_IS_WINDOWED) != 0;
+
+    // A fullscreen choice while the screen is windowed, or a windowed choice while it is
+    // fullscreen, changes the window mode.
     return !is_same_device || is_fullscreen == is_windowed;
 }
 
 
-// `is_movie_playing` tells whether the application has one of its Bink movies of the start open.
+// `is_movie_playing` returns whether the application plays one of the start-up movies.
 static bool is_movie_playing(void) {
-    const void *app = *(void **)APP_POINTER_ADDRESS;
+    const void *app = read_pointer((const void *)APP_POINTER_ADDRESS, 0);
     return app && read_pointer(app, APP_MOVIE);
 }
 
 
-// `save_size` writes the size of `size_index`, or "off" for `NO_SIZE_INDEX`, into the
-// `resolution` line of gcmod.ini, unless the line already holds it.
+// `save_size` writes a modern size, or "off" for `NO_SIZE_INDEX`, to the `resolution` line in
+// gcmod.ini. It skips the write when the line already holds that size.
 static void save_size(int size_index) {
     if (size_index == saved_size_index)
         return;
@@ -218,13 +213,14 @@ static void save_size(int size_index) {
         const ModernSize *size = get_modern_size(size_index);
         snprintf(size_text, sizeof size_text, "%dx%d", size->width, size->height);
     }
-    if (save_resolution_line(size_text))
+    if (save_config_line("resolution", size_text))
         saved_size_index = size_index;
 }
 
 
-// `run_game_change` runs the code of the game that applies the video menu. That code would read
-// no width for a new size index, so it gets the start index in its place for that call.
+// `run_game_change` lets the game apply the video menu. The game would find no width for a modern
+// entry index. During its call, it sees the 1024x768 entry instead, and the menu gets the modern
+// entry back after it.
 static bool run_game_change(void *settings) {
     int size_index = read_int(settings, MENU_SIZE_INDEX);
     bool is_modern_size = size_index >= FIRST_MODERN_SIZE_INDEX;
@@ -237,9 +233,8 @@ static bool run_game_change(void *settings) {
 }
 
 
-// `resize_renderer` creates the D3DX context of `renderer` again at the size of `size_index`, as
-// the game does after a change in its video menu, and fits the cursor area to the new size. It
-// returns false when Direct3D refused that size; the renderer then has the start size.
+// `resize_renderer` changes the screen of the D3DX renderer to a modern size in place, and falls
+// back to 1024x768 when Direct3D refuses that size. It returns whether Direct3D accepted it.
 static bool resize_renderer(void *renderer, int size_index) {
     const ModernSize *size = get_modern_size(size_index);
     void *const *vtable = read_pointer(renderer, 0);
@@ -248,8 +243,8 @@ static bool resize_renderer(void *renderer, int size_index) {
     release_context(renderer);
     bool is_resized = SUCCEEDED(set_size(renderer, size->width, size->height, IS_SIZE_CHANGE));
 
-    // The game shows the error text of a failed context and goes on without a Direct3D device,
-    // which would crash its next frame, so the start size replaces the refused one.
+    // Without a fallback, the game would show the error text of the failed context and go on
+    // without a Direct3D device, which would crash its next frame.
     if (!is_resized) {
         write_log("resolution: Direct3D refused %s; back to %dx%d", size->label, START_WIDTH,
                   START_HEIGHT);
@@ -257,22 +252,25 @@ static bool resize_renderer(void *renderer, int size_index) {
         set_size(renderer, START_WIDTH, START_HEIGHT, IS_SIZE_CHANGE);
     }
 
-    // The screen size is read back, since a smaller result than the one asked for would
-    // otherwise make the hook ask again at every pass. The cursor area takes the renderer size,
-    // which is smaller than the screen under `ui_scale` (ui_scale.c).
+    // `is_size_applied()` accepts the resulting screen size for this entry, even when it differs
+    // from the target. Otherwise, each apply of the video menu would resize the screen again.
     resized_size_index = size_index;
     read_screen_size(renderer, &resized_width, &resized_height);
+
+    // This resize bypasses the game's own size change. Without a new cursor area, the cursor would
+    // stay inside the area of the old size.
     SetMouseAreaFunction set_mouse_area = (SetMouseAreaFunction)SET_MOUSE_AREA_ADDRESS;
     int layout_width = read_int(renderer, RENDERER_WIDTH);
     int layout_height = read_int(renderer, RENDERER_HEIGHT);
-    set_mouse_area(*(void **)MOUSE_POINTER_ADDRESS, 0, 0, layout_width, layout_height);
+    void *mouse = read_pointer((const void *)MOUSE_POINTER_ADDRESS, 0);
+    set_mouse_area(mouse, 0, 0, layout_width, layout_height);
     write_log("resolution: screen now %dx%d", resized_width, resized_height);
     return is_resized;
 }
 
 
-// `is_size_applied` tells whether `renderer` already has the size of `size_index`, or the result
-// of the last change of the hook to that size.
+// `is_size_applied` returns whether the screen has the modern size of `size_index`, or the screen
+// size that the last resize to this entry produced.
 static bool is_size_applied(const void *renderer, int size_index) {
     const ModernSize *size = get_modern_size(size_index);
     int width;
@@ -285,8 +283,8 @@ static bool is_size_applied(const void *renderer, int size_index) {
 }
 
 
-// `is_modern_size_current` tells whether `renderer` has the size of `size_index` and the color
-// depth of the menu.
+// `is_modern_size_current` returns whether the screen already shows the modern size of
+// `size_index` at the color depth chosen in the menu.
 static bool is_modern_size_current(const void *settings, const void *renderer, int size_index) {
     uint8_t is_menu_32_bit = read_byte(settings, MENU_IS_32_BIT);
     bool is_same_color = is_menu_32_bit == read_byte(settings, APPLIED_IS_32_BIT);
@@ -294,23 +292,26 @@ static bool is_modern_size_current(const void *settings, const void *renderer, i
 }
 
 
-// `apply_modern_size` makes `renderer` use the new size of `size_index` and the color depth of
-// the menu, and saves the size in gcmod.ini.
+// `apply_modern_size` resizes the screen to a modern size and saves that size in gcmod.ini. When
+// Direct3D refuses the size, the function removes it from the size row and chooses 1024x768.
 static void apply_modern_size(void *settings, void *renderer, int size_index) {
-    // The game would find no change in the applied width after the hook goes away, and
-    // gcvideo.dat keeps a width that the game can start with.
+    // The applied width stays 1024 at every modern size. The game saves it in data/gcvideo.dat,
+    // and a width that is not one of its own would end its next start, before the core loads,
+    // with the fatal error "Unsupported resolution". Once the hook is gone, the game also finds
+    // no change in the applied width.
     write_int(settings, APPLIED_WIDTH, get_start_width(settings));
     if (is_modern_size_current(settings, renderer, size_index))
         return;
     uint8_t is_menu_32_bit = read_byte(settings, MENU_IS_32_BIT);
 
-    // The new context takes its color depth from the applied field. After a refused size, the
-    // menu shows the start size, and the size leaves the menu until the next core load.
     write_byte(settings, APPLIED_IS_32_BIT, is_menu_32_bit);
     if (resize_renderer(renderer, size_index)) {
         save_size(size_index);
         return;
     }
+
+    // `resize_renderer()` fell back to 1024x768. The size row leaves the refused size out the next
+    // time the game builds the video menu.
     is_size_offered[size_index - FIRST_MODERN_SIZE_INDEX] = false;
     write_int(settings, MENU_SIZE_INDEX, START_SIZE_INDEX);
     write_int(settings, APPLIED_WIDTH, read_int(renderer, RENDERER_WIDTH));
@@ -318,22 +319,25 @@ static void apply_modern_size(void *settings, void *renderer, int size_index) {
 }
 
 
-// `leave_modern_size` prepares the change from a new size back to a size of the game. The game
-// keeps the renderer width in the applied field, so a renderer of another width has a new size,
-// and a cleared field makes the game apply its own size again.
+// `leave_modern_size` prepares the game to apply one of its own sizes after a modern size, and
+// saves "off" in gcmod.ini.
 static void leave_modern_size(void *settings, const void *renderer) {
     int width;
     int height;
     read_screen_size(renderer, &width, &height);
+
+    // At its own sizes, the game keeps the renderer width in `APPLIED_WIDTH`. A renderer of
+    // another width has a modern size, and a cleared field makes the game apply its own size
+    // again.
     if (width != read_int(settings, APPLIED_WIDTH))
         write_int(settings, APPLIED_WIDTH, 0);
     save_size(NO_SIZE_INDEX);
 }
 
 
-// `hook_set_renderer_size` gives the D3DX renderer the saved new size when the game itself sets
-// the size (flag 0), so that the first screen of the game already has it and the display mode
-// never changes after it. The changes of the hook pass the flag 1.
+// `hook_set_renderer_size` gives the first screen of the D3DX renderer the size saved in
+// gcmod.ini, since data/gcvideo.dat holds only the game's own sizes. Size changes after the first
+// screen, and the other renderers, keep the size that the game asks for.
 static HRESULT THISCALL hook_set_renderer_size(void *renderer, int width, int height, int flag) {
     bool is_d3dx_renderer = read_pointer(renderer, 0) == (void *)D3DX_RENDERER_VTABLE;
     if (!is_d3dx_renderer || flag == IS_SIZE_CHANGE)
@@ -345,43 +349,47 @@ static HRESULT THISCALL hook_set_renderer_size(void *renderer, int width, int he
 }
 
 
-// `restart_movie` closes the intro movie that plays, as the game does when the player skips it,
-// and sets the application to open the same movie again at its next pass.
+// `restart_movie` frees the open start-up movie, as the game does when the player skips it, and
+// sets the application state back to the state that opens the same movie again.
 static void restart_movie(void) {
-    void *app = *(void **)APP_POINTER_ADDRESS;
+    void *app = read_pointer((const void *)APP_POINTER_ADDRESS, 0);
     void *movie = read_pointer(app, APP_MOVIE);
     DestroyMovieFunction destroy_movie = (DestroyMovieFunction)DESTROY_MOVIE_ADDRESS;
     GameDeleteFunction game_delete = (GameDeleteFunction)GAME_DELETE_ADDRESS;
     destroy_movie(movie);
     game_delete(movie);
     write_pointer(app, APP_MOVIE, NULL);
+
+    // States 0, 1 and 2 open the movies sierra, massive and intro, with the next state set to 1, 2
+    // or 3. State 7 plays the open movie, then goes to the next state. The next state minus 1 is
+    // therefore the state that opened this movie.
     write_int(app, APP_STATE, read_int(app, APP_NEXT_STATE) - 1);
     write_log("resolution: intro movie restarted at the new size");
 }
 
 
-// `hook_apply_video_menu` applies the new sizes of the video menu, and leaves the sizes of the
-// game and device changes to the game. A change while an intro movie plays restarts that movie,
-// so that the intro plays at the new size.
+// `hook_apply_video_menu` applies a modern size in place when the D3DX renderer can resize without
+// a device change, and lets the game apply every other choice of the video menu.
 static bool hook_apply_video_menu(void) {
-    void *settings = *(void **)SETTINGS_POINTER_ADDRESS;
-    void *renderer = *(void **)RENDERER_POINTER_ADDRESS;
+    void *settings = read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
+    void *renderer = read_pointer((const void *)RENDERER_POINTER_ADDRESS, 0);
 
-    // At the start, the game chose its size from gcvideo.dat; the saved new size replaces it.
+    // At start-up, the game chose its size from data/gcvideo.dat. The first call replaces that
+    // choice with the modern size saved in gcmod.ini.
     if (is_restore_pending) {
         write_int(settings, MENU_SIZE_INDEX, saved_size_index);
         is_restore_pending = false;
     }
 
-    // A new size needs the D3DX renderer of the applied device.
     int size_index = read_int(settings, MENU_SIZE_INDEX);
     bool is_d3dx_renderer = read_pointer(renderer, 0) == (void *)D3DX_RENDERER_VTABLE;
     bool can_resize = is_d3dx_renderer && !is_device_change(settings);
     bool is_modern_size = size_index >= FIRST_MODERN_SIZE_INDEX;
     bool is_modern_change = is_modern_size && can_resize;
 
-    // With a loader older than 0.4.0, the core loads only at the first frames, so the first movie
-    // has already started at the size of the game; the hook leaves movies alone without a change.
+    // Before it applies a modern size, the hook restarts the open movie. The movie draws with the
+    // DirectDraw surfaces of the D3DX context that existed when it opened. After the resize, it
+    // would draw with released surfaces.
     if (is_movie_playing()) {
         bool is_modern_pending =
             is_modern_change && !is_modern_size_current(settings, renderer, size_index);
@@ -389,6 +397,8 @@ static bool hook_apply_video_menu(void) {
             return run_game_change(settings);
         restart_movie();
     }
+
+    // Apply a modern size in place, or let the game apply its own choice.
     if (is_modern_change) {
         apply_modern_size(settings, renderer, size_index);
         return true;
@@ -399,22 +409,24 @@ static bool hook_apply_video_menu(void) {
 }
 
 
-// `make_modern_size_row` makes a row of check boxes with the new sizes that the display offers,
-// bound to the same size index as `game_size_list`, as the builder of the video page makes its
-// own row. It returns NULL when no new size is offered.
-static void *make_modern_size_row(const void *game_size_list) {
+// `make_modern_size_row` builds a second size row with the modern sizes that the display offers,
+// or returns NULL when it offers none of them.
+static void *make_modern_size_row(const void *game_row) {
     bool is_any_offered = false;
     for (int modern_index = 0; modern_index < MODERN_SIZE_COUNT; modern_index++)
         is_any_offered = is_any_offered || is_size_offered[modern_index];
     if (!is_any_offered)
         return NULL;
 
-    // Build the row in the memory of the game, which the page deletes with its own widgets.
+    // The row comes from the game's `operator new` and constructor, like the widgets that the
+    // game builds. The page deletes it with its other widgets when it closes.
     GameNewFunction game_new = (GameNewFunction)GAME_NEW_ADDRESS;
     ConstructSizeRowFunction construct_size_row =
         (ConstructSizeRowFunction)CONSTRUCT_SIZE_ROW_ADDRESS;
     void *size_row = construct_size_row(game_new(SIZE_ROW_BYTES), 0);
-    void *size_index_pointer = read_pointer(game_size_list, SIZE_ROW_INDEX_POINTER);
+
+    // Both rows write the choice to the same menu size index.
+    void *size_index_pointer = read_pointer(game_row, SIZE_ROW_INDEX_POINTER);
     write_pointer(size_row, SIZE_ROW_INDEX_POINTER, size_index_pointer);
     void *const *vtable = read_pointer(size_row, 0);
     SetAreaFunction set_area = (SetAreaFunction)vtable[SET_AREA_SLOT];
@@ -430,19 +442,18 @@ static void *make_modern_size_row(const void *game_size_list) {
 }
 
 
-// `hook_add_size_entry` prepares the row of the new sizes once the game has added its last size,
-// 1024x768, to its own row; at most three sizes per row keep the rows inside the menu box.
-static void THISCALL hook_add_size_entry(void *size_list, const char *label, int size_index) {
-    original_add_size_entry(size_list, label, size_index);
+// `hook_add_size_entry` builds the modern size row once the game adds its 1024x768 entry, which
+// marks the row as the game size row.
+static void THISCALL hook_add_size_entry(void *size_row, const char *label, int size_index) {
+    original_add_size_entry(size_row, label, size_index);
     if (size_index != START_SIZE_INDEX)
         return;
-    game_size_row = size_list;
-    modern_size_row = make_modern_size_row(size_list);
+    game_size_row = size_row;
+    modern_size_row = make_modern_size_row(size_row);
 }
 
 
-// `hook_add_page_widget` puts the row of the new sizes on the line right below the size row of
-// the game, so that the widgets after it move down one line.
+// `hook_add_page_widget` adds the modern size row to the menu page right after the game size row.
 static void THISCALL hook_add_page_widget(void *page, void *widget, int flag) {
     original_add_page_widget(page, widget, flag);
     if (widget != game_size_row)
@@ -455,23 +466,23 @@ static void THISCALL hook_add_page_widget(void *page, void *widget, int flag) {
 }
 
 
-// `is_display_mode` tells whether the display offers a mode of `width` by `height` pixels, at any
-// color depth. Windows lists 32-bit modes only, and emulates 16-bit ones for DirectDraw.
+// `is_display_mode` returns whether the current display offers a mode of this size, at any color
+// depth and refresh rate.
 static bool is_display_mode(int width, int height) {
     DEVMODEA mode = {
         .dmSize = sizeof mode,
     };
     for (DWORD mode_index = 0; EnumDisplaySettingsA(NULL, mode_index, &mode); mode_index++) {
-        bool is_width = (int)mode.dmPelsWidth == width;
-        if (is_width && (int)mode.dmPelsHeight == height)
+        bool is_same_width = (int)mode.dmPelsWidth == width;
+        if (is_same_width && (int)mode.dmPelsHeight == height)
             return true;
     }
     return false;
 }
 
 
-// `find_desktop_size` sets the size of the Windows desktop, and returns false when Windows gives
-// none. It comes from the registry, since the current mode is the one of the game.
+// `find_desktop_size` reads the desktop size from the display settings saved in the registry,
+// and returns whether Windows reported it. The current mode can already be the game's.
 static bool find_desktop_size(void) {
     DEVMODEA desktop_mode = {
         .dmSize = sizeof desktop_mode,
@@ -486,19 +497,22 @@ static bool find_desktop_size(void) {
 }
 
 
-// `find_offered_sizes` records which new sizes the display offers up to the size of the desktop,
-// logs them, and returns whether there is one. The display can also list modes above the size of
-// its panel (scaled down by the graphics card), and the game failed to start Direct3D in such a
-// mode (2560x1440 on a display whose widest mode is 2880x1620).
+// `find_offered_sizes` chooses the modern sizes that the size row shows, logs the reason for each
+// size left out, and returns whether the row shows any of them.
 static bool find_offered_sizes(void) {
     bool is_any_offered = false;
     for (int modern_index = 0; modern_index < MODERN_SIZE_COUNT; modern_index++) {
         const ModernSize *size = &MODERN_SIZES[modern_index];
         bool is_display_size = is_display_mode(size->width, size->height);
+
+        // Displays can list modes larger than their panel, which the graphics card scales down.
+        // The game failed to start Direct3D in such a mode: 2560x1440 on a display whose widest
+        // mode was 2880x1620.
         bool is_width_in_desktop = size->width <= desktop_width;
         bool is_in_desktop = is_width_in_desktop && size->height <= desktop_height;
         is_size_offered[modern_index] = is_display_size && is_in_desktop;
         is_any_offered = is_any_offered || is_size_offered[modern_index];
+
         const char *offer_text = "in the video menu";
         if (!is_in_desktop)
             offer_text = "larger than the desktop";
@@ -511,8 +525,8 @@ static bool find_offered_sizes(void) {
 }
 
 
-// `find_saved_size` sets the size index of the `resolution` line of `config`, and plans its
-// restore when it is a new size that the display offers.
+// `find_saved_size` finds the size entry of the `resolution` line in gcmod.ini, which the first
+// apply of the video menu restores. A width of 0 stands for "off".
 static void find_saved_size(const ModConfig *config) {
     saved_size_index = NO_SIZE_INDEX;
     is_restore_pending = false;
@@ -520,9 +534,11 @@ static void find_saved_size(const ModConfig *config) {
         return;
     for (int modern_index = 0; modern_index < MODERN_SIZE_COUNT; modern_index++) {
         const ModernSize *size = &MODERN_SIZES[modern_index];
-        bool is_width = size->width == config->saved_resolution_width;
-        if (!is_width || size->height != config->saved_resolution_height)
+        bool is_same_width = size->width == config->saved_resolution_width;
+        if (!is_same_width || size->height != config->saved_resolution_height)
             continue;
+
+        // `find_offered_sizes()` already logged why the row leaves this size out.
         if (!is_size_offered[modern_index])
             return;
         saved_size_index = FIRST_MODERN_SIZE_INDEX + modern_index;
@@ -534,7 +550,8 @@ static void find_saved_size(const ModConfig *config) {
 }
 
 
-// `is_modern_screen_size` tells whether `width` by `height` is a new size of the video menu.
+// `is_modern_screen_size` compares the size with each entry of `MODERN_SIZES`, whether the size
+// row shows it or not.
 bool is_modern_screen_size(int width, int height) {
     for (int modern_index = 0; modern_index < MODERN_SIZE_COUNT; modern_index++) {
         const ModernSize *size = &MODERN_SIZES[modern_index];
@@ -545,9 +562,9 @@ bool is_modern_screen_size(int width, int height) {
 }
 
 
-// `install_resolution_hook` hooks, with `install_hook`, the function that applies the video
-// menu, the size function of the D3DX renderer, the function that appends widgets to menu pages
-// and the function that fills the size list, when `modern_resolution` is on.
+// `install_resolution_hook` installs the hooks when the display offers at least one modern size.
+// The video menu hook is required. Each of the others adds one part: the saved size at the start,
+// or the modern size row.
 void install_resolution_hook(InstallHookFunction install_hook, const ModConfig *config) {
     if (!config->is_modern_resolution_on || !find_desktop_size() || !find_offered_sizes())
         return;
@@ -560,19 +577,19 @@ void install_resolution_hook(InstallHookFunction install_hook, const ModConfig *
         return;
     }
 
-    // Without this hook, the game would still start at its own size and change once later.
     original_set_renderer_size = install_hook(SET_RENDERER_SIZE_ADDRESS,
                                               SET_RENDERER_SIZE_STOLEN_BYTES,
                                               (const void *)hook_set_renderer_size);
     if (!original_set_renderer_size)
         write_log("hook of the renderer size failed: the game starts at its own size");
 
-    // The menu would hand the game a size index that only the hook above can apply, so it gets
-    // the new row only after that hook is in place, and only when the row can go on the page.
+    // The size row needs both hooks. Without the page hook, the entry hook would build rows that
+    // no page shows.
     original_add_page_widget = install_hook(ADD_PAGE_WIDGET_ADDRESS, ADD_PAGE_WIDGET_STOLEN_BYTES,
                                             (const void *)hook_add_page_widget);
     if (!original_add_page_widget) {
-        write_log("hook of the menu pages failed: the video menu shows only the sizes of the game");
+        write_log("hook of the menu pages failed: "
+                  "the video menu shows only the sizes of the game");
         return;
     }
     original_add_size_entry = install_hook(ADD_SIZE_ENTRY_ADDRESS, ADD_SIZE_ENTRY_STOLEN_BYTES,
@@ -582,12 +599,13 @@ void install_resolution_hook(InstallHookFunction install_hook, const ModConfig *
 }
 
 
-// `stop_resolution` gives the game back a size index that its own code can read, in case the
-// next core has no hook. The screen keeps its size until the next change in the video menu.
+// `stop_resolution` sets the menu back from a modern entry to 1024x768 before the core unloads,
+// which gives the game's own code an index that it can read in case the next core has no hook.
+// The screen keeps its size until the next change in the video menu.
 void stop_resolution(void) {
     if (!original_apply_video_menu)
         return;
-    void *settings = *(void **)SETTINGS_POINTER_ADDRESS;
+    void *settings = read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
     if (read_int(settings, MENU_SIZE_INDEX) >= FIRST_MODERN_SIZE_INDEX)
         write_int(settings, MENU_SIZE_INDEX, START_SIZE_INDEX);
 }

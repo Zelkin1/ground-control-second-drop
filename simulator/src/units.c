@@ -1,22 +1,28 @@
-// Unit types of the three factions of the game, and the speed modifiers of the armor profiles. The
-// values come from the unit files `ENTFILES/*.ENT` of the game archives, where DATA2.sdf overrides
-// Data0.sdf, and a unit file without `TurnOffset` has the close range 5 of the game.
+// Unit types of the three factions, and the table that maps each Crayven type to the type
+// with the same role in another faction. Scenarios are written with the Crayven types, and
+// `--faction` swaps them for the chosen faction.
 //
-// The scenarios name the Crayven unit type of each role. With `--faction`, `get_faction_unit_type`
-// replaces it by the unit type of the same role in another faction. The Order units and the
-// Phoenix command APC are hover units and the others are vehicles or foot units, but the
-// simulator moves all of them alike.
-// TODO: confirm that the game moves hover units as vehicles.
-#include "sim.h"
+// The `name` fields are the game's unit names. The values come from the unit files
+// `ENTFILES/*.ENT` in the game archives, where DATA2.sdf overrides Data0.sdf;
+// `tools/common/sdf.py` extracts them. A unit file without `TurnOffset` gets the game's default close range of 5
+// (NOTES.md, "Unit data").
 
+#include "sim.h"
+#include "simulator.h"
+
+
+// Faction names that `--faction` accepts.
 const char *FACTION_NAME[FACTION_COUNT] = {
     [FACTION_CRAYVEN] = "crayven",
     [FACTION_ORDER] = "order",
     [FACTION_PHOENIX] = "phoenix",
 };
 
-// In MANAGEMENTDATA/ARMOR.TXT, the four armor profiles of every ground unit type have these
-// `SPEEDMODIFIER` values. The game multiplies the top speed of a unit by it (0x4f9fd0).
+// Unit profile names that `--profile` accepts, and the factor each profile applies to the top
+// speed of every unit. The factors are the `SPEEDMODIFIER` values of the four armor profiles
+// in MANAGEMENTDATA/ARMOR.TXT, the same for every ground unit type. The game multiplies the
+// top speed of a unit by its profile factor once, when the unit spawns (function at 0x4f9fd0;
+// NOTES.md, "Profiles").
 const char *PROFILE_NAME[PROFILE_COUNT] = {
     [PROFILE_BALANCED] = "balanced",
     [PROFILE_DEFENSIVE] = "defensive",
@@ -30,7 +36,8 @@ const float PROFILE_SPEED_MODIFIER[PROFILE_COUNT] = {
     [PROFILE_SPEED] = 1.2f,
 };
 
-// Crayven Corporation (CC).
+// Crayven types. They are public because scenarios refer to them, and they leave out `faction`,
+// which is then 0, `FACTION_CRAYVEN`.
 const UnitType MEDIUM_TANK = {
     .name = "cc_mediumtank",
     .radius = 3.5f,
@@ -87,7 +94,7 @@ const UnitType COMMAND_APC = {
     .units_per_squad = 1,
 };
 
-// Order of the New Dawn (WC).
+// Order of the New Dawn types, reached only through `get_faction_unit_type()`.
 static const UnitType ORDER_MEDIUM_TANK = {
     .name = "wc_mediumtank",
     .faction = FACTION_ORDER,
@@ -149,7 +156,7 @@ static const UnitType ORDER_COMMAND_APC = {
     .units_per_squad = 1,
 };
 
-// Phoenix (PX).
+// Phoenix types, reached only through `get_faction_unit_type()`.
 static const UnitType PHOENIX_MEDIUM_TANK = {
     .name = "px_mediumtank",
     .faction = FACTION_PHOENIX,
@@ -211,7 +218,8 @@ static const UnitType PHOENIX_COMMAND_APC = {
     .units_per_squad = 1,
 };
 
-// Unit types by role and then by faction.
+// One row per role (medium tank, light tank, heavy tank, infantry, command APC), indexed by
+// faction. The Crayven column is the lookup key.
 static const UnitType *const ROLE_UNIT_TYPES[][FACTION_COUNT] = {
     {
         [FACTION_CRAYVEN] = &MEDIUM_TANK,
@@ -240,9 +248,8 @@ static const UnitType *const ROLE_UNIT_TYPES[][FACTION_COUNT] = {
     },
 };
 
-
-// `get_faction_unit_type` returns the unit type of `faction` with the role of the Crayven unit
-// type `unit_type`, or `unit_type` itself when no role has it.
+// `get_faction_unit_type` returns the type of `faction` that has the same role as the Crayven
+// type `unit_type`. A type that is not a Crayven type is returned unchanged.
 const UnitType *get_faction_unit_type(const UnitType *unit_type, int faction) {
     int role_count = sizeof ROLE_UNIT_TYPES / sizeof ROLE_UNIT_TYPES[0];
     for (int role_index = 0; role_index < role_count; role_index++) {

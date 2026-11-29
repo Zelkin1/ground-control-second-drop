@@ -1,20 +1,26 @@
-// Coordination between squads in the coordination mode (`--avoid coord`). The squads adapt to the
-// paths of each other through the predictions of moving_ahead.c (`--moveahead`), which re-route a
-// squad or give it a yield speed cap. `coordinate_squads` applies those caps once per tick, and it
-// makes a squad that its cap keeps nearly still for too long ignore the cap for a while, so that
-// two squads cannot block each other forever. It runs in every formation mode, but only the
-// coordination mode sets caps.
+// Measures squad shapes and applies the speed caps that coordinate moving squads with each
+// other.
+
 #include "sim.h"
 #include "formation.h"
 
-#define CAP_WAIT_SPEED 0.2f                                // slower caps count as waiting
-#define GIVE_UP_SECONDS 15.0f                              // longest wait before giving up
-#define IGNORE_SECONDS 5.0f                                // coordination pause after giving up
+#define CAP_WAIT_SPEED 0.2f      // a lower speed cap counts as waiting
+#define GIVE_UP_SECONDS 15.0f    // longer waits suspend coordination
+#define IGNORE_SECONDS 5.0f      // how long coordination then stays suspended
 
 
-// `measure_shape` measures the formation of a squad for the coordination: how far the bodies reach
-// ahead of the anchor and to the side of the route, the route position of the rear end of the
-// formation, and the top speed of the squad.
+// `measure_shape` measures the squad extent from its member slots and route progress: the
+// front edge and the half width in the formation frame, the rear edge as a route distance, and
+// the lowest member top speed. Each edge includes the member radius.
+//
+//   Formation frame, facing along the route, with the anchor A at the origin:
+//
+//                ^ slot y (ahead)
+//         o      |      o   <- front_meters: largest slot y + r
+//                A-------> slot x
+//         o      |      o
+//      |<------->|<------->|   half_width: largest |slot x| + r, on either side
+//
 FormationShape measure_shape(const Squad *squad) {
     FormationShape shape = {
         .front_meters = 0,
@@ -25,11 +31,11 @@ FormationShape measure_shape(const Squad *squad) {
     int end_index = squad->first_unit_index + squad->unit_count;
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
         const Unit *unit = &units[unit_index];
-        float r = unit->unit_type->radius;
+        float r = unit->unit_type->radius;        // member radius
         V2 slot = unit->slot_position;
-        float front = slot.y + r;                         // body front, anchor frame
-        float side = fabsf(slot.x) + r;                   // body side, off the route
-        float rear = unit->route_progress - r;            // body rear, route position
+        float front = slot.y + r;
+        float side = fabsf(slot.x) + r;
+        float rear = unit->route_progress - r;
         shape.front_meters = fmaxf(shape.front_meters, front);
         shape.half_width = fmaxf(shape.half_width, side);
         shape.rear_progress = fminf(shape.rear_progress, rear);
@@ -39,11 +45,12 @@ FormationShape measure_shape(const Squad *squad) {
 }
 
 
-// `update_give_up` measures how long the speed cap of a squad keeps its anchor nearly still. After
-// `GIVE_UP_SECONDS`, the squad ignores the other squads for `IGNORE_SECONDS`.
+// `update_give_up` suspends coordination for `IGNORE_SECONDS` after the squad speed cap has
+// held the squad nearly still for `GIVE_UP_SECONDS`. Without it, two squads that give way to
+// each other could block each other forever.
 static void update_give_up(Squad *squad) {
     if (squad->speed_cap < CAP_WAIT_SPEED)
-        squad->speed_cap_wait_seconds += TICK_SECONDS;
+        squad->speed_cap_wait_seconds += tick_seconds;
     else
         squad->speed_cap_wait_seconds = 0;
     if (squad->speed_cap_wait_seconds > GIVE_UP_SECONDS) {
@@ -53,17 +60,20 @@ static void update_give_up(Squad *squad) {
 }
 
 
-// `coordinate_squads` sets the speed cap of each squad for one tick: the yield speed cap of the
-// predictions of the last tick, unless the squad ignores the coordination.
+// `coordinate_squads` sets each squad speed cap for this tick, which `advance_anchor()` applies
+// to the anchor speed. The cap comes from yielding to other squads with the move-ahead switch,
+// and is lifted while coordination is suspended.
 void coordinate_squads(void) {
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
         Squad *squad = &squads[squad_index];
-        squad->ignore_coordination_seconds -= TICK_SECONDS;
-        squad->speed_cap = LARGE_VALUE;
+        squad->ignore_coordination_seconds -= tick_seconds;
+        squad->speed_cap = NO_LIMIT;
         if (is_move_ahead_on)
             squad->speed_cap = squad->yield_speed_cap;
+
+        // The wait timer runs on the yield cap even while coordination is suspended.
         update_give_up(squad);
         if (squad->ignore_coordination_seconds > 0)
-            squad->speed_cap = LARGE_VALUE;
+            squad->speed_cap = NO_LIMIT;
     }
 }

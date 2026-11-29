@@ -1,21 +1,20 @@
-// Detours for stuck units in formation following (`--detour`). A unit that makes no progress, is
-// far from its slot and has blocking terrain on the line to its target gets a detour: a path that
-// the base game path search finds from the unit to its own lane ahead. The unit follows the detour
-// until the line to its target is clear, or until a time limit. The path search does not see
-// moving units, so units that only other units block rarely get a detour.
+// Detours for formation members that get stuck behind terrain. When a member stops making
+// progress and its target is out of sight, a short path search finds a way to a point ahead on
+// its lane, and the member follows that path until its target is in sight again.
+
 #include "sim.h"
 #include "formation.h"
 
-#define PROGRESS_CHECK_SECONDS 2.0f         // time between two progress checks
-#define MIN_PROGRESS_METERS 1.0f            // a shorter move between two checks is no progress
-#define STUCK_SLOT_METERS 6.0f              // a unit this close to its slot is never stuck
-#define DETOUR_AHEAD_METERS 20.0f           // farthest detour end past the route progress
-#define DETOUR_SEARCH_BUDGET 500            // expansion budget of the detour path search
-#define DETOUR_TOLERANCE_METERS 2.0f        // the path can end this close to the detour end
-#define DETOUR_LIMIT_SECONDS 20.0f          // longest time on one detour
+#define PROGRESS_CHECK_SECONDS 2.0f      // interval between progress checks
+#define MIN_PROGRESS_METERS 1.0f         // less movement in one interval counts as stuck
+#define STUCK_SLOT_METERS 6.0f           // units nearer to their slot never count as stuck
+#define DETOUR_AHEAD_METERS 20.0f        // farthest detour end ahead of the unit
+#define DETOUR_SEARCH_BUDGET 500         // search budget passed to `search_path()`
+#define DETOUR_TOLERANCE_METERS 2.0f     // the path may end this far from the detour end
+#define DETOUR_LIMIT_SECONDS 20.0f       // longer detours are dropped
 
 
-// `reset_detour` clears the detour of a unit and starts a new progress check at its position.
+// `reset_detour` drops the unit detour and restarts the progress check at the unit position.
 void reset_detour(Unit *unit) {
     unit->detour_count = 0;
     unit->detour_index = 0;
@@ -24,49 +23,48 @@ void reset_detour(Unit *unit) {
 }
 
 
-// `is_on_detour` tells whether a unit still has detour points to follow.
+// `is_on_detour` checks whether the unit still has detour points left to drive to.
 static bool is_on_detour(const Unit *unit) {
     return unit->detour_index < unit->detour_count;
 }
 
 
-// `has_made_no_progress` runs the progress check of a unit, once every `PROGRESS_CHECK_SECONDS`.
-// It returns true when the unit moved less than `MIN_PROGRESS_METERS` since the last check while
-// farther than `STUCK_SLOT_METERS` from its slot.
+// `has_made_no_progress` checks every `PROGRESS_CHECK_SECONDS` whether the unit has moved less
+// than `MIN_PROGRESS_METERS` since the previous check. A unit within `STUCK_SLOT_METERS` of its
+// slot never counts as stuck. TODO: confirm why.
 static bool has_made_no_progress(Unit *unit, V2 slot) {
-    // Between two checks, only the timer advances.
-    unit->progress_check_seconds += TICK_SECONDS;
+    unit->progress_check_seconds += tick_seconds;
     if (unit->progress_check_seconds < PROGRESS_CHECK_SECONDS)
         return false;
 
-    // The next check measures from the current position.
     float moved = len(sub(unit->position, unit->progress_check_position));
     unit->progress_check_position = unit->position;
     unit->progress_check_seconds = 0;
-    float d_slot = len(sub(slot, unit->position));        // distance to the slot
+    float d_slot = len(sub(slot, unit->position));
     return moved < MIN_PROGRESS_METERS && d_slot > STUCK_SLOT_METERS;
 }
 
 
-// `find_detour` searches a detour for a unit, from the unit to its lane at the slot position, but
-// at most `DETOUR_AHEAD_METERS` past its route progress. When the base game path search finds no
-// path, the detour stays empty.
+// `find_detour` searches a path to a lane point ahead of the unit and stores it as the unit
+// detour. The end lies at the slot, but within `DETOUR_AHEAD_METERS` ahead of the unit. When
+// no path is found, the detour stays empty.
 static void find_detour(const Squad *squad, Unit *unit, float slot_distance) {
-    // When the body of the unit does not fit at the lane point, the detour ends on the route.
+    // A lane point where the unit does not fit is replaced by the route point at the same
+    // distance.
     float progress = unit->route_progress;
-    float d_max = progress + DETOUR_AHEAD_METERS;                     // farthest detour end
-    float d_end = clamp_float(slot_distance, progress, d_max);        // route position of the end
+    float d_max = progress + DETOUR_AHEAD_METERS;
+    float d_end = clamp_float(slot_distance, progress, d_max);
     V2 end = get_lane_point(squad, unit, d_end);
     if (!is_circle_clear(end, unit->unit_type->radius, unit->unit_type->terrain_class)) {
         V2 unused;
         end = get_extended_route_point(squad, d_end, &unused);
     }
 
-    // `path_points` holds the path as x, y pairs. Only the first `MAX_DETOUR_POINTS` path points
-    // become detour points.
+    // The path comes back as x, y pairs in the shared `path_points` buffer, and at most
+    // `MAX_DETOUR_POINTS` points are kept.
     GcRequest search;
     bool is_found = search_path(unit, end, DETOUR_TOLERANCE_METERS, DETOUR_SEARCH_BUDGET, &search);
-    int count = 0;        // number of path points
+    int count = 0;
     if (is_found)
         count = gc_get_path(&search, path_points, MAX_DETOUR_POINTS);
     gc_free_request(&search);
@@ -78,19 +76,19 @@ static void find_detour(const Squad *squad, Unit *unit, float slot_distance) {
 }
 
 
-// `follow_detour` starts a detour for a stuck unit, and replaces the target of a unit on a detour
-// with its next detour point. It returns false when the unit has no detour, and `target` then
-// stays unchanged.
+// `follow_detour` replaces `target` with the next detour point while the unit is on a detour,
+// and returns true then. A detour starts when the unit is stuck and its target is out of
+// sight, and ends when the target is in sight again or after `DETOUR_LIMIT_SECONDS`.
 bool follow_detour(const Squad *squad, Unit *unit, V2 slot, float slot_distance, V2 *target) {
-    // A new detour needs a stuck unit with blocking terrain on the line to its target.
+    // The progress check pauses during a detour.
     bool is_stuck = !is_on_detour(unit) && has_made_no_progress(unit, slot);
     if (is_stuck && !is_way_clear(unit, *target))
         find_detour(squad, unit, slot_distance);
     if (!is_on_detour(unit))
         return false;
 
-    // Detour points within the reach of the unit count as passed.
-    unit->detour_seconds += TICK_SECONDS;
+    // Advance past the next detour points while they are within `reach` of the unit.
+    unit->detour_seconds += tick_seconds;
     while (is_on_detour(unit)) {
         V2 point = unit->detour[unit->detour_index];
         if (len(sub(point, unit->position)) > unit->reach)
@@ -98,8 +96,7 @@ bool follow_detour(const Squad *squad, Unit *unit, V2 slot, float slot_distance,
         unit->detour_index++;
     }
 
-    // The detour ends when the target comes in sight, or after `DETOUR_LIMIT_SECONDS`. The
-    // progress check then starts again.
+    // Ending the detour, also after its last point, restarts the progress check.
     bool is_target_in_sight = is_way_clear(unit, *target);
     if (is_target_in_sight || unit->detour_seconds > DETOUR_LIMIT_SECONDS)
         unit->detour_index = unit->detour_count;

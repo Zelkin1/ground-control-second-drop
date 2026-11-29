@@ -1,11 +1,9 @@
-// Faction tuning (`--factiontuning`). The constants of formation following were first set for the
-// Crayven unit types, but the Order units are larger and faster, and the Order light tank brakes
-// slowly (friction 30). So each faction gets its own values, found by parameter scans: each
-// constant alone, then in combinations, over 300 seeds of every scenario in the coordination mode.
-// The values and their measured effects are in NOTES.md, "Faction tuning".
+// Driving parameters per faction. The field meanings are listed in `FactionTuning`.
+
 #include "formation.h"
 
-// The values from before the tuning, which every faction uses with `--factiontuning off`.
+// Parameters for all factions while the faction-tuning switch is off. They match the Phoenix
+// entry below.
 static const FactionTuning DEFAULT_TUNING = {
     .brake_look_seconds = 0.4f,
     .far_bend_look_seconds = 1.2f,
@@ -19,8 +17,14 @@ static const FactionTuning DEFAULT_TUNING = {
     .lag_wait_meters = 8.0f,
 };
 
-// The tuned values, by faction.
+// Parameters while the faction-tuning switch is on, indexed by faction. Order and Phoenix
+// squads drove worse than Crayven squads with shared values. The values below come from scans
+// of 31 parameters, each scored by 100 to 300 jittered runs and ranked by z-score on the result
+// metrics. Only the Crayven and Order entries differ from the defaults; Phoenix keeps them,
+// because its scanned set was no better.
 static const FactionTuning FACTION_TUNING[FACTION_COUNT] = {
+    // Longer bend look-ahead, faster steering response, wider ORCA margin, and more tolerated
+    // member lag than the defaults.
     [FACTION_CRAYVEN] = {
         .brake_look_seconds = 0.4f,
         .far_bend_look_seconds = 1.6f,
@@ -33,7 +37,8 @@ static const FactionTuning FACTION_TUNING[FACTION_COUNT] = {
         .corner_cut_margin_meters = 8.0f,
         .lag_wait_meters = 16.0f,
     },
-    // A longer brake look lets the slowly braking Order units stop before blocking terrain.
+    // Longer brake look-ahead, which gives nearly all the gain, and pursuit only from a larger
+    // slot distance than the defaults.
     [FACTION_ORDER] = {
         .brake_look_seconds = 1.6f,
         .far_bend_look_seconds = 1.2f,
@@ -46,8 +51,6 @@ static const FactionTuning FACTION_TUNING[FACTION_COUNT] = {
         .corner_cut_margin_meters = 8.0f,
         .lag_wait_meters = 8.0f,
     },
-    // The Phoenix units keep the untuned values: their tuned set scored better in the scans but
-    // did not look better in the replay (NOTES.md, Rejected features).
     [FACTION_PHOENIX] = {
         .brake_look_seconds = 0.4f,
         .far_bend_look_seconds = 1.2f,
@@ -62,9 +65,8 @@ static const FactionTuning FACTION_TUNING[FACTION_COUNT] = {
     },
 };
 
-
-// `get_tuning` picks the row of the faction of `unit_type`, or the untuned row with the switch
-// off, so that `--factiontuning off` keeps the output from before the tuning.
+// `get_tuning` picks the parameter set for the faction of `unit_type`, or the defaults while the
+// faction-tuning switch is off.
 const FactionTuning *get_tuning(const UnitType *unit_type) {
     if (!is_faction_tuning_on)
         return &DEFAULT_TUNING;

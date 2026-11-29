@@ -9,9 +9,9 @@ const stripCanvas = getElement("strip");
 
 // These values size the strip under the time slider.
 const FALLBACK_STRIP_WIDTH_PIXELS = 600; // The strip has this width while it has no layout width.
-const STRIP_HEIGHT_PIXELS = 64; // This matches the height attribute of #strip.
+const STRIP_HEIGHT_PIXELS = 64; // This matches the `height` attribute of `#strip`.
 const SPEED_LINE_WIDTH_PIXELS = 1.5; // The speed line of each squad on the strip is this wide.
-const STRIP_TOP_GAP_PIXELS = 4; // The highest bar leaves this much room at the top.
+const STRIP_TOP_GAP_PIXELS = 4; // The highest bar leaves this much space at the top.
 const MIN_STRIP_BAR_HEIGHT_PIXELS = 2;
 const MIN_STRIP_BAR_WIDTH_PIXELS = 1;
 const TIME_CURSOR_WIDTH_PIXELS = 2;
@@ -42,11 +42,9 @@ function drawStripSegment(context, barX, barWidth, bottomY, segmentHeight, color
 }
 
 // ------------------------------------------------------------------------------------------------
-// `findSpeedShares` returns, for each frame, the mean over the members of squad `squadIndex` of
-// their speed as a share of their top speed `v`, the speed of the unit type in a straight line
-// without turns or blocking terrain. The speed of a unit at a frame is the distance that it moves
-// from the frame before to the frame after, divided by the time between those frames. The first
-// and the last frame use the one step that they have.
+// `findSpeedShares` returns, for each frame, the mean speed of the members of squad `squadIndex`
+// as a share of their top speed `v`, the speed of the unit type in a straight line without turns
+// or blocking terrain.
 // ------------------------------------------------------------------------------------------------
 function findSpeedShares(squadIndex) {
   // List the indexes of the members of the squad in `run.units`.
@@ -57,7 +55,9 @@ function findSpeedShares(squadIndex) {
       memberIndexes.push(unitIndex);
   });
 
-  // Average the speed shares of the members at each frame.
+  // Average the speed shares of the members at each frame. The speed at a frame is the distance
+  // from the frame before to the frame after, divided by their time gap. The first and the last
+  // frame use the one step that they have.
   return frames.map((frame, frameIndex) => {
     const before = frames[Math.max(0, frameIndex - 1)];
     const after = frames[Math.min(frames.length - 1, frameIndex + 1)];
@@ -97,9 +97,9 @@ function getSpeedLines() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// `drawSpeedLines` draws a line for each moving squad, in the color of the squad, of the mean
-// speed of its members as a share of their top speed: 0 at the bottom of the strip and 1 at the
-// height of the highest bar. A share above 1, from collisions, is drawn at 1.
+// `drawSpeedLines` draws, for each moving squad and in its color, a line of the mean member speed
+// as a share of the top speed: 0 at the bottom of the strip and 1 at the height of the highest
+// bar. A share above 1, from collisions, is drawn at 1.
 // ------------------------------------------------------------------------------------------------
 function drawSpeedLines(context, width, height) {
   const frameCount = run.frames.length;
@@ -121,10 +121,9 @@ function drawSpeedLines(context, width, height) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// `drawStrip` draws the strip under the time slider and a line at the current time. It has a bar
-// for each frame: at the bottom, in the contact color, the number of units that touch another
-// unit, and on top of it, in the ORCA color, the number of units whose speed or direction the ORCA
-// avoidance changes. Over the bars, `drawSpeedLines` draws the speed of each moving squad.
+// `drawStrip` draws the strip under the time slider: a bar for each frame, the speed line of each
+// moving squad and a line at the current time. Each bar stacks the units that touch another unit,
+// in the contact color, under the units whose speed or direction the ORCA avoidance changes.
 // ------------------------------------------------------------------------------------------------
 function drawStrip() {
   // Size and clear the strip.

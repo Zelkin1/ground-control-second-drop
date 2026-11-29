@@ -1,248 +1,254 @@
-// Formation following of the formation mode and the coordination mode (`--avoid form` and
-// `--avoid coord`). At the order, the set-up of a squad prepares and smooths its route, assigns
-// its slots and lays out its lanes. In each tick, the anchor of each moving squad advances along
-// the route, and each squad member drives toward its slot on its lane. In the coordination mode,
-// the squads also coordinate at crossings, head-on events and pass events.
-//
-// A route position is a distance along the route of a squad from the route start. A sideways
-// position is positive to the right, as seen facing along the route.
 #ifndef FORMATION_H
 #define FORMATION_H
 
+// Formation movement, used by the formation files and by the squad coordination. A squad drives
+// along one route, and an anchor point advances along it. Each member drives toward a slot
+// placed relative to the anchor: in the final parking shape, in lanes beside the route, or in a
+// column.
+//
+// Route distances are measured along the route from its first point, in meters. Slot offsets
+// are (x, y) pairs: `x` points to the right of the forward direction (see `get_right()`), and
+// `y` points forward.
+
 #include "sim.h"
 
-#define LENGTH_SQUARED_EPSILON 1e-6f          // shortest squared length that has a direction
-#define LARGE_VALUE 1e9f                      // larger than any distance, speed or cost
-#define LANE_MAX_DISTANCE_METERS 30.0f        // longest free distance, farther terrain is free
-#define LANE_MARGIN_METERS 1.5f               // margin of the clearance of a whole formation
-#define ROUTE_EPSILON_METERS 1e-3f            // shortest route length that counts as nonzero
-#define FREE_DISTANCE_STEP_METERS 0.5f        // step of the probes of a free distance
+#define LENGTH_SQUARED_EPSILON 1e-6f        // no direction below this squared length
+#define LARGE_VALUE 1e9f                    // start value for minimum searches
+#define NO_LIMIT 1e9f                       // speed cap value that limits nothing
 
-// Faction tuning (tuning.c): constants of formation following whose best values differ between
-// the factions, because their unit types differ in size, braking and turn rate.
+// `count_spacings` returns how many steps of length `spacing` fit best into `meters`, rounded to
+// the nearest count and at least 1.
+static inline int count_spacings(float meters, float spacing) {
+    int count = (int)roundf(meters / spacing);
+    if (count < 1)
+        return 1;
+    return count;
+}
+
+#define LANE_MAX_DISTANCE_METERS 30.0f      // smallest sideways free-space probe length
+#define LANE_MARGIN_METERS 1.5f             // gap kept between outer lanes and blocked cells
+#define ROUTE_EPSILON_METERS 1e-3f          // shorter route segments count as zero length
+#define FREE_DISTANCE_STEP_METERS 0.5f      // probe step of `measure_free_distance()`
+
+// Driving parameters that can differ by faction. `get_tuning()` returns the shared defaults
+// while the faction-tuning switch is off.
 typedef struct {
-    float brake_look_seconds;              // look time of the brake check
-    float far_bend_look_seconds;           // bend look time, `--driving on`
-    float heading_time_constant_seconds;   // time constant of proportional steering
-    float pursuit_slot_meters;             // slot distance that starts a pursuit
-    float pursuit_look_seconds;            // pursuit look time at the current speed
-    float orca_margin_meters;              // extra gap between two bodies in the ORCA avoidance
-    float squeezed_gap_meters;             // gap between squeezed lanes, on top of two radii
-    float column_gap_radii;                // column gap in radii of the widest unit
-    float corner_cut_margin_meters;        // band of a corner cut past the widest radius
-    float lag_wait_meters;                 // larger lags make the anchor wait
+    float brake_look_seconds;               // look-ahead time of the blocked-heading brake
+    float far_bend_look_seconds;            // look-ahead time of the bend speed limit
+    float heading_time_constant_seconds;    // time constant of proportional steering
+    float pursuit_slot_meters;              // slot distance above which a member pursues
+    float pursuit_look_seconds;             // look-ahead time of the pursuit target
+    float orca_margin_meters;               // extra gap added to unit radii in ORCA
+    float squeezed_gap_meters;              // gap between neighbor members in narrow lanes
+    float column_gap_radii;                 // column spacing, in largest member radii
+    float corner_cut_margin_meters;         // extra width kept free when corners are cut
+    float lag_wait_meters;                  // member lag above which the anchor slows down
 } FactionTuning;
 
-// `get_tuning` returns the constants for units of `unit_type`: those of its faction with
-// `--factiontuning on`, else the values from before the tuning, alike for every faction.
+// Returns the driving parameters for the faction of `unit_type`. The result points to static
+// data and is never NULL.
 const FactionTuning *get_tuning(const UnitType *unit_type);
 
-// ORCA avoidance and step-aside moves (avoidance.c).
-
-// Units that `compute_orca_velocity` keeps the unit away from.
+// Values for the `avoided_units` argument of `compute_orca_velocity()`.
 enum {
-    ORCA_AVOID_ALL = 0,                   // all units
-    ORCA_AVOID_MOVING_MEMBERS = 1,        // moving squad members of the squad of the unit
+    ORCA_AVOID_ALL = 0,                     // all nearby units, moving or still
+    ORCA_AVOID_MOVING_MEMBERS = 1,          // only moving units of the same squad
 };
 
-// `compute_orca_velocity` returns the velocity closest to `preferred`, within the top speed of the
-// unit `unit_index`, that keeps it away from the nearby units that `avoided_units` selects.
+// Returns the velocity closest to `preferred` that avoids collisions with nearby units, by
+// optimal reciprocal collision avoidance (ORCA). The speed is limited to the unit top speed,
+// and `avoided_units` selects which units are avoided (see the enum above).
 V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units);
 
-
-// `step_aside_for_members` moves a stopped unit of a moving squad out of the way of the moving
-// squad members of its squad. It sets the throttle and returns the steering input, and a unit
-// that stepped aside drives back to where it stopped once it is out of the way.
+// Moves a stopped unit out of the way of moving members of its squad. When no member needs room,
+// or the way aside is blocked, it turns the unit to its facing. Returns the steering command.
 float step_aside_for_members(int unit_index);
 
-// Route geometry and route preparation (route.c).
-
-// `get_route_point` returns the point of the route of a squad at the route position `distance`,
-// and stores the direction of the route there in `direction`. Positions outside the route read
-// the route start or the route end.
+// Returns the route point at route `distance`, and writes the unit direction of the route
+// segment there to `direction`. Distances outside the route are clamped to its ends.
 V2 get_route_point(const Squad *squad, float distance, V2 *direction);
 
-// `get_extended_route_point` works as `get_route_point`, but the route continues straight along
-// its first segment before its start and along its last segment past its end.
+// Like `get_route_point()`, but continues the route in a straight line beyond both ends.
 V2 get_extended_route_point(const Squad *squad, float distance, V2 *direction);
 
-// `get_formation_direction` returns the formation direction of a squad at the route position
-// `distance`, which turns smoothly at route corners.
+// Returns the forward direction of the formation at route `distance`. It follows the chord over
+// a few meters before and after `distance`, which turns more smoothly than the segment
+// direction at route corners.
 V2 get_formation_direction(const Squad *squad, float distance);
 
-// `measure_free_distance` returns the distance from `point` along the unit vector `direction` to
-// blocking terrain of `terrain_class`, in steps of `FREE_DISTANCE_STEP_METERS`, or `max_distance`
-// when the way is free that far.
+// Returns the distance from `point` along the unit vector `direction` to the first cell that
+// `terrain_class` cannot pass, or `max_distance` when there is none.
 float measure_free_distance(V2 point, V2 direction, int terrain_class, float max_distance);
 
-// `measure_points_length` returns the length of the polyline through `points`.
+// Returns the total length of the polyline through `points`.
 float measure_points_length(const V2 *points, int point_count);
 
-// `move_route_start` moves the start of the route of a squad from its front unit to where the
-// shape of its final parking positions, laid along the first route segment, has its mean at
-// `center`, or else to `center`. When neither point works, the route start stays.
+// Moves the first route point to the squad `center`, shifted back by the mean parking offset.
+// A formation placed at the new start would then be centered on the members. It falls back to
+// `center`, and keeps the old point when neither position is passable with a clear line to the
+// next route point.
 void move_route_start(Squad *squad, const float *parking_positions, V2 facing, V2 center,
                       int terrain_class);
 
-// `shorten_route` removes the route corners of a squad that a band of `max_radius` on each side
-// of a straight line can skip, and then cuts the remaining corners.
+// Removes route points that a clear band of half width `max_radius` can skip. Then it moves
+// each remaining corner along the next segment, as far as a wider band from the point before
+// the corner stays clear.
 void shorten_route(Squad *squad, float max_radius, int terrain_class);
 
-// `take_shorter_centered_route` runs a centered game search from `center`, the mean position of
-// the squad members, and replaces the route of the squad with its result when that is clearly
-// shorter. `corner_gap` is the corner gap of the search.
+// Searches a route that starts at the squad `center` instead of the front member, and takes it
+// when it is clearly shorter than the current route. `corner_gap` is passed to the game path
+// search.
 void take_shorter_centered_route(Squad *squad, const float *parking_positions, V2 facing,
                                  V2 center, float max_radius, int terrain_class, float corner_gap);
 
-// `add_lead_in_points` puts lead-in points after the route start of a squad: points on a turning
-// circle of radius `turn_radius` that leaves the start along the unit vector `motion_direction`,
-// up to where the circle turns toward the next route point. The curved route then leaves the start
-// along the current motion. Without a turn whose band of `max_radius` on each side stays off
-// blocking terrain, the route stays as it is.
+// Inserts points on a turning arc of `turn_radius` after the first route point. A squad that
+// is already moving along `motion_direction` then turns smoothly onto the new route. Nothing
+// is added when the arc is blocked or the route has no room for it.
 void add_lead_in_points(Squad *squad, V2 motion_direction, float turn_radius, float max_radius,
                         int terrain_class);
 
-// Route smoothing (smoothing.c). The smoothing state is per thread, so each worker thread can
-// smooth one route at a time. At its end, the smoothing replaces the route of the squad with the
-// curve positions of the curved route.
-
-// `smooth_route` runs the whole route smoothing of a squad in one call. `max_radius` is the
-// radius of the widest squad member and `half_width` is half the width of the formation.
+// Smooths the squad route in one call: `begin_smoothing()` followed by an unlimited
+// `run_smoothing()`. `half_width` is the half width of the formation, and
+// `full_speed_min_radius` the smallest turn radius that the members can take at top speed.
 void smooth_route(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                   int terrain_class);
 
-// `begin_smoothing` starts the route smoothing of a squad in this thread, with the inputs of
-// `smooth_route`. Each call of `run_smoothing` then runs iterations until `max_clearance_tests`
-// clearance tests have run, and returns true once the smoothing finished.
+// Prepares the smoothing of the squad route, which `run_smoothing()` then carries out. The
+// state is kept per thread, so each thread can smooth one route at a time.
 void begin_smoothing(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                      int terrain_class);
+// Continues the smoothing until it ends or `max_clearance_tests` more clearance tests have run.
+// Returns true when the smoothing has finished. The squad route is then replaced by the smooth
+// curve, unless that curve has a hairpin bend.
 bool run_smoothing(int max_clearance_tests);
 
-// `get_clearance_test_count` returns the number of clearance tests that this thread ran so far,
-// for the timing of the route smoothing.
+// Returns the number of clearance tests the calling thread has run so far.
 int get_clearance_test_count(void);
 
-// Lanes (lanes.c).
-
-// Lane cross-section: the lanes of a squad at one route position. The lane of a slot with the
-// sideways slot position `x` lies at `x * scale + offset`, limited by the lane clamp from `min_x`
-// to `max_x`. In column formation, every lane lies at `middle`.
+// Lane layout across the route at one route distance. All `x` values are offsets to the right
+// of the route.
 typedef struct {
-    float scale;
-    float offset;
-    float middle;
-    float min_x;
-    float max_x;
-    bool is_wide_enough;        // whether square formation fits here
+    float scale;                            // lane x per slot x
+    float offset;                           // lane x of slot x 0
+    float middle;                           // center of the free space; column lane x
+    float min_x;                            // smallest allowed lane x
+    float max_x;                            // largest allowed lane x
+    bool is_wide_enough;                    // false where the squad must drive in a column
 } LaneCrossSection;
 
-// `allocate_lanes` allocates the lane cross-sections of all squads, once at program start.
+// Allocates the lane cross-section storage for all squads. Call it once before
+// `set_up_lanes()`; the storage is never freed.
 void allocate_lanes(void);
 
-// `set_up_lanes` lays out the lane cross-sections of a squad over its whole route, keeping a
-// squad member of `max_radius` clear of blocking terrain.
+// Measures the free space beside the squad route and lays out the member lanes along it.
+// Call it after the route and the member slots are set.
 void set_up_lanes(Squad *squad, float max_radius);
 
-// `get_lane_cross_section` returns the lane cross-section of a squad at the route position
-// `distance`, interpolated between the stored ones.
+// Returns the lane layout at route `distance`, interpolated between the stored cross sections.
 LaneCrossSection get_lane_cross_section(const Squad *squad, float distance);
 
-// `do_lanes_fit` tells whether square formation fits all along the route of a squad from
-// `from_distance` to `to_distance`.
+// Returns true when the lanes are wide enough everywhere between the two route distances.
 bool do_lanes_fit(const Squad *squad, float from_distance, float to_distance);
 
-// `get_lane_point` returns the point of the lane of a squad member at the route position
-// `distance`, with the lane shift. With `--lanes off`, it returns the route point.
+// Returns true when the squad formation fits at map `point`, facing `forward`, without
+// driving in a column. It tests that one point only, against the grid as it is: the caller
+// stamps the obstacles to count first. It needs no lane set-up of the squad.
+bool is_formation_wide_enough(const Squad *squad, V2 point, V2 forward);
+
+// Returns the point of the lane of `unit` at route `distance`, or the middle lane while the
+// squad drives in a column. Without the lanes switch, it returns the route point.
 V2 get_lane_point(const Squad *squad, const Unit *unit, float distance);
 
-// Set-up, slots and anchor (formation.c).
+#define END_BLEND_METERS 25.0f              // route end section where slots blend into parking
+#define BEND_SPEED_MARGIN 0.8f              // share of the turn rate used to plan bends
+#define BEND_FLOOR_FRACTION 0.2f            // lowest bend speed limit, share of top speed
+#define END_DECELERATION_FRACTION 0.5f      // share of the lowest member friction for the stop
+                                            // that the anchor plans at the route end
 
-#define END_BLEND_METERS 25.0f                // route end part where slots blend into parking
-#define BEND_SPEED_MARGIN 0.8f                // share of the turn rate used at top speed
-
-// `set_up_formation` runs the whole formation set-up of a squad in one call:
-// `begin_formation_set_up`, then `run_smoothing` when that returns true, and then
-// `finish_formation_set_up`. game/squad.c can also run these steps over several ticks, and
-// `submit_threaded_smoothing` runs the smoothing on a worker thread.
+// Prepares a squad to drive its route in formation, in the calling thread. `parking_positions`
+// holds one (x, y) pair per member, and `facing` is the final facing at the destination.
 void set_up_formation(Squad *squad, const float *parking_positions, V2 facing);
 
-// `begin_formation_set_up` prepares the route of a squad and starts its route smoothing
-// (`--smooth`). It returns true when a smoothing runs, which must finish before
-// `finish_formation_set_up` assigns the slots and lays out the lanes.
+// `set_up_formation()` in two steps around the route smoothing. `begin_formation_set_up()`
+// returns true when the caller must run `run_smoothing()` before `finish_formation_set_up()`.
 bool begin_formation_set_up(Squad *squad, const float *parking_positions, V2 facing);
 void finish_formation_set_up(Squad *squad, const float *parking_positions, V2 facing);
 
-// A formation set-up whose route smoothing runs on a worker thread (`--setupthreads`): the squad,
-// its own grid copy with the stamps of this squad, the stamp box of those stamps, and whether its
-// finish still waits (game/squad.c). `grid` starts as NULL, and the first set-up allocates it.
+// One formation set-up whose smoothing runs in a worker thread.
 typedef struct {
     Squad *squad;
-    uint8_t *grid;
-    StampBox stamp_box;
-    bool is_waiting;
+    uint8_t *grid;                          // grid copy for the worker; allocated once, reused
+    StampBox stamp_box;                     // stamped cells contained in `grid`
+    bool is_waiting;                        // set by the caller while the set-up is unfinished
 } ThreadedSetUp;
 
-// `submit_threaded_smoothing` prepares the route of `squad` on this thread, with the parked squads
-// stamped as cliffs, and hands its route smoothing to a worker thread. The set-up reads the final
-// parking positions and the facing in `set_up_parking_positions` and `set_up_facing` of the squad.
-// The path search and the raycasts stay on this thread, since game code always reads the grid of
-// the game; the smoothing reads only grid cells, here from the grid copy. The squad and its units
-// must stay unchanged until `wait_for_jobs` returns. `finish_threaded_set_up` then assigns the
-// slots and lays out the lanes on this thread.
+// Prepares the squad route in the calling thread and starts its smoothing in a worker. The
+// squad must hold its parking positions and facing in `set_up_parking_positions` and
+// `set_up_facing`. Call `finish_threaded_set_up()` after `wait_for_jobs()`.
 void submit_threaded_smoothing(ThreadedSetUp *set_up, Squad *squad);
+// Finishes the formation set-up in the calling thread after the worker is done.
 void finish_threaded_set_up(const ThreadedSetUp *set_up);
 
-// `advance_anchor` moves the anchor of a moving squad along its route for one tick. It also swaps
-// slots and switches between square and column formation.
+// Moves the squad anchor along the route for one tick, and swaps member slots when it helps.
 void advance_anchor(Squad *squad);
 
-// `get_anchor_to_slot_distance` returns how far the slot of a squad member lies behind the anchor
-// in column formation.
+// Returns how far the column slot of `unit` stays behind the anchor along the route.
 float get_anchor_to_slot_distance(const Squad *squad, const Unit *unit);
 
-// `get_slot_distance` returns the route position of the slot of a squad member.
+// Returns the route distance of the slot of `unit`.
 float get_slot_distance(const Squad *squad, const Unit *unit);
 
-// `get_target_slot` returns the point that a squad member drives toward, its slot plus a start
-// offset that fades out after the start, and stores the formation direction there in `forward`.
+// Returns the point that `unit` drives toward, and writes the formation direction there to
+// `forward`.
 V2 get_target_slot(const Squad *squad, const Unit *unit, V2 *forward);
 
-// `project_onto_route` returns the route position, from `from_distance` to `to_distance`, of the
-// route point closest to `point`.
+// Returns the route distance of the route point closest to `point`, looking only between
+// `from_distance` and `to_distance`.
 float project_onto_route(const Squad *squad, V2 point, float from_distance, float to_distance);
 
-// Driving of the squad members (steering.c).
+void note_reroute_anchor(Squad *squad);
 
-// `steer_in_formation` drives a squad member of a moving squad for one tick. It sets the throttle
-// and returns the steering input.
+bool try_start_route_at(Squad *squad, V2 point, int terrain_class);
+
+#define FORM_SPEED_TIME_CONSTANT_SECONDS 0.1f   // time to reach a target speed
+#define PARKING_SPEED 2.0f                      // slower units can stop on their parking spot
+#define END_STOP_REACH_METERS 1.0f              // parking spot distance that counts as reached
+#define STEER_MIN_SPEED 0.5f                    // slower velocities give no usable heading
+
+// Drives one squad member for one tick, by hand-written rules or by the neural driver,
+// depending on the neural switches. Returns the steering command.
 float steer_in_formation(int unit_index);
 
-// Coordination of the squads (coordination.c).
+// Writes the speed share (0 to 1) and the turn angle (-1 to 1, in units of pi) that the
+// hand-written rules would choose for the unit to `label[0]` and `label[1]`. The unit state is
+// left unchanged.
+void compute_teacher_label(int unit_index, float *label);
 
-// Size of the formation of a squad for the coordination.
+// Returns the steering command that turns `unit` toward the motion `direction`. A reversing
+// unit turns its rear toward it.
+float steer_toward(const Unit *unit, V2 direction);
+
+// Extent and speed of a squad, as used to predict where it will drive.
 typedef struct {
-    float front_meters;                // how far the bodies reach ahead of the anchor
-    float half_width;                  // how far the bodies reach to the side of the route
-    float rear_progress;               // route position of the rear end of the formation
-    float squad_top_speed;
+    float front_meters;                     // largest forward reach of a slot past the anchor
+    float half_width;                       // largest sideways reach of a slot
+    float rear_progress;                    // route distance of the rear member edge
+    float squad_top_speed;                  // top speed of the slowest member
 } FormationShape;
 
-// `measure_shape` measures the formation of a squad from the slots, the route progress and the
-// unit types of its squad members.
+// Measures the formation extent from the member slots and route progress.
 FormationShape measure_shape(const Squad *squad);
 
-// `coordinate_squads` runs the coordination of all squads for one tick, before the anchors
-// advance. It sets the speed cap of each squad.
+// Sets the speed cap of each squad for this tick from its yield speed cap, and makes a squad
+// ignore coordination for a while when the cap has held it nearly still for too long.
 void coordinate_squads(void);
 
-// Detours of stuck units (detour.c).
-
-// `reset_detour` clears the detour of a unit and restarts its progress check.
+// Clears the detour of `unit` and restarts its progress check.
 void reset_detour(Unit *unit);
 
-// `follow_detour` starts a detour for a stuck unit, and on a detour replaces `target` with the
-// next detour point. It returns false, and leaves `target` unchanged, without a detour. `slot` and
-// `slot_distance` are the slot of the unit and its route position.
+// Steers a member that makes no progress toward its slot around the obstacle, along a path
+// found by a short search. Returns true and replaces `target` with the next detour point while
+// the detour is in use.
 bool follow_detour(const Squad *squad, Unit *unit, V2 slot, float slot_distance, V2 *target);
 
 #endif

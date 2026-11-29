@@ -1,43 +1,43 @@
-// Parked squads as blocking terrain for searches. In the formation modes, the route search of a
-// moving squad and the layout of its final parking positions treat parked squads as cliffs:
-// `stamp_parked` writes cliff cells over them into the grid of this thread, and `unstamp_parked`
-// restores the grid afterward. A re-routing squad stamps whole parking discs; any other squad
-// stamps only the bodies of the stopped units of parked squads.
-//
-// With `--wholeparked`, `shift_parking_positions` moves the whole final formation of a moving
-// squad that overlaps a parked squad to the nearest spot where it fits as laid out. With
-// `--freeparking`, `free_parking_positions` then moves each final parking position that still
-// overlaps the body of a parked unit to the nearest free spot. With `--moveahead`, a squad that
-// re-routes around the path of a moving squad also stamps the discs that its trial stored, with
-// the radius of the route searches or the smaller radius of the set-up.
 #include "sim.h"
 
-#define MAX_STAMPED_CELLS 4096                    // most stamped cells per search
-#define PARKED_STAMP_MARGIN_METERS 1.0f           // stamp margin past the parked bodies
-#define FREE_PARKING_MAX_RINGS 12                 // rings of candidate spots around a position
-#define FREE_PARKING_RING_POINTS 6                // candidate spots per ring, times the ring number
-#define NO_PARKED_UNIT (-1)                       // no parked unit overlaps
-#define NO_PARKED_AREA (-1)                       // no parked area overlaps
-#define WHOLE_PARKING_RING_METERS 2.0f            // distance between rings of formation shifts
-#define WHOLE_PARKING_MAX_RINGS 25                // rings of formation shifts around the layout
-#define FNV_OFFSET_BASIS 2166136261u              // start value of the FNV-1a hash
-#define FNV_PRIME 16777619u                       // multiplier of the FNV-1a hash
+// Stamping marks the cells around parked units as cliffs in the game grid. Path searches and
+// route set-up then treat parked squads as obstacles. Each stamp is logged and undone by
+// `unstamp_parked()`. This file also moves parking positions off parked squads.
 
-// Stamped cells and their original values, in stamping order.
-static int stamped_cell_indices[MAX_STAMPED_CELLS];
-static int stamped_values[MAX_STAMPED_CELLS];
+#define MAX_STAMPED_CELLS 4096                  // further cells stay unstamped
+#define PARKED_STAMP_MARGIN_METERS 1.0f         // added to the radius of each stamped disc
+#define FREE_PARKING_MAX_RINGS 12
+#define FREE_PARKING_RING_POINTS 6              // candidates on the first ring; ring n has 6n
+#define NO_PARKED_UNIT (-1)
+#define NO_PARKED_AREA (-1)
+#define WHOLE_PARKING_RING_METERS 2.0f          // ring spacing for whole-formation shifts
+#define WHOLE_PARKING_MAX_RINGS 25              // shifts reach up to 50 m
+#define FNV_OFFSET_BASIS 2166136261u            // 32-bit FNV-1a constants
+#define FNV_PRIME 16777619u
+
+// Undo log of the stamps on this thread: the index and old value of each stamped cell.
+static _Thread_local int stamped_cell_indices[MAX_STAMPED_CELLS];
+static _Thread_local int stamped_values[MAX_STAMPED_CELLS];
 static _Thread_local int stamped_count;
+static _Thread_local int nested_stamp_count;
+
+// Bounding box of the stamped cells. The clearance field does not know about stamps;
+// `get_stamp_distance_cells()` lets it stay below the distance to this box.
 static _Thread_local StampBox stamp_box;
-static _Thread_local bool is_search_stamping;        // whether the stamps are for a route search
+
+// Set while `stamp_parked_for_search()` runs; it selects the search radii of move-ahead stamps.
+static _Thread_local bool is_search_stamping;
 
 
-// `get_truncated_cell_coordinate` returns the cell coordinate of `meters`, truncated toward zero.
+// `get_truncated_cell_coordinate()` converts a map coordinate to a cell coordinate by
+// truncation toward 0, like `gc_get_cell_and_coordinates_at()`. `get_cell_coordinate()`
+// rounds down instead, which differs only for negative coordinates.
 static int get_truncated_cell_coordinate(float meters) {
     return (int)(meters / GC_CELL_METERS);
 }
 
 
-// `get_cell_index` returns the cell index of the cell under `point`.
+// `get_cell_index()` returns the grid cell index that holds `point`.
 static int get_cell_index(V2 point) {
     int cell_x = get_truncated_cell_coordinate(point.x);
     int cell_y = get_truncated_cell_coordinate(point.y);
@@ -45,7 +45,7 @@ static int get_cell_index(V2 point) {
 }
 
 
-// `grow_stamp_box` grows the stamp box so that it holds the cell `(cell_x, cell_y)`.
+// `grow_stamp_box()` grows the stamp box to hold the given cell.
 static void grow_stamp_box(int cell_x, int cell_y) {
     if (!stamp_box.has_cells) {
         stamp_box = (StampBox){
@@ -68,8 +68,8 @@ static void grow_stamp_box(int cell_x, int cell_y) {
 }
 
 
-// `get_box_axis_distance` returns the distance from `value` to the range from `min_value` to
-// `max_value` on one axis, or zero inside it.
+// `get_box_axis_distance()` returns how many cells `value` lies outside the range from
+// `min_value` to `max_value`, or 0 inside it.
 static int get_box_axis_distance(int value, int min_value, int max_value) {
     if (value < min_value)
         return min_value - value;
@@ -79,37 +79,40 @@ static int get_box_axis_distance(int value, int min_value, int max_value) {
 }
 
 
-// `get_stamp_distance_cells` returns the chessboard distance in cells from the cell
-// `(cell_x, cell_y)` to the stamp box of this thread, or `NO_STAMP_DISTANCE_CELLS` without stamps.
+// `get_stamp_distance_cells()` returns the distance in cells from a cell to the stamp box, as
+// the larger of the two axis distances. No stamped cell is closer than that.
 int get_stamp_distance_cells(int cell_x, int cell_y) {
     if (!stamp_box.has_cells)
         return NO_STAMP_DISTANCE_CELLS;
-    int dx = get_box_axis_distance(cell_x, stamp_box.min_x, stamp_box.max_x);
-    int dy = get_box_axis_distance(cell_y, stamp_box.min_y, stamp_box.max_y);
+    int dx = get_box_axis_distance(cell_x, stamp_box.min_x, stamp_box.max_x);        // cells
+    int dy = get_box_axis_distance(cell_y, stamp_box.min_y, stamp_box.max_y);        // cells
     return dx > dy ? dx : dy;
 }
 
 
-// `get_stamp_box` returns the stamp box of this thread.
+// `get_stamp_box()` returns the stamp box of this thread. With `set_stamp_box()`, a worker
+// thread can use the box of stamps made on another thread.
 StampBox get_stamp_box(void) {
     return stamp_box;
 }
 
 
-// `set_stamp_box` replaces the stamp box of this thread.
+// `set_stamp_box()` replaces the stamp box of this thread.
 void set_stamp_box(StampBox box) {
     stamp_box = box;
 }
 
 
-// `stamp_cell` stamps the cell `(cell_x, cell_y)` as a cliff. The cells of the search start and
-// end stay free, so the search can start and end, and cells that already are cliffs are not
-// stamped. Stamps past `MAX_STAMPED_CELLS` are dropped.
+// `stamp_cell()` turns a cell into a cliff and logs its old value. It skips cells that are
+// already cliffs, and the start and end cells of the path search; otherwise the search could
+// start or end in a blocked cell.
 static void stamp_cell(int cell_x, int cell_y, int start_cell_index, int end_cell_index) {
     int cell_index = make_cell_index(cell_x, cell_y);
     int cell_value = gc_get_cell(cell_x, cell_y);
     bool is_search_end = cell_index == start_cell_index || cell_index == end_cell_index;
     bool is_kept = is_search_end || cell_value == GC_CELL_CLIFF;
+
+    // A full log leaves further cells unstamped; they could not be restored.
     if (is_kept || stamped_count >= MAX_STAMPED_CELLS)
         return;
     stamped_cell_indices[stamped_count] = cell_index;
@@ -120,76 +123,93 @@ static void stamp_cell(int cell_x, int cell_y, int start_cell_index, int end_cel
 }
 
 
-// `stamp_parking_disc` stamps as cliffs the cells that a disc of `radius` around `center` touches.
-static void stamp_parking_disc(V2 center, float radius, int start_cell_index, int end_cell_index) {
+// `stamp_parking_disc()` stamps every cell that overlaps the disc around `center`, or with
+// `is_center_test`, only the cells whose center lies inside the disc.
+//
+//   Stamped cells (x) around the disc center (o):
+//
+//   overlap test     center test
+//    . x x x .        . . x . .
+//    x x x x x        . x x x .
+//    x x o x x        x x o x x
+//    x x x x x        . x x x .
+//    . x x x .        . . x . .
+//
+static void stamp_parking_disc(V2 center, float radius, bool is_center_test, int start_cell_index,
+                               int end_cell_index) {
     int min_cell_y = get_truncated_cell_coordinate(center.y - radius);
     int max_cell_y = get_truncated_cell_coordinate(center.y + radius);
     int min_cell_x = get_truncated_cell_coordinate(center.x - radius);
     int max_cell_x = get_truncated_cell_coordinate(center.x + radius);
     for (int cell_y = min_cell_y; cell_y <= max_cell_y; cell_y++) {
         for (int cell_x = min_cell_x; cell_x <= max_cell_x; cell_x++) {
-            // A cell touches the disc when its closest point to the center lies inside it.
-            V2 closest = get_closest_cell_point(cell_x, cell_y, center);
-            if (length_squared(sub(closest, center)) < radius * radius)
+            V2 tested = get_closest_cell_point(cell_x, cell_y, center);
+            if (is_center_test)
+                tested = get_cell_center(cell_x, cell_y);
+            if (length_squared(sub(tested, center)) < radius * radius)
                 stamp_cell(cell_x, cell_y, start_cell_index, end_cell_index);
         }
     }
 }
 
 
-// `get_closest_segment_point` returns the point of the segment from `a` to `b` closest to `point`.
-V2 get_closest_segment_point(V2 point, V2 a, V2 b) {
-    V2 segment = sub(b, a);
-    float l_squared = length_squared(segment);        // squared segment length
+// `get_closest_segment_point()` returns the point on the segment from `segment_start` to
+// `segment_end` that is closest to `point`.
+V2 get_closest_segment_point(V2 point, V2 segment_start, V2 segment_end) {
+    V2 segment = sub(segment_end, segment_start);
+    float l_squared = length_squared(segment);
     if (l_squared <= 0)
-        return a;
-    float t = clamp_float(dot(sub(point, a), segment) / l_squared, 0, 1);        // fraction
-    return add(a, mul(segment, t));
+        return segment_start;
+    V2 to_point = sub(point, segment_start);
+    float t = clamp_float(dot(to_point, segment) / l_squared, 0, 1);        // segment fraction
+    return add(segment_start, mul(segment, t));
 }
 
 
-// `get_closest_hull_point` returns the point of the convex polygon `hull` of `count` corners,
-// counterclockwise, closest to `point`: `point` itself when it lies inside.
+// `get_closest_hull_point()` returns the point of the convex `hull` closest to `point`, or
+// `point` itself when it lies inside. The inside test needs the corners in counterclockwise
+// order, as `find_stopped_hull()` returns them.
 static V2 get_closest_hull_point(V2 point, const V2 *hull, int count) {
-    // A point on the left of every edge, seen along the edge, lies inside.
+    // A hull with fewer than three corners is a point or a segment and has no inside.
     bool is_inside = count >= 3;
     V2 closest = hull[0];
-    float best_squared = length_squared(sub(point, closest));
+    float closest_distance_squared = length_squared(sub(point, closest));
     for (int corner_index = 0; corner_index < count; corner_index++) {
-        V2 a = hull[corner_index];
-        V2 b = hull[(corner_index + 1) % count];
+        V2 a = hull[corner_index];                        // edge start
+        V2 b = hull[(corner_index + 1) % count];          // edge end
+
+        // A point to the right of any edge lies outside.
         if (det2(sub(b, a), sub(point, a)) < 0)
             is_inside = false;
         V2 on_edge = get_closest_segment_point(point, a, b);
-        float d_squared = length_squared(sub(point, on_edge));
-        if (d_squared < best_squared) {
+        float edge_distance_squared = length_squared(sub(point, on_edge));
+        if (edge_distance_squared < closest_distance_squared) {
             closest = on_edge;
-            best_squared = d_squared;
+            closest_distance_squared = edge_distance_squared;
         }
     }
     return is_inside ? point : closest;
 }
 
 
-// `get_hull_distance` returns the distance from `point` to the convex polygon `hull`, 0 inside.
+// `get_hull_distance()` returns the distance from `point` to the convex `hull`, 0 inside it.
 static float get_hull_distance(V2 point, const V2 *hull, int count) {
-    return len(sub(point, get_closest_hull_point(point, hull, count)));
+    V2 closest = get_closest_hull_point(point, hull, count);
+    return len(sub(point, closest));
 }
 
 
-// `is_stamped_member` tells whether a squad member counts in the stamps of an order search: a
-// stopped unit that no APC carries.
+// `is_stamped_member()` tests whether a squad member counts as parked: stopped and not riding
+// in a carrier.
 static bool is_stamped_member(const Unit *member) {
     return member->is_stopped && !member->is_carried;
 }
 
 
-// `find_stopped_hull` finds the convex hull of the stamped members of `parked` by gift wrapping.
-//
-//    start: leftmost point; each next corner leaves every other point on its left
-//
+// `find_stopped_hull()` fills `hull` with the convex hull of the parked members' positions, in
+// counterclockwise order, and returns its corner count. It also returns the largest member
+// radius. The hull comes from gift wrapping, which starts at the leftmost position.
 int find_stopped_hull(const Squad *parked, V2 *hull, float *max_radius) {
-    // List the stamped members, and find the leftmost one.
     V2 points[MAX_MEMBERS];
     int point_count = 0;
     int start_index = 0;
@@ -208,8 +228,8 @@ int find_stopped_hull(const Squad *parked, V2 *hull, float *max_radius) {
     if (point_count == 0)
         return 0;
 
-    // Each step takes the point that leaves all others on its left, or among points on one line,
-    // the farthest. The wrap ends back at the start, or after all points.
+    // Each step takes as the next corner the position that leaves all others on the left of
+    // the new edge; of collinear positions, the farthest. The count limit is a safeguard.
     int count = 0;
     int current_index = start_index;
     do {
@@ -230,19 +250,35 @@ int find_stopped_hull(const Squad *parked, V2 *hull, float *max_radius) {
 }
 
 
-// `stamp_unit` stamps the disc of the body of a parked unit, plus `PARKED_STAMP_MARGIN_METERS`.
-static void stamp_unit(const Unit *parked, int start_cell_index, int end_cell_index) {
-    float radius = parked->unit_type->radius + PARKED_STAMP_MARGIN_METERS;
-    stamp_parking_disc(parked->position, radius, start_cell_index, end_cell_index);
+// `stamp_parked_disc()` stamps the disc around a parked body of `body_radius`, grown by the
+// stamp margin. With the infantry-stamp switch, an infantry squad gets a margin of one
+// infantry width and the cell center test instead. Its route then keeps one infantry width
+// from parked bodies, and no more.
+static void stamp_parked_disc(const Squad *moving_squad, V2 center, float body_radius,
+                              int start_cell_index, int end_cell_index) {
+    bool is_tight = is_infantry_stamp_on && is_infantry_type(moving_squad->unit_type);
+    float margin = PARKED_STAMP_MARGIN_METERS;
+    if (is_tight)
+        margin = 2 * moving_squad->unit_type->radius;
+    stamp_parking_disc(center, body_radius + margin, is_tight, start_cell_index, end_cell_index);
 }
 
 
-// `stamp_squad_parking_disc` stamps the parking disc of a squad: the disc around the mean point
-// of its squad members that holds all their bodies, plus `PARKED_STAMP_MARGIN_METERS`.
-// `is_at_parking_positions` reads final parking positions instead of positions.
+// `stamp_unit()` stamps a disc around one parked unit.
+static void stamp_unit(const Unit *parked, const Squad *moving_squad, int start_cell_index,
+                       int end_cell_index) {
+    stamp_parked_disc(moving_squad, parked->position, parked->unit_type->radius,
+                      start_cell_index, end_cell_index);
+}
+
+
+// `stamp_squad_parking_disc()` stamps one disc that covers a whole squad, centered on the mean
+// member point. The member points are the parking positions when `is_at_parking_positions`
+// is set, and the current positions otherwise.
 static void stamp_squad_parking_disc(const Squad *parked, bool is_at_parking_positions,
-                                     int start_cell_index, int end_cell_index) {
-    V2 sum = v2(0, 0);        // sum of the member points
+                                     const Squad *moving_squad, int start_cell_index,
+                                     int end_cell_index) {
+    V2 sum = v2(0, 0);
     int end_index = parked->first_unit_index + parked->unit_count;
     for (int unit_index = parked->first_unit_index; unit_index < end_index; unit_index++) {
         V2 member_point = get_member_point(&units[unit_index], is_at_parking_positions);
@@ -250,75 +286,93 @@ static void stamp_squad_parking_disc(const Squad *parked, bool is_at_parking_pos
     }
     V2 center = mul(sum, 1.0f / parked->unit_count);
 
-    float farthest = 0;        // farthest edge of a body from the center
+    // The radius reaches the outer edge of the farthest member.
+    float max_edge_distance = 0;
     for (int unit_index = parked->first_unit_index; unit_index < end_index; unit_index++) {
         const Unit *member = &units[unit_index];
         V2 member_point = get_member_point(member, is_at_parking_positions);
-        float edge = len(sub(member_point, center)) + member->unit_type->radius;
-        farthest = fmaxf(farthest, edge);
+        float edge_distance = len(sub(member_point, center)) + member->unit_type->radius;
+        max_edge_distance = fmaxf(max_edge_distance, edge_distance);
     }
-    float radius = farthest + PARKED_STAMP_MARGIN_METERS;
-    stamp_parking_disc(center, radius, start_cell_index, end_cell_index);
+    stamp_parked_disc(moving_squad, center, max_edge_distance, start_cell_index, end_cell_index);
 }
 
 
-// `stamp_parked` stamps the parked squads as cliffs for a search of `moving_squad` from `start` to
-// `end`, in the formation modes. A re-routing squad stamps the parking discs of the parked and
-// settled squads and of the squads that it avoids parking ahead, among the squads that coordinate
-// with it (`are_squads_coordinated`); any other squad stamps the bodies of the stopped units of
-// parked squads. During a re-route around the path of a moving squad (`--moveahead`), it also
-// stamps the discs that the trial of that re-route stored, with their set-up radius.
+// `stamp_rerouting_obstacles()` stamps the obstacles of a rerouting squad: one disc per
+// coordinated squad, and the move-ahead discs of a move-ahead reroute.
+static void stamp_rerouting_obstacles(const Squad *moving_squad, int start_cell_index,
+                                      int end_cell_index) {
+    // A parked or settled squad gets its disc at the current positions, and a squad whose
+    // parking the moving squad avoids gets it at the parking positions.
+    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
+        const Squad *other_squad = &squads[squad_index];
+        bool is_coordinated_other = other_squad != moving_squad
+                                    && are_squads_coordinated(moving_squad, other_squad);
+        bool is_parked_squad = !is_squad_busy(other_squad) || other_squad->is_settled;
+        bool is_parking_ahead = moving_squad->is_avoiding_parking[squad_index];
+        if (is_coordinated_other && is_parked_squad)
+            stamp_squad_parking_disc(other_squad, false, moving_squad, start_cell_index,
+                                     end_cell_index);
+        else if (is_coordinated_other && is_parking_ahead)
+            stamp_squad_parking_disc(other_squad, true, moving_squad, start_cell_index,
+                                     end_cell_index);
+    }
+
+    // A move-ahead reroute adds its own discs, with separate radii for the path search and
+    // the route set-up.
+    if (!moving_squad->is_move_ahead_reroute)
+        return;
+    for (int disc_index = 0; disc_index < moving_squad->move_ahead_stamp_count; disc_index++) {
+        V2 center = moving_squad->move_ahead_stamp_centers[disc_index];
+        float radius = moving_squad->move_ahead_set_up_stamp_radii[disc_index];
+        if (is_search_stamping)
+            radius = moving_squad->move_ahead_stamp_radii[disc_index];
+        stamp_parking_disc(center, radius, false, start_cell_index, end_cell_index);
+    }
+}
+
+
+// `stamp_parked_units()` stamps a disc around each parked unit of the other idle squads. Units
+// in a carrier stay unstamped, and with `are_boarders_ignored`, so do squads that board the
+// moving squad.
+static void stamp_parked_units(const Squad *moving_squad, int start_cell_index,
+                               int end_cell_index) {
+    for (int other_index = 0; other_index < unit_count; other_index++) {
+        const Unit *other = &units[other_index];
+        const Squad *other_squad = &squads[other->squad_index];
+        bool is_other_unit = other_squad != moving_squad && !other->is_carried;
+        bool is_boarding_squad = is_squad_boarding(other_squad, moving_squad);
+        bool is_stamped_other = is_other_unit && !(are_boarders_ignored && is_boarding_squad);
+        bool is_parked = other->is_stopped && !is_squad_busy(other_squad);
+        if (is_stamped_other && is_parked)
+            stamp_unit(other, moving_squad, start_cell_index, end_cell_index);
+    }
+}
+
+
+// `stamp_parked()` stamps the obstacles that the path of `moving_squad` from `start` to `end`
+// must avoid: those of `stamp_rerouting_obstacles()` for a rerouting squad, and those of
+// `stamp_parked_units()` otherwise. In `AVOID_ORIGINAL` mode, nothing is stamped.
 void stamp_parked(const Squad *moving_squad, V2 start, V2 end) {
+    // Any earlier stamps are forgotten here, not undone; callers undo them first with
+    // `unstamp_parked()`. TODO: confirm.
+    if (stamped_count > 0)
+        nested_stamp_count++;
     stamped_count = 0;
     stamp_box.has_cells = false;
     if (avoid_mode == AVOID_ORIGINAL)
         return;
-
-    // The parking discs of the squads parking ahead lie on their final parking positions.
     int start_cell_index = get_cell_index(start);
     int end_cell_index = get_cell_index(end);
-    if (moving_squad->is_rerouting) {
-        for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-            const Squad *other_squad = &squads[squad_index];
-            bool is_other_squad = other_squad != moving_squad;
-            is_other_squad = is_other_squad && are_squads_coordinated(moving_squad, other_squad);
-            bool is_parked_squad = !is_squad_busy(other_squad) || other_squad->is_settled;
-            bool is_parking_ahead = moving_squad->is_avoiding_parking[squad_index];
-            if (is_other_squad && is_parked_squad)
-                stamp_squad_parking_disc(other_squad, false, start_cell_index, end_cell_index);
-            else if (is_other_squad && is_parking_ahead)
-                stamp_squad_parking_disc(other_squad, true, start_cell_index, end_cell_index);
-        }
-        if (!moving_squad->is_move_ahead_reroute)
-            return;
-        for (int disc_index = 0; disc_index < moving_squad->move_ahead_stamp_count; disc_index++) {
-            V2 center = moving_squad->move_ahead_stamp_centers[disc_index];
-            float radius = moving_squad->move_ahead_set_up_stamp_radii[disc_index];
-            if (is_search_stamping)
-                radius = moving_squad->move_ahead_stamp_radii[disc_index];
-            stamp_parking_disc(center, radius, start_cell_index, end_cell_index);
-        }
-        return;
-    }
-
-    // With `--ignoreboarders`, the units of a squad that boards the moving squad get no stamp, so
-    // that its route does not go around them.
-    for (int other_index = 0; other_index < unit_count; other_index++) {
-        const Unit *other = &units[other_index];
-        const Squad *other_squad = &squads[other->squad_index];
-        bool is_other_squad = other_squad != moving_squad && !other->is_carried;
-        bool is_boarding_squad = is_squad_boarding(other_squad, moving_squad);
-        is_other_squad = is_other_squad && !(are_boarders_ignored && is_boarding_squad);
-        bool is_parked = other->is_stopped && !is_squad_busy(other_squad);
-        if (is_other_squad && is_parked)
-            stamp_unit(other, start_cell_index, end_cell_index);
-    }
+    if (moving_squad->is_rerouting)
+        stamp_rerouting_obstacles(moving_squad, start_cell_index, end_cell_index);
+    else
+        stamp_parked_units(moving_squad, start_cell_index, end_cell_index);
 }
 
 
-// `find_parked_overlap` returns the index of a stopped unit of a parked squad other than
-// `moving_squad` whose body, plus `PARKED_STAMP_MARGIN_METERS`, overlaps a body of `radius` at
-// `point`, or `NO_PARKED_UNIT`. These are the units that the search of an order stamps.
+// `find_parked_overlap()` returns the index of the first parked unit of another squad that the
+// circle around `point` overlaps, with the stamp margin, or `NO_PARKED_UNIT`.
 static int find_parked_overlap(const Squad *moving_squad, V2 point, float radius) {
     for (int other_index = 0; other_index < unit_count; other_index++) {
         const Unit *other = &units[other_index];
@@ -335,12 +389,12 @@ static int find_parked_overlap(const Squad *moving_squad, V2 point, float radius
 }
 
 
-// `is_free_parking_spot` tells whether a squad member of `radius` can park at `point`: clear of
-// blocking terrain, of parked units, and of the other final parking positions of its squad, which
-// `parking_positions` holds as x, y pairs.
+// `is_free_parking_spot()` tests whether `point` can take parking position `parking_index`:
+// away from the other parking positions of the squad, off parked units, and on clear terrain.
 static bool is_free_parking_spot(const Squad *squad, const float *parking_positions,
                                  int parking_index, V2 point, float radius, int terrain_class) {
     for (int other_index = 0; other_index < squad->unit_count; other_index++) {
+        // Two circles of `radius` overlap closer than 2 * `radius`, whose square is 4 r^2.
         V2 other = get_pair_point(parking_positions, other_index);
         bool is_too_close = length_squared(sub(other, point)) < 4 * radius * radius;
         if (other_index != parking_index && is_too_close)
@@ -352,22 +406,34 @@ static bool is_free_parking_spot(const Squad *squad, const float *parking_positi
 }
 
 
-// `get_ring_offset` returns the offset of the candidate spot `point_index` of `point_count` on
-// the ring `ring_index`, rings being `spacing` apart. The spots start at the angle `away_angle`
-// and alternate sides: 0, +1, -1, +2, -2 steps from it.
+// `get_ring_offset()` returns candidate `point_index` on ring `ring_index`, whose radius is
+// `ring_index` times `spacing`. Candidates start at `away_angle` and then alternate between
+// both sides of it, one angle step farther each time.
+//
+//   Order of the 6 candidates on the first ring, in map view with `away` pointing east.
+//   Candidate 0 lies on `away`; odd indexes turn counterclockwise from it, and the other even
+//   indexes clockwise:
+//
+//          3       1
+//
+//      5       o       0  ---> away
+//
+//          4       2
+//
 static V2 get_ring_offset(float away_angle, int ring_index, int point_index, int point_count,
                           float spacing) {
-    float step = 2 * PI / point_count;        // angle between two candidate spots
+    float step = 2 * PI / point_count;
     int side_steps = (point_index + 1) / 2;
     float side = point_index % 2 == 1 ? 1.0f : -1.0f;
-    float a = away_angle + side * side_steps * step;        // angle of the candidate
-    return mul(v2(cosf(a), sinf(a)), ring_index * spacing);
+    float a = away_angle + side * side_steps * step;        // candidate angle
+    V2 direction = v2(cosf(a), sinf(a));
+    return mul(direction, ring_index * spacing);
 }
 
 
-// `find_free_parking_spot` searches rings of candidate spots around `position`, one unit radius
-// apart, and returns true with the first free spot in `spot`. Each ring starts along `away`, the
-// direction from the parked unit to `position`, and goes on by turns to both sides of it.
+// `find_free_parking_spot()` searches rings around `position`, nearest first and starting in
+// the `away` direction, for a free spot for parking position `parking_index`. The ring
+// spacing is the unit radius.
 static bool find_free_parking_spot(const Squad *squad, const float *parking_positions,
                                    int parking_index, V2 position, V2 away, float radius,
                                    int terrain_class, V2 *spot) {
@@ -388,9 +454,9 @@ static bool find_free_parking_spot(const Squad *squad, const float *parking_posi
 }
 
 
-// `free_parking_positions` moves each final parking position of `squad`, in `parking_positions`
-// as x, y pairs, whose body would overlap a parked unit to the nearest free spot. A position
-// without a free spot within `FREE_PARKING_MAX_RINGS` unit radii stays.
+// `free_parking_positions()` moves each parking position that overlaps a parked unit to the
+// nearest free spot, preferring the side away from that unit. Positions without a free spot
+// stay. All members are taken to have the radius and terrain class of the first one.
 void free_parking_positions(const Squad *squad, float *parking_positions) {
     const Unit *first = &units[squad->first_unit_index];
     float radius = first->unit_type->radius;
@@ -406,30 +472,27 @@ void free_parking_positions(const Squad *squad, float *parking_positions) {
         if (!find_free_parking_spot(squad, parking_positions, parking_index, position, away,
                                     radius, terrain_class, &spot))
             continue;
-        parking_positions[2 * parking_index] = spot.x;
-        parking_positions[2 * parking_index + 1] = spot.y;
+        set_pair_point(parking_positions, parking_index, spot);
     }
 }
 
 
-// Area of a parked squad for `shift_parking_positions`: the convex hull of the positions of its
-// stopped members, and `reach`, the gap that keeps a body center off a body of the squad, their
-// largest radius plus `PARKED_STAMP_MARGIN_METERS`.
+// The area of a parked squad: the hull of its parked members, grown by `reach` (the largest
+// member radius plus the stamp margin).
 typedef struct {
     V2 hull[MAX_MEMBERS];
     int corner_count;
     float reach;
 } ParkedArea;
 
-// Areas of all parked squads other than the moving squad.
 typedef struct {
     ParkedArea areas[MAX_SQUADS];
     int count;
 } ParkedAreas;
 
 
-// `find_parked_areas` fills `parked` with the area of each parked squad other than `squad` that
-// has stopped members.
+// `find_parked_areas()` collects the areas of all idle squads other than `squad` that have
+// parked members.
 static void find_parked_areas(const Squad *squad, ParkedAreas *parked) {
     parked->count = 0;
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
@@ -446,8 +509,8 @@ static void find_parked_areas(const Squad *squad, ParkedAreas *parked) {
 }
 
 
-// `find_overlapped_area` returns the index of the first area of `parked` that a body of `radius`
-// at `point` comes closer to than its reach, or `NO_PARKED_AREA`.
+// `find_overlapped_area()` returns the index of the first parked area that the circle around
+// `point` overlaps, or `NO_PARKED_AREA`.
 static int find_overlapped_area(const ParkedAreas *parked, V2 point, float radius) {
     for (int area_index = 0; area_index < parked->count; area_index++) {
         const ParkedArea *area = &parked->areas[area_index];
@@ -459,7 +522,7 @@ static int find_overlapped_area(const ParkedAreas *parked, V2 point, float radiu
 }
 
 
-// `get_area_center` returns the mean of the hull corners of `area`.
+// `get_area_center()` returns the mean of the hull corners of `area`.
 static V2 get_area_center(const ParkedArea *area) {
     V2 sum = v2(0, 0);
     for (int corner_index = 0; corner_index < area->corner_count; corner_index++)
@@ -468,9 +531,8 @@ static V2 get_area_center(const ParkedArea *area) {
 }
 
 
-// `is_formation_spot_free` tells whether the final parking positions of `squad`, in
-// `parking_positions` as x, y pairs, moved by `offset`, keep the bodies of its squad members clear
-// of blocking terrain and of the areas of `parked`.
+// `is_formation_spot_free()` tests whether all parking positions, shifted by `offset`, are off
+// the parked areas and on clear terrain.
 static bool is_formation_spot_free(const Squad *squad, const float *parking_positions, V2 offset,
                                    const ParkedAreas *parked) {
     const Unit *first = &units[squad->first_unit_index];
@@ -487,14 +549,14 @@ static bool is_formation_spot_free(const Squad *squad, const float *parking_posi
 }
 
 
-// `find_overlap_away_direction` returns the unit direction from the center of the first parked
-// area that a final parking position of `squad` overlaps to the center of all its final parking
-// positions, or false when no position overlaps an area.
+// `find_overlap_away_direction()` finds the first parked area that a parking position
+// overlaps, and writes the direction from its center to the mean parking position to `away`.
+// It returns false when no position overlaps.
 static bool find_overlap_away_direction(const Squad *squad, const float *parking_positions,
                                         const ParkedAreas *parked, V2 *away) {
     float radius = units[squad->first_unit_index].unit_type->radius;
     int overlapped_index = NO_PARKED_AREA;
-    V2 sum = v2(0, 0);        // sum of the final parking positions
+    V2 sum = v2(0, 0);
     for (int parking_index = 0; parking_index < squad->unit_count; parking_index++) {
         V2 position = get_pair_point(parking_positions, parking_index);
         sum = add(sum, position);
@@ -510,24 +572,21 @@ static bool find_overlap_away_direction(const Squad *squad, const float *parking
 }
 
 
-// `move_formation_end` moves all final parking positions of `squad` and the end of its route by
-// `offset`. A route end left beside the parked squad would narrow the lanes before it, against the
-// stamps of the set-up, so the squad would close up into column formation and slow down there.
+// `move_formation_end()` shifts all parking positions and the route end by `offset`.
 static void move_formation_end(Squad *squad, float *parking_positions, V2 offset) {
     for (int parking_index = 0; parking_index < squad->unit_count; parking_index++) {
-        parking_positions[2 * parking_index] += offset.x;
-        parking_positions[2 * parking_index + 1] += offset.y;
+        V2 moved = add(get_pair_point(parking_positions, parking_index), offset);
+        set_pair_point(parking_positions, parking_index, moved);
     }
     V2 *route_end = &squad->route[squad->route_count - 1];
     *route_end = add(*route_end, offset);
 }
 
 
-// `shift_parking_positions` searches rings of shifts of the whole final formation around its
-// layout, `WHOLE_PARKING_RING_METERS` apart, nearest first, and moves the formation by the first
-// shift that fits. Each ring starts on the side away from the overlapped area.
+// `shift_parking_positions()` moves the whole formation end off parked squads, keeping its
+// shape, unlike `free_parking_positions()`. It tries offsets on rings up to
+// `WHOLE_PARKING_MAX_RINGS` out, nearest first and starting away from the overlapped area.
 void shift_parking_positions(Squad *squad, float *parking_positions) {
-    // Only a layout that overlaps a parked area moves; one on blocking terrain alone stays.
     ParkedAreas parked;
     find_parked_areas(squad, &parked);
     V2 away;
@@ -549,8 +608,8 @@ void shift_parking_positions(Squad *squad, float *parking_positions) {
 }
 
 
-// `stamp_parked_for_search` stamps as `stamp_parked` does, but the discs of a move-ahead re-route
-// get their search radius.
+// `stamp_parked_for_search()` works like `stamp_parked()`, but stamps move-ahead discs with
+// their path search radii.
 void stamp_parked_for_search(const Squad *moving_squad, V2 start, V2 end) {
     is_search_stamping = true;
     stamp_parked(moving_squad, start, end);
@@ -558,7 +617,8 @@ void stamp_parked_for_search(const Squad *moving_squad, V2 start, V2 end) {
 }
 
 
-// `unstamp_parked` restores the original values of the stamped cells, in reverse stamping order.
+// `unstamp_parked()` restores the old values of all stamped cells, newest first, and clears
+// the stamp box.
 void unstamp_parked(void) {
     while (stamped_count > 0) {
         stamped_count--;
@@ -571,8 +631,20 @@ void unstamp_parked(void) {
 }
 
 
-// `hash_stamped_cells` returns the FNV-1a hash of the stamped cells and their original values,
-// which changes whenever the set of stamps changes.
+int get_stamped_cell_count(void) {
+    return stamped_count;
+}
+
+
+int take_nested_stamp_count(void) {
+    int count = nested_stamp_count;
+    nested_stamp_count = 0;
+    return count;
+}
+
+
+// `hash_stamped_cells()` returns an FNV-1a hash of the stamped cells and their old values,
+// mixing whole words instead of bytes. `run_smoothing()` compares it to detect new stamps.
 uint32_t hash_stamped_cells(void) {
     uint32_t hash = FNV_OFFSET_BASIS;
     for (int stamp_index = 0; stamp_index < stamped_count; stamp_index++) {

@@ -5,6 +5,7 @@
 // replay.js use its helpers. replay_template.html loads it, and make_replay.py copies
 // it into a script element of the saved page, so that the page is one file.
 
+// `getElement` returns the page element with the id `id`.
 const getElement = (id) => document.getElementById(id);
 const mapCanvas = getElement("map");
 const mapContext = mapCanvas.getContext("2d");
@@ -14,7 +15,7 @@ const SQUAD_COLOR_COUNT = 3; // Squads take the colors --squad-0 to --squad-2 in
 // These values set the map view.
 // The view adds this margin around all units, routes and final parking positions.
 const VIEW_PADDING_METERS = 30;
-const FALLBACK_MAP_WIDTH_PIXELS = 900; // The map has this width while #map has no layout width.
+const FALLBACK_MAP_WIDTH_PIXELS = 900; // The map has this width while `#map` has no layout width.
 const MIN_MAP_ASPECT = 0.45; // The height of the map is at least this part of its width.
 const MAX_MAP_ASPECT = 0.85; // The height of the map is at most this part of its width.
 
@@ -69,7 +70,7 @@ const ORCA_RING_WIDTH_PIXELS = 1.2;
 const ORCA_RING_ALPHA = 0.7;
 const PAUSE_GAP_PIXELS = 4; // The pause sign is this far right of the unit and this far above it.
 const MIN_PAUSE_HEIGHT_PIXELS = 3;
-const PAUSE_HEIGHT_FRACTION = 0.5; // The pause sign is this part of the radius of the unit high.
+const PAUSE_HEIGHT_FRACTION = 0.5; // The pause sign is this part of the unit radius high.
 const PAUSE_BAR_WIDTH_FRACTION = 0.35; // Each bar of the sign is this part of its height wide.
 const PAUSE_SECOND_BAR_FRACTION = 0.6; // The two bars start this part of the height apart.
 
@@ -77,15 +78,15 @@ let view = null; // This holds the size and scale of the map, from `computeView`
 let staticLayer = null; // `buildStaticLayer` draws into this off-screen canvas.
 let colors = {}; // `readColors` copies the theme colors into this object.
 
-// `readColors` copies these custom properties of :root, named without their "--".
+// `readColors` copies these custom properties of `:root`, named without their "--".
 const THEME_COLOR_NAMES = [
   "map", "grid", "grid-major", "slope", "rock", "rough", "ink", "muted", "panel", "contact",
   "orca", "squad-0", "squad-1", "squad-2",
 ];
 
 // ------------------------------------------------------------------------------------------------
-// The canvas cannot use var(), so `readColors` copies the theme colors from the custom
-// properties on :root into `colors`. The page calls it again when the theme changes.
+// The canvas cannot use `var()`, so `readColors` copies the theme colors from the custom
+// properties on `:root` into `colors`. The page calls it again when the theme changes.
 // ------------------------------------------------------------------------------------------------
 function readColors() {
   const rootStyle = getComputedStyle(document.documentElement);
@@ -93,6 +94,7 @@ function readColors() {
     colors[colorName] = rootStyle.getPropertyValue("--" + colorName).trim();
 }
 
+// `getSquadColor` returns the theme color of the squad `squadIndex`.
 const getSquadColor = (squadIndex) => colors["squad-" + (squadIndex % SQUAD_COLOR_COUNT)];
 
 // ------------------------------------------------------------------------------------------------
@@ -152,12 +154,15 @@ function computeView() {
 //   |    + (centerX, centerY)        -->        |    + (width / 2, height / 2)
 //   |                                           |
 //   +-----------> x                             v y
+//
 // ------------------------------------------------------------------------------------------------
 const getScreenX = (worldX) => view.width / 2 + (worldX - view.centerX) * view.pixelsPerMeter;
 const getScreenY = (worldY) => view.height / 2 - (worldY - view.centerY) * view.pixelsPerMeter;
 
 // ------------------------------------------------------------------------------------------------
-// The canvas helpers below draw in page pixels. A page pixel can cover several screen pixels.
+// The canvas helpers below draw in page pixels. A page pixel can cover several screen pixels, and
+// `getPixelRatio` returns how many screen pixels it spans along each axis. `snapToPixelCenter`
+// moves a screen coordinate to the center of a pixel.
 // ------------------------------------------------------------------------------------------------
 const getPixelRatio = () => window.devicePixelRatio || 1;
 const snapToPixelCenter = (screenCoordinate) => Math.round(screenCoordinate) + PIXEL_CENTER_OFFSET;
@@ -342,11 +347,12 @@ function strokeGridLines(context, visibleMin, visibleMax, areMinorLinesHidden, s
 }
 
 // ------------------------------------------------------------------------------------------------
-// `drawCells` fills the cells of the map itself that are not open ground (value 0) with the colors
-// of their values: slopes (1), hills (2) and cliffs (3). `write_trace_grid` in simulator/src/metrics.c
-// writes `run.grid` for the cells around the area that the run uses. `x0` and `y0` are its first
-// column and row in the grid of the game, `w` and `h` are its size in cells, and `cells` has one
-// digit for each cell, row by row from `y0` upwards.
+// `drawCells` fills each map cell that is not open ground (value 0) with the color of its value:
+// slopes (1), hills (2) and cliffs (3).
+// Inputs: `write_trace_grid` in simulator/src/metrics.c writes `run.grid` for the cells around
+//   the area that the run uses. `x0` and `y0` are its first column and row in the game grid,
+//   `w` and `h` are its size in cells, and `cells` has one digit for each cell, row by row from
+//   `y0` upwards.
 // Edge case: A trace can have no grid, and then `drawCells` draws nothing.
 // ------------------------------------------------------------------------------------------------
 function drawCells(context) {
@@ -381,9 +387,7 @@ function drawCells(context) {
 
 // ------------------------------------------------------------------------------------------------
 // `drawRoutes` draws the route of each squad as a dashed line. In formation following, the route
-// is shortened, and the anchor of the squad follows it. The anchor is a point that moves along the
-// route at the speed of the squad, and the slots of the members move with it. The slot of a member
-// is the point where the member belongs in the formation at that moment.
+// is shortened, and the squad's anchor moves along it (see "Terms" in replay.js).
 // ------------------------------------------------------------------------------------------------
 function drawRoutes(context) {
   run.squads.forEach((squad, squadIndex) => {
@@ -403,10 +407,10 @@ function drawRoutes(context) {
 
 // ------------------------------------------------------------------------------------------------
 // `drawLanes` draws the lane of each member (the path of its slot beside the route, which the
-// member drives along). Only formation-following runs have lanes. `report_squad` in
-// simulator/src/metrics.c writes a lane point every 4 m along the route. Where the lanes do not fit side
-// by side, the squad drives in column formation, and the trace has null in place of the point,
-// which leaves a gap in the line.
+// member drives along). Only formation-following runs have lanes.
+// Inputs: `report_squad` in simulator/src/metrics.c writes a lane point every 4 m along the route.
+//   Where the lanes do not fit side by side, the squad drives in column formation, and the trace
+//   has null in place of the point, which leaves a gap in the line.
 // ------------------------------------------------------------------------------------------------
 function drawLanes(context) {
   run.squads.forEach((squad, squadIndex) => {

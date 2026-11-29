@@ -1,11 +1,11 @@
 # Simulator parameters
 
-This file lists the constants of the simulator that have a physical meaning: distances, times, speeds, angles, rates and the shares of such values. Each table gives the name of the constant in the code, its value, its unit, and what it sets. The heading of each section names the file that defines its constants, and a row names another file when its constant lives there.
+This file lists the simulator constants that have a physical meaning: distances, times, speeds, angles, rates and shares of such values. Each table gives the constant's name in the code, its value, its unit, and what it sets. Each section heading names the file that defines its constants, and a row names another file when its constant is defined there.
 
 The file has four parts:
 
-- Base game: The values of Ground Control itself. The simulator copies them from the code of gc.exe and from the unit files of the game, and it does not change them.
-- Our changes: The values of the behavior that the simulator adds to the game. This part covers formation following, the coordination between squads, and the few points where the simulator changes the movement of the base game.
+- Base game: The values of Ground Control itself. The simulator copies them from the gc.exe code and from the game's unit files, and it does not change them.
+- Our changes: The values for the behavior that the simulator adds to the game. This part covers formation following, the coordination between squads, and the few points where the simulator changes the base game movement.
 - Testing: The values that serve only the tests. They do not change how units move.
 - Tuning status: Which values of "Our changes" were tuned by tests of several values, and which were not tuned yet.
 
@@ -16,13 +16,13 @@ In the first three parts, the sections follow the order in which a move happens.
 - Blocking terrain is the map cells that a unit cannot cross, such as cliffs, rocks, trees and buildings. Free terrain is the ground that it can cross. A passage is free terrain between blocking terrain.
 - The clearance of a point is its distance to the closest blocking terrain.
 - The simulator has three modes: the original game mode (`--avoid original`), the form mode (`--avoid form`) and the coord mode (`--avoid coord`). The form and coord modes are the formation modes.
-- A route is the path that a squad follows to its destination. The base game path search (the path search in the code of gc.exe) gives its corners, the route corners. An expansion is one step of that search.
+- A route is the path that a squad follows to its destination. The base game path search (the gc.exe path search) gives its corners, the route corners. An expansion is one step of that search.
 - The front unit of a squad is the member closest to the destination at the order. The top speed of a squad is the top speed of its slowest member.
 - A control point is a point that shapes the curved route that replaces the route. The curve passes near the control points, not through them.
-- A curve position is a point of the curved route, about every 4 m. The clearance tests run at the curve positions, and the curve positions become the points of the route that the squad drives.
+- A curve position is a point on the curved route, about every 4 m. The clearance tests run at the curve positions, and the curve positions become the points of the route that the squad drives.
 - A clearance test checks the clearance at one curve position. It measures the width of the passage with two rays across the curve, and it checks that a circle around the curve position holds no blocking terrain. The wanted clearance is the clearance that the curve needs at a curve position. A cramped position is a curve position with less than the wanted clearance.
 - A displacement moves the control points near a cramped position sideways, away from the blocking terrain. The displacements run in iterations, and each iteration goes over the whole curve once.
-- The route smoothing set-up is the work that turns the route of a squad into the curved route and lays out its lanes and slots.
+- The route smoothing set-up is the work that turns a squad's route into the curved route and lays out its lanes and slots.
 - The anchor is a point that moves along the route at the speed of the squad, and the formation is built around it. Each member has a slot, a point that moves with the anchor, and a final parking position, where the member stops at the destination. Members can swap slots, so that their ways to their slots stay short.
 - A lane is the path of one slot beside the route. A lane cross-section holds the values of all lanes at one distance along the route. The lane clamp limits the sideways offset of a lane, so that the body of the widest member keeps clear of blocking terrain.
 - Where the lanes fit next to each other, the squad drives in square formation. Where they do not fit, it drives in column formation: one member behind the other, down the middle of the passage. The column gap is the gap between two members in column formation.
@@ -30,7 +30,7 @@ In the first three parts, the sections follow the order in which a move happens.
 - A parked squad is a squad that neither moves nor searches.
 - A squad gives way when it slows down or waits so that another squad can go first.
 - A detour is a way around blocking terrain that the base game path search finds for one unit that makes no progress. A re-route is a new path search of a moving squad around a squad that parks on its way.
-- A share of friction is a deceleration given as a part of the friction of the unit.
+- A share of friction is a deceleration given as a share of the unit's friction.
 - A tick is one step of the game, one frame long (about 5.6 ms), in which every unit moves once.
 
 ## Base game
@@ -43,13 +43,13 @@ Every value in this part is a value of the game. The simulator uses it as it is 
 |---|---|---|---|
 | `GC_CELL_METERS` | 6.25 | m | Width of one square map cell, which is either free terrain or blocking terrain for each unit type (game/game.h). |
 | `GC_GRID_SIZE` | 1024 | cells | Number of cells along each side of the square map, which makes the map 6400 m wide (game/game.h). |
-| `GAME_FRAME_SECONDS` | 0.0056 | s | Length of one tick: the game moves every unit once per frame, with the frame time as its time step, and the mod logs show frames of 5.3 to 5.8 ms (sim.h). `--tick SECONDS` sets another step, such as the 0.04 s that the simulator used before. The game mod steps by the measured time of each frame. |
+| `GAME_FRAME_SECONDS` | 0.0056 | s | Length of one tick: the game moves every unit once per frame, with the frame time as its time step, and the mod logs show frames of 5.3 to 5.8 ms (sim.h). `--tick SECONDS` sets another step, such as 0.04 s. The game mod steps by the measured time of each frame. |
 | `WORLD_MIN_METERS` | 10 | m | Smallest x or y of a unit: Integrate (0x5109e0) clamps each move to stay 10 m inside the map (game/physics.c). |
 | `WORLD_MAX_METERS` | 6390 | m | Largest x or y of a unit, 10 m inside the far edge of the 6400 m map, kept by the same step (game/physics.c). |
 
 ### Unit types (units.c)
 
-The values come from the unit files of the game (the .ENT files in Data0.sdf, with the newer values of DATA2.sdf). A unit file without `TurnOffset` has the close range 5 of the game. The scenarios use the Crayven unit types, and `--faction` replaces each one by the unit type of the same role in the Order of the New Dawn or in Phoenix.
+The values come from the game's unit files (the .ENT files in Data0.sdf, with the newer values in DATA2.sdf). A unit file without `TurnOffset` gets the game's default close range of 5. The scenarios use the Crayven unit types, and `--faction` replaces each one by the unit type of the same role in the Order of the New Dawn or in Phoenix.
 
 | Unit type | Faction | Radius (m) | Top speed (m/s) | Acceleration (m/s²) | Friction (m/s²) | Turn rate (rad/s) | Close range (m) | Units per squad |
 |---|---|---|---|---|---|---|---|---|
@@ -69,11 +69,11 @@ The values come from the unit files of the game (the .ENT files in Data0.sdf, wi
 | `PHOENIX_BASIC` (px_basic) | Phoenix | 1.0 | 8 | 110 | 100 | 3.2 | 5 | 8 |
 | `PHOENIX_COMMAND_APC` (px_commandapc) | Phoenix | 4.1 | 23 | 70 | 67 | 1.7 | 5 | 1 |
 
-Friction is the speed that a unit loses each second. The close range is the distance at which the steering of the game changes its behavior near a waypoint. The Order units and the Phoenix command APC are hover units in the game, and the simulator moves them as vehicles (TODO: confirm that the game moves them alike).
+Friction is the speed that a unit loses each second. The close range is the distance at which the game's steering changes its behavior near a waypoint. The Order and Phoenix vehicles are hover units in the game, and the simulator moves them as vehicles. The game steers and moves them like vehicles too, with terrain class 1; only their drawn height and tilt differ (docs/game/movement.md, "Hover movers").
 
 ### Armor profiles (units.c)
 
-Each ground unit type has four armor profiles in MANAGEMENTDATA/ARMOR.TXT. The game multiplies the top speed of a unit by the speed modifier of its profile (0x4f9fd0), but not its acceleration, friction or turn rate. `--profile` sets the profile of every unit.
+Each ground unit type has four armor profiles in MANAGEMENTDATA/ARMOR.TXT. The game multiplies a unit's top speed by its profile's speed modifier (0x4f9fd0), but not its acceleration, friction or turn rate. `--profile` sets the profile of every unit.
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
@@ -84,7 +84,7 @@ Each ground unit type has four armor profiles in MANAGEMENTDATA/ARMOR.TXT. The g
 
 ### Speed booster (scenarios.c)
 
-In every tick, the game sets the top speed and the acceleration of a unit back to their base values and then applies the active effects (0x4fb940). The speed booster of SPEED.ATM is one of these effects. `--boost SECONDS` gives it to every unit from that time on. A negative time means a boost that began before the order. For tests, `--boostcycle SECONDS` turns the boost on and off for that long by turns instead, and `--booststagger SECONDS` starts it that much later for each squad index.
+In every tick, the game sets the top speed and the acceleration of a unit back to their base values and then applies the active effects (0x4fb940). The speed booster of SPEED.ATM is one of these effects. `--boost SECONDS` gives it to every unit from that time on. A negative time means a boost that began before the order. For tests, `--boostcycle SECONDS` instead switches the boost on and off, each for that long, and `--booststagger SECONDS` starts it that much later for each squad index.
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
@@ -93,7 +93,7 @@ In every tick, the game sets the top speed and the acceleration of a unit back t
 
 ### Formation layouts (scenarios.c)
 
-The formation layout of the game puts `n` final parking positions in rows across the facing (PATHFINDING.md, "Final parking positions"). `--layout` sets the formation type of every squad.
+The formation layout of the game puts `n` final parking positions in rows across the facing ([docs/game/movement.md](game/movement.md#final-parking-positions-formation-layout), "Final parking positions"). `--layout` sets the formation type of every squad.
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
@@ -128,7 +128,7 @@ The formation layout of the game puts `n` final parking positions in rows across
 | `AVOID_TICKS` | 5 | ticks | Time that an avoidance turn or a blocking terrain slide marks a unit as avoiding, which is 28 ms at a frame of 5.6 ms (sim.h). |
 | `DRIVING_ON_AVOID_TICKS` | 2 | ticks | A unit in the way that has avoided for at most this long still counts as driving on. |
 | `WAIT_SECONDS` | 2 | s | Time that a unit waits behind a faster unit in its way before it makes an avoidance turn around it. |
-| `AVOIDANCE_TURN_AFTER_WAIT_SECONDS` | -2 | s | A unit does not wait while its wait timer is at this value or more, so it makes an avoidance turn instead. |
+| `NEW_WAIT_TIMER_LIMIT_SECONDS` | -2 | s | A unit does not wait while its wait timer is at this value or more, so it makes an avoidance turn instead. |
 
 ### Collisions and blocking terrain (game/physics.c)
 
@@ -181,7 +181,7 @@ One more change has no constant. In the formation modes, collision pushes never 
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
-| `PARKED_STAMP_MARGIN_METERS` | 1 | m | Cells this close to the bodies of parked units count as cliffs in the searches of a moving squad (game/squad.c). |
+| `PARKED_STAMP_MARGIN_METERS` | 1 | m | Cells this close to the bodies of parked units count as blocking terrain in the searches of a moving squad (game/squad.c). |
 | `PARKED_ROUTE_STEP_METERS` | 2 | m | When a squad parks, the rest of the route of each moving squad is checked at this step for it. |
 | `PARKED_ROUTE_MARGIN_METERS` | 2 | m | A route counts as going past a parked unit when it comes within this gap of the body of the unit. |
 | `TIGHT_CIRCLE_RADII` | 2 | unit radii | A unit circles tightly, and can count as settled, when it stays within this distance. |
@@ -290,7 +290,7 @@ A squad that gets a new order while it moves starts its route with a turn along 
 |---|---|---|---|
 | `LAG_SLOWDOWN_FRACTION` | 0.1 | share of speed | Members that lag behind their slots slow the anchor by up to this share of its speed. |
 | `LAG_SLOWDOWN_METERS` | 4 | m | Lag behind the slot at which that slowdown reaches its full share, after growing in step with the lag. |
-| `REAR_MARGIN_METERS` | 10 | m | Checks along the route for bends and column formation reach this far past the front and the rear of the formation. |
+| `END_MARGIN_METERS` | 10 | m | Checks along the route for bends and column formation reach this far past the front and the rear of the formation. |
 | `COLUMN_LEAVE_AHEAD_METERS` | 20 | m | Column formation ends once the squad fits in square formation up to this far past its front. |
 | `END_DECELERATION_FRACTION` | 0.5 | share of friction | The anchor brakes before the route end with this share of the lowest friction of the members. |
 | `lag_wait_meters` (faction tuning) | 8 | m | When a member lags more than this, the anchor slows further to wait for it. |
@@ -330,7 +330,7 @@ A squad that gets a new order while it moves starts its route with a turn along 
 | `END_STOP_REACH_METERS` | 1 | m | On the end section of the route (`--driving on`), a member that drives straight at its final parking position counts as on it within this distance. |
 | `END_BRAKING_FRACTION` | 0.3 | share of friction | On the end section of the route, a member brakes onto its final parking position with this share of the friction, for a soft stop. |
 | `AVOIDANCE_MIN_CHANGE_SQUARED` | 0.25 | (m/s)² | Changes of the velocity by the ORCA avoidance below 0.5 m/s are ignored, and the member keeps its wanted velocity. |
-| `WAIT_SPEED_FRACTION` | 0.25 | share of top speed | A member that the ORCA avoidance keeps below this share of its top speed, against its wish, counts as waiting. |
+| `WAIT_SPEED_FRACTION` | 0.25 | share of top speed | A member that the ORCA avoidance keeps below this share of its top speed, while its wanted speed is higher, counts as waiting. |
 | `ORCA_WAIT_LIMIT_SECONDS` | 3 | s | A member that waits for the ORCA avoidance for longer than this drives on, without avoidance for a while. |
 | `AVOIDANCE_OFF_SECONDS` | 2 | s | A member that drove on through the ORCA avoidance then drives without it for this long. |
 | `BEND_LOOK_MIN_METERS` | 8 | m | Checks for bends ahead look at least this far past the position of the member. |
@@ -355,7 +355,7 @@ The ORCA avoidance between units (optimal reciprocal collision avoidance) picks 
 |---|---|---|---|
 | `ORCA_HORIZON_SECONDS` | 2 | s | Units must stay clear of each other for this long at their new velocities, so they react this early. |
 | `orca_margin_meters` (faction tuning) | 0.5 | m | Extra gap that the ORCA avoidance keeps between the bodies of two units, on top of their radii. |
-| `MEMBER_AVOID_RANGE_METERS` | 2 | m | Members of the same squad avoid each other only at body gaps up to this plus `ORCA_MARGIN_METERS`. |
+| `MEMBER_AVOID_RANGE_METERS` | 2 | m | Members of the same squad avoid each other only at body gaps up to this plus `orca_margin_meters`. |
 | `SHARED_EFFORT` | 0.5 | share of change | Each of two moving units makes this share of the change of velocity that keeps them apart. |
 | `FULL_EFFORT` | 1 | share of change | A unit makes the whole change when the other unit cannot dodge, for example one that turns on the spot. |
 | `SPEED_TIME_CONSTANT_SECONDS` | 0.3 | s | A stopped unit that steps aside, or returns to its final parking position, reaches its new speed in about this time. |
@@ -374,7 +374,7 @@ The ORCA avoidance between units (optimal reciprocal collision avoidance) picks 
 
 ### Coordination between squads (formation/coordination.c)
 
-The rules for crossings, head-ons and passing, with their constants, were removed: the predictions of `--moveahead` (game/moving_ahead.c) replace them. The coordination keeps the give-up timer of the speed caps.
+The predictions of `--moveahead` (game/moving_ahead.c) handle crossings, head-ons and passing. The coordination keeps only the give-up timer of the speed caps.
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
@@ -406,7 +406,7 @@ The rules for crossings, head-ons and passing, with their constants, were remove
 | `WAIT_LOOK_SECONDS` | 10 | s | A squad adapts only to predicted waits that start within this time. |
 | `EARLY_SIDE_STAMP_RADII` | 3 | disc radii | In the second head-on search of a squad whose route strayed to the wrong side, the discs start this far ahead of its front. |
 | `LATE_YIELD_SPEED_FRACTION` | 0.5 | share of top speed | With `--lateyield`, at a crossing, the speed cap acts only once it is below this share of the top speed of the squad. |
-| `YIELD_HOLD_SECONDS` | 2 | s | After a yield ends, the other squad still counts the squad as giving way for this long. |
+| `YIELD_HOLD_SECONDS` | 2 | s | After a squad stops giving way, the other squad still counts it as giving way for this long. |
 | `CLOSE_PASS_MARGIN_METERS` | 4 | m | With `--closepass`, two squads that meet head-on move apart by the needed gap less their sideways offset at the meeting, plus this. |
 | `CLOSE_PASS_CELLS` | 0.5 | cells | With `--closepass`, the search discs of a head-on re-route shrink by this. |
 | `CLOSE_PASS_SET_UP_CELLS` | 0.5 | cells | With `--closepass`, the set-up discs of a head-on re-route shrink by this. |
@@ -435,7 +435,7 @@ These constants have no physical meaning. They limit the work of route planning,
 
 ### Counts that follow from distances
 
-The code computes each count of points from a distance and the spacing of the points that it counts, once per route. A count is the distance divided by the spacing, rounded to the nearest whole number, and it is at least 1. So the reach in meters stays the same when a spacing changes. On a route longer than 8 km, the spacings grow, and the counts get smaller to match.
+The code computes each count of points from a distance and the spacing of the points that it counts, once per route. A count is the distance divided by the spacing, rounded to the nearest whole number, and it is at least 1. So the distance in meters stays the same when a spacing changes. On a route longer than 8 km, the spacings grow, and the counts get smaller to match.
 
 | Distance | Spacing | Count at the values above |
 |---|---|---|
@@ -472,6 +472,13 @@ These constants serve only the tests: the length of a run, the test scenarios, t
 | `WINDING_GAP_METERS` | 60 | m | In `winding`, the squads start this far apart, and their destinations lie this far apart as well. |
 | `SIX_SQUADS_GAP_METERS` | 40 | m | In `sixsquads`, the squads stand this far apart in each row, the old one and the new one. |
 | `SIX_SQUADS_ADVANCE_METERS` | 250 | m | In `sixsquads`, the middle of the new row lies this far ahead of the old one. |
+| `OVERTAKE_GAP_METERS` | 45 | m | In `overtake`, the heavy, medium and light squads start this far apart, one behind the other. |
+| `OVERTAKE_END_GAP_METERS` | 60 | m | In `overtake`, the destinations lie this far apart on the same line, the faster squads farther ahead. |
+| `OVERTAKE_ADVANCE_METERS` | 400 | m | In `overtake`, the destination of the heavy squad lies this far east of its start. |
+| `GROUP_MOVE_ADVANCE_METERS` | 400 | m | In `straightline`, `lightline` and `lightdiagonal`, the end row lies this far east of the start row. |
+| `LIGHT_DIAGONAL_NORTH_METERS` | 400 | m | In `lightdiagonal`, the end row also lies this far north of the start row. |
+| `GROUP_FORMATION_TYPE` | 5 | formation type | Layout type that the game uses for the squads of a player group order: 4 positions per row (0x4b1020). |
+| `SQUAD_WIDTH_ROUNDING` | 0.9 | | The game counts (int)(√n + 0.9) members across a square squad of n members, for its squad width (0x4e7bb0). |
 
 ### Metrics and trace (metrics.c)
 
@@ -534,8 +541,8 @@ This part shows which constants of the part "Our changes" were tuned. A constant
 | `BELL_REACH_METERS` | 40 | 20, 30, 60, 80 | Recent |
 | `COLUMN_AHEAD_SPEED_FLOOR_FRACTION`, `COLUMN_AHEAD_DECELERATION_FRACTION` | 0.2, 0.5 | The pairs 0.5 and 0.2, 0 and 0.5, 0.2 and 1.0 | Older, 9 scenarios |
 | `END_BRAKING_FRACTION` | 0.3 | 0.2, 0.5, 0.7 | Older, 5 seeds of 9 scenarios |
-| `FAR_BEND_LOOK_SECONDS` | 1.2 | 1.0, 1.6 | Older, 9 scenarios |
-| `HEADING_TIME_CONSTANT_SECONDS` | 0.1 | 0.07, 0.15, 0.25 | Older, 9 scenarios |
+| `far_bend_look_seconds` | 1.2 | 1.0, 1.6 | Older, 9 scenarios |
+| `heading_time_constant_seconds` | 0.1 | 0.07, 0.15, 0.25 | Older, 9 scenarios |
 | `WAIT_AHEAD_MIN_COSINE` | 0.87 | 0 (90 degrees) | Recent |
 | `PASS_SQUEEZE_METERS` | 3 | 6 | Older, corridor only |
 | `FORMED_LANE_METERS` | 2 | 3, 4, with the same results | Older, 9 scenarios |
@@ -573,13 +580,13 @@ No test compared these constants at several values on their own. Some came with 
 
 - Changes to the base game movement: `SIGHT_TOUCH_MARGIN_METERS`, `SLOPE_RESCUE_MAX_CELLS`, `HIT_REACH_CELLS`.
 - Parked squads: `PARKED_STAMP_MARGIN_METERS`, `PARKED_ROUTE_STEP_METERS`, `PARKED_ROUTE_MARGIN_METERS`, `TIGHT_CIRCLE_RADII`.
-- Route: `CORNER_CUT_MARGIN_METERS`, `CENTERED_ROUTE_MIN_GAIN_METERS`, `REROUTE_MAX_LENGTH_FACTOR`, `FORMATION_DIRECTION_SPAN_METERS`, `MIN_CHORD_LENGTH_SQUARED`, `ROUTE_END_EPSILON_METERS`.
+- Route: `corner_cut_margin_meters`, `CENTERED_ROUTE_MIN_GAIN_METERS`, `REROUTE_MAX_LENGTH_FACTOR`, `FORMATION_DIRECTION_SPAN_METERS`, `MIN_CHORD_LENGTH_SQUARED`, `ROUTE_END_EPSILON_METERS`.
 - Curved route and widening of bends: `MAX_FULL_ROUTE_METERS`, `CELL_SKIP_MARGIN_METERS`, `LANE_MAX_DISTANCE_METERS`, `BODY_MARGIN_METERS`, `LANE_MARGIN_METERS`, `PASSAGE_MIDDLE_MARGIN_METERS`, `AWAY_SEARCH_MARGIN_METERS`, `DISPLACEMENT_STEP_METERS`, `WIDEN_STEP_FRACTION`.
-- Lanes: `MAX_FULL_LANE_METERS`, `LANE_CLAMP_MARGIN_METERS`, `LANE_SLOPE`, `SAME_LANE_METERS`, `SQUEEZED_GAP_METERS`, `FOLD_SHRINK_FACTOR`, `MIN_FORWARD_STEP_FRACTION`.
-- Slots and swaps: `START_BLEND_METERS`, `END_BLEND_METERS`, `COLUMN_GAP_RADII`, `COLUMN_GAP_EXTRA_METERS`, `COLUMN_HEADWAY_SECONDS`, `MIN_FORMATION_REACH_METERS`, `COORDINATES_BEHIND_METERS`, `COORDINATES_AHEAD_METERS`, `SWAP_INTERVAL_SECONDS`, `FAST_SWAP_INTERVAL_SECONDS`, `SWAP_SIDE_WEIGHT`, `SWAP_MIN_SAVING_FRACTION`, `SWAP_MIN_SAVING_SQUARED`.
-- Anchor speed: `LAG_SLOWDOWN_FRACTION`, `LAG_SLOWDOWN_METERS`, `REAR_MARGIN_METERS`, `COLUMN_LEAVE_AHEAD_METERS`, `END_DECELERATION_FRACTION`, `LAG_WAIT_METERS`, `LAG_WAIT_RANGE_METERS`, `CRAWL_FRACTION`, `LAG_STOP_METERS`, `ANCHOR_STILL_SPEED`, `STUCK_WAIT_SECONDS`, `IGNORE_LAG_SECONDS`.
-- Member steering: `FORM_SPEED_TIME_CONSTANT_SECONDS`, `PROGRESS_BEHIND_METERS`, `PROGRESS_AHEAD_METERS`, `REJOIN_BEHIND_METERS`, `REJOIN_LOOK_METERS`, `REJOIN_STEP_METERS`, `NO_LANE_REJOIN_METERS`, `PURSUIT_SLOT_METERS`, `PURSUIT_MIN_METERS`, `PURSUIT_MAX_METERS`, `PURSUIT_LOOK_SECONDS`, `PURSUIT_STEP_METERS`, `PURSUIT_MIN_AHEAD_METERS`, `CATCH_UP_GAIN`, `AHEAD_SPEED_FLOOR_FRACTION`, `AHEAD_DECELERATION_FRACTION`, `SLOT_GAIN`, `ARRIVAL_BRAKING_FRACTION`, `ARRIVAL_SLACK_METERS`, `PARKING_SPEED`, `END_STOP_REACH_METERS`, `AVOIDANCE_MIN_CHANGE_SQUARED`, `WAIT_SPEED_FRACTION`, `ORCA_WAIT_LIMIT_SECONDS`, `AVOIDANCE_OFF_SECONDS`, `BEND_LOOK_MIN_METERS`, `BEND_LOOK_SECONDS`, `BEND_SLOT_FRACTION`, `BEND_MIN_DISTANCE_METERS`, `BEND_MIN_SINE`, `BEND_FLOOR_FRACTION`, `BRAKE_LOOK_SECONDS`, `BRAKE_LOOK_MARGIN_METERS`, `STEER_MIN_SPEED`, `STEER_MIN_DISTANCE_METERS`.
-- ORCA avoidance and stepping aside: `ORCA_HORIZON_SECONDS`, `ORCA_MARGIN_METERS`, `MEMBER_AVOID_RANGE_METERS`, `SHARED_EFFORT`, `FULL_EFFORT`, `SPEED_TIME_CONSTANT_SECONDS`, `MIN_STEP_ASIDE_SPEED`.
+- Lanes: `MAX_FULL_LANE_METERS`, `LANE_CLAMP_MARGIN_METERS`, `LANE_SLOPE`, `SAME_LANE_METERS`, `squeezed_gap_meters`, `FOLD_SHRINK_FACTOR`, `MIN_FORWARD_STEP_FRACTION`.
+- Slots and swaps: `START_BLEND_METERS`, `END_BLEND_METERS`, `column_gap_radii`, `COLUMN_GAP_EXTRA_METERS`, `COLUMN_HEADWAY_SECONDS`, `MIN_FORMATION_REACH_METERS`, `COORDINATES_BEHIND_METERS`, `COORDINATES_AHEAD_METERS`, `SWAP_INTERVAL_SECONDS`, `FAST_SWAP_INTERVAL_SECONDS`, `SWAP_SIDE_WEIGHT`, `SWAP_MIN_SAVING_FRACTION`, `SWAP_MIN_SAVING_SQUARED`.
+- Anchor speed: `LAG_SLOWDOWN_FRACTION`, `LAG_SLOWDOWN_METERS`, `END_MARGIN_METERS`, `COLUMN_LEAVE_AHEAD_METERS`, `END_DECELERATION_FRACTION`, `lag_wait_meters`, `LAG_WAIT_RANGE_METERS`, `CRAWL_FRACTION`, `LAG_STOP_METERS`, `ANCHOR_STILL_SPEED`, `STUCK_WAIT_SECONDS`, `IGNORE_LAG_SECONDS`.
+- Member steering: `FORM_SPEED_TIME_CONSTANT_SECONDS`, `PROGRESS_BEHIND_METERS`, `PROGRESS_AHEAD_METERS`, `REJOIN_BEHIND_METERS`, `REJOIN_LOOK_METERS`, `REJOIN_STEP_METERS`, `NO_LANE_REJOIN_METERS`, `pursuit_slot_meters`, `PURSUIT_MIN_METERS`, `PURSUIT_MAX_METERS`, `pursuit_look_seconds`, `PURSUIT_STEP_METERS`, `PURSUIT_MIN_AHEAD_METERS`, `CATCH_UP_GAIN`, `AHEAD_SPEED_FLOOR_FRACTION`, `AHEAD_DECELERATION_FRACTION`, `SLOT_GAIN`, `ARRIVAL_BRAKING_FRACTION`, `ARRIVAL_SLACK_METERS`, `PARKING_SPEED`, `END_STOP_REACH_METERS`, `AVOIDANCE_MIN_CHANGE_SQUARED`, `WAIT_SPEED_FRACTION`, `ORCA_WAIT_LIMIT_SECONDS`, `AVOIDANCE_OFF_SECONDS`, `BEND_LOOK_MIN_METERS`, `BEND_LOOK_SECONDS`, `BEND_SLOT_FRACTION`, `BEND_MIN_DISTANCE_METERS`, `BEND_MIN_SINE`, `BEND_FLOOR_FRACTION`, `brake_look_seconds`, `BRAKE_LOOK_MARGIN_METERS`, `STEER_MIN_SPEED`, `STEER_MIN_DISTANCE_METERS`.
+- ORCA avoidance and stepping aside: `ORCA_HORIZON_SECONDS`, `orca_margin_meters`, `MEMBER_AVOID_RANGE_METERS`, `SHARED_EFFORT`, `FULL_EFFORT`, `SPEED_TIME_CONSTANT_SECONDS`, `MIN_STEP_ASIDE_SPEED`.
 - Stuck units and detours: `PROGRESS_CHECK_SECONDS`, `MIN_PROGRESS_METERS`, `STUCK_SLOT_METERS`, `DETOUR_AHEAD_METERS`, `DETOUR_TOLERANCE_METERS`, `DETOUR_LIMIT_SECONDS`.
 - Giving up: `CAP_WAIT_SPEED`, `GIVE_UP_SECONDS`, `IGNORE_SECONDS`.
 - Moving squads ahead: `STEP_SECONDS`, `MAX_PREDICTION_SECONDS`, `MIN_PREDICTED_SPEED`, `MIN_WAIT_SECONDS`, `MIN_YIELD_WAIT_SECONDS`, `MIN_GAIN_SECONDS`, `GAP_METERS`, `TIME_MARGIN_SECONDS`, `CORRIDOR_MARGIN_SECONDS`, `CORRIDOR_MARGIN_METERS`, `STAMP_STEP_FRACTION`, `SAME_WAY_COSINE`, `HEAD_ON_COSINE`, `DIRECTION_SPAN_METERS`, `DEVIATION_STEP_METERS`, `PARKING_LOOK_SECONDS`, `LATE_YIELD_SPEED_FRACTION`, `YIELD_HOLD_SECONDS`, `CLOSE_PASS_CELLS`, `CLOSE_PASS_SET_UP_CELLS`.

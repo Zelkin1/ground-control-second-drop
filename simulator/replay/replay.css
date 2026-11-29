@@ -30,8 +30,8 @@
   --font-data: "IBM Plex Mono", ui-monospace, Consolas, monospace;
 }
 /* The dark colors apply when the system uses a dark theme and the root element does not have
-   data-theme="light", and also when the root element has data-theme="dark". A media query and an
-   attribute selector cannot share one rule, so the dark colors appear twice. */
+   `data-theme="light"`, and also when the root element has `data-theme="dark"`. A media query
+   and an attribute selector cannot share one rule, so the dark colors appear twice. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #12161b; --panel: #1a2027; --ink: #e5eaef; --muted: #96a3b0; --line: #2c343d;

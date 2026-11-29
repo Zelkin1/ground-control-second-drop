@@ -1,7 +1,6 @@
-// Shared declarations of the game mod. The loader (wsock32.dll, mod/loader/) and the core
-// (gcmod_core.dll: mod/core/ and the folders of the parts of the game that the mod changes,
-// mod/pathfinding/, mod/interface/, mod/gameplay/ and mod/music/) each implement their part;
-// core_api.h connects them.
+// Declarations shared by the two DLLs of the mod: the loader (wsock32.dll, mod/loader/) and the
+// reloadable core (gcmod_core.dll, the other folders). Each function is defined in only one of
+// them, except the first two below, which each DLL defines for its own use.
 #ifndef MOD_H
 #define MOD_H
 
@@ -10,190 +9,266 @@
 
 #include "core_api.h"
 
-// Both DLLs.
-// `write_log` appends one formatted line to gcmod.log, next to gc.exe, and flushes it, so the
-// line survives a crash of the game. It does nothing when the log could not be opened. Once the
-// log reaches 1000 lines, the newest 900 replace it; a line longer than 1023 characters is cut.
+// `write_log` formats one line and appends it to gcmod.log in the game folder. In the core, it
+// writes nothing while the `log` setting is off.
 void write_log(const char *format, ...);
-// `get_game_folder_path` returns the folder of gc.exe, with a trailing backslash.
+// `get_game_folder_path` returns the folder of gc.exe, ending with a backslash, or "" when it
+// is unknown.
 const char *get_game_folder_path(void);
 
-// Loader.
-// `start_mod` opens the log and installs the hooks. proxy.c calls it once, when gc.exe loads the
-// DLL; the core loads later, at the first frames that the game shows.
+// Loader (mod/loader/)
+
+// `start_mod` opens the log, prepares core reloads, and installs the loader hooks. `DllMain` of
+// wsock32.dll calls it once, when the game loads the DLL.
 void start_mod(void);
-// `write_log_line` appends `line` and a line end to gcmod.log, and flushes it.
+// `write_log_line` appends `line` to the log as is; the core writes its log lines through it.
 void write_log_line(const char *line);
-// `install_hook` makes the game function at `address` jump to `hook` (patch.c). The first
-// `stolen_length` bytes of the function (whole instructions, 5 to 16 bytes) move into a
-// trampoline. It returns the trampoline, which runs the original function, or NULL on failure.
+// `install_hook` redirects the game function at `address` to `hook` with a 5-byte jump.
+// `stolen_length` is the byte count of whole instructions that the jump overwrites, from 5 to
+// 16. Returns a trampoline that calls the original function, or NULL on failure.
 void *install_hook(uintptr_t address, int stolen_length, const void *hook);
-// `remove_hook` restores the game function at `address` that `install_hook` patched, with the
-// same `stolen_length`, and frees its `trampoline`. It returns false when the code pages cannot be
-// opened for writing; the hook then stays, and so does the trampoline.
+// `remove_hook` puts back the bytes that `install_hook` overwrote and frees `trampoline`.
+// Returns false when the code memory cannot be made writable.
 bool remove_hook(uintptr_t address, void *trampoline, int stolen_length);
-// `install_game_hooks` hooks the game functions that the mod needs (hooks.c). It returns false
-// when a hook fails; the movement hook comes last, so without it the game moves units as before.
+// `install_game_hooks` installs the loader hooks that forward game events to the core. Returns
+// false at the first hook that fails; the hooks after it are then missing.
 bool install_game_hooks(void);
-// `start_core_loader` sets the paths of the core file and of its copy, and starts watching the
-// game folder for changes (reload.c).
+// `start_core_loader` sets the paths of the core DLL and its loaded copy, and watches the game
+// folder for changes.
 void start_core_loader(void);
-// `update_core` loads the core at its first call, and loads it again at the first call after the
-// core file has changed and no other program has it open. It must run between game frames, on
-// the thread of the game.
+// `update_core` loads the core again when its file changed; the frame hook calls it each frame.
 void update_core(void);
-// `get_core` returns the entry points of the loaded core, or NULL without one.
+// `get_core` returns the functions of the loaded core, or NULL while no core is loaded.
 const CoreApi *get_core(void);
-// `remember_map_name` keeps the name of the map that the game loaded, so that a core loaded
-// during a mission can select its clearance fields.
+// `remember_map_name` keeps the name of the last loaded map, which a newly loaded core receives.
 void remember_map_name(const char *map_name);
 
-// Core.
-// Settings of gcmod.ini (config.c) that are not switches of the simulator.
+// Settings read from gcmod.ini. Each load of the core starts from the defaults in core.c, and
+// `read_config` overwrites the ones that the file sets.
 typedef struct {
-    int toggle_key;           // virtual-key code of the key that turns the mod on or off
-    // Virtual-key code of the key that, held at a move order of the player, makes it a backward
-    // move (`reverse_key`, `--reverse`); Alt by default.
-    int reverse_key;
-    bool is_log_on;           // whether the core writes its lines to gcmod.log
-    // Whether the video menu of the game also lists 1920x1080, 2560x1440 and 3840x2160
-    // (`modern_resolution`).
-    bool is_modern_resolution_on;
-    // New size that the video menu applied last, in pixels (`resolution`, which the core writes);
-    // 0 for a size of the game.
-    int saved_resolution_width;
+    int reverse_key;                   // virtual key (alt, ctrl or shift) for backward moves
+    bool is_log_on;
+    bool is_modern_resolution_on;      // adds sizes above 1024x768 to the video menu
+    int saved_resolution_width;        // 0: no modern size saved
     int saved_resolution_height;
-    // Factor by which the interface grows at the sizes that the mod gives the screen
-    // (`ui_scale`); 0 when off.
-    float ui_scale;
-    // Factor on the camera turn per pixel of mouse movement while the middle button is down
-    // (`middlerotate_sensitivity`, `--middlerotate`); 1 by default.
-    float middle_rotate_sensitivity;
-    // Whether the music that starts when a mission loads keeps playing and repeats during the
-    // mission, in place of its fade-out (`music_loop`); off by default.
+    float ui_scale_factor;             // above 1; 0: the interface keeps its size in pixels
+    float middle_rotate_sensitivity;   // factor on the camera turn per pixel of mouse movement
     bool is_music_loop_on;
-    // Whether the mod removes the slowdown of hit units, the lower top speed and turret turn rate
-    // while the slow timer of the unit runs (`disablehitslow`); true by default.
     bool is_hit_slowdown_disabled;
+    bool is_dropship_call_on;
+    int music_loop_pause_seconds;
+    bool is_dropship_reinforce_on;
+    bool is_dropship_heal_on;          // called dropships heal, and VABs do not
+    bool is_screenshot_on;
+    bool is_dropship_faction_fix_on;   // Order model for 10 script dropships marked Crayven
+    bool is_ai_voice_slider_on;        // adds an AI voice slider to the General options page
+    float ai_voice_volume;             // 0 to 1, for the computer's voice announcements
 } ModConfig;
 
-// `read_config` sets the switches (switches.c) and `config` from gcmod.ini in the game folder.
-// Lines it cannot read go to the log. Without the file, everything keeps its default.
+// `read_config` applies each "name = value" line of gcmod.ini to `config` and logs the lines
+// that it cannot use. Other names set the movement mode and the on/off switches of sim.h.
 void read_config(ModConfig *config);
-// `save_resolution_line` sets the line "resolution = `value`" in gcmod.ini and keeps the other
-// lines. It returns false, and logs why, when it cannot replace the file.
-bool save_resolution_line(const char *value);
+// `save_config_line` writes "`name` = `value`" into gcmod.ini in place of every line that sets
+// `name`, or at the end, and keeps every other line. Returns false, with the file unchanged, when
+// the file is missing or cannot be replaced.
+bool save_config_line(const char *name, const char *value);
 
-// Bridge between the game and the formation code (bridge.c). The hooks pass game objects as
-// plain pointers.
-// `start_bridge` prepares the formation code (it allocates about 13 MB of lane tables) and sets
-// the key that turns the mod on or off during a mission. It must run before the first hook.
-void start_bridge(int virtual_key);
-// `stop_bridge` stops the members of every squad in formation following where they stand.
+// Formation following (mod/pathfinding/)
+
+// `start_bridge` prepares the formation state when the core loads.
+void start_bridge(void);
+// `stop_bridge` hands the units of each squad in formation back to the game movement before a
+// core unload.
 void stop_bridge(void);
-// `stop_workers` (mod/pathfinding/workers.c) stops and joins the worker threads of the formation code.
+// `stop_workers` stops the worker threads and waits for them; extra calls do nothing.
 void stop_workers(void);
-// `note_squad_update` records that the game updates `squad_object` in this frame.
+// `note_squad_update` runs at each game update of a squad. It registers the squad and records
+// that a mission is running.
 void note_squad_update(void *squad_object);
-// `note_route` takes the route that the game hands to the members of `squad_object` at a move
-// order (`route_list` is a list of the game), for the formation set-up in the next frame.
+// `note_route` copies the route that the game gave the squad, and ignores a repeat of the
+// current order.
 void note_route(void *squad_object, const void *route_list);
-// `tick_formation_mover` moves `mover` for one frame when it belongs to a squad in formation
-// following, and returns true then; otherwise the game moves it.
+// `tick_formation_mover` moves the unit of `mover` in its formation. Returns false when the
+// game should move it.
 bool tick_formation_mover(void *mover);
-// `note_map_loaded` selects the clearance fields of the map whose grid the game just loaded.
+// `install_hover_tick_hook` hooks the tick of hover movers (Order and Phoenix ground vehicles)
+// with `tick_formation_mover`. A failed hook is only logged, and hover units then keep the game
+// movement.
+void install_hover_tick_hook(InstallHookFunction install_hook);
+// `note_map_loaded` clears every squad, resets the dropship calls and the group focus, and
+// selects the clearance data of `map_name`. It runs at each map load, and also when a new core
+// loads during a mission.
 void note_map_loaded(const char *map_name);
-// `get_mod_status` sets `is_on` to whether the mod is on (the toggle key switches it), and
-// returns true while a mission runs.
-bool get_mod_status(bool *is_on);
-// `note_squad_destroyed` forgets `squad_object`, which the game is about to destroy.
+// `is_mission_running` returns whether a mission is running, that is, whether the game updated
+// a squad within the last second. It also writes whether the mod is on to `is_on`.
+bool is_mission_running(bool *is_on);
+// `note_squad_destroyed` frees the slot of a squad that the game destroys.
 void note_squad_destroyed(void *squad_object);
-// `note_move_order` records whether the move order that `squad_object` just got asks for a
-// backward move (`--reverse`), for the formation set-up of that order. Only orders of the player
-// count.
+// `note_move_order` records whether the next route of the squad is a backward move, which only
+// player squads get.
 void note_move_order(void *squad_object, bool is_reverse_order);
-// `get_game_squad` returns the game squad in the slot `slot_index` (0 to `MAX_SQUADS` - 1 of
-// sim.h), or NULL for a free slot. The bridge frees the slot of a squad that the game destroys.
+// `note_squad_refilled` records that a member joined the squad. The next order then starts a
+// new formation set-up that includes the new member, even when it repeats the current order.
+void note_squad_refilled(void *squad_object);
+// `get_game_squad` returns the game squad object in slot `slot_index`, or NULL for a free slot.
 void *get_game_squad(int slot_index);
 
-// `install_reverse_order_hook` hooks the move order of the game through `install_hook`, so that
-// the reverse key of `config` held at a move order of the player makes it a backward move
-// (`--reverse`, reverse_order.c). It does nothing without the switch, and must run after
-// `read_config`.
+// Gameplay changes (mod/gameplay/). Each `install_*` function does nothing while its feature is
+// off, and logs the hooks that fail.
+
 void install_reverse_order_hook(InstallHookFunction install_hook, const ModConfig *config);
-// `install_crush_hook` hooks the unit physics of the game through `install_hook`, so that a moving
-// vehicle that touches a foot unit of a hostile team kills it (`--crush`, crush.c). It does
-// nothing without the switch, and must run after `read_config`.
 void install_crush_hook(InstallHookFunction install_hook);
-// `install_hit_slowdown_hook` removes the slowdown of hit units (hit_slowdown.c) by a hook through
-// `install_hook` when `disablehitslow` in `config` is on; otherwise it does nothing. It must run after
-// `read_config`.
 void install_hit_slowdown_hook(InstallHookFunction install_hook, const ModConfig *config);
-// `note_crush_frame` must run at the end of each shown frame. While `is_active` (during a mission,
-// with the mod on), it kills the foot units that vehicles ran over in that frame; otherwise the
-// hook finds no unit.
+void install_dropship_call_hooks(InstallHookFunction install_hook, const ModConfig *config);
+// `install_dropship_faction_fix` gives the Order model to the base game script dropships that
+// name the Crayven force but land Order units.
+void install_dropship_faction_fix(InstallHookFunction install_hook, const ModConfig *config);
+// `draw_dropship_call_frame` draws the number of calls left on the dropship button when the
+// button was shown in this frame.
+void draw_dropship_call_frame(void *context);
+// `install_dropship_heal_hook` stops the VAB heal, and lets healed aircraft lose their hurt
+// smoke on the clients. The heal around called dropships runs in the dropship server hooks,
+// which `install_dropship_call_hooks` installs.
+void install_dropship_heal_hook(InstallHookFunction install_hook, const ModConfig *config);
+// `reset_dropship_calls` gives the mission its full number of dropship calls, which is half the
+// number of game dropships in the mission, rounded up.
+// `note_map_loaded` calls it at each map load, which includes loading a saved game.
+void reset_dropship_calls(void);
+// `note_crush_frame` runs each frame. It runs the run-over kills while `is_active` and the
+// `crush` switch is on, and clears their unit lists otherwise.
 void note_crush_frame(bool is_active);
+void note_squad_boarding_frame(bool is_active);
 
-// `draw_hud_text` writes `line_count` lines in small grey letters at the top right of the frame
-// that the D3DX context `context` is about to show, one below the other (overlay.c). A line wider
-// than 60 % of the frame is cut and ends in "...".
+// Text drawn over the frame (mod/core/overlay.c). `context` is the D3DX context of the game.
+
+// `draw_hud_text` draws `lines` in grey at the top right of the frame, one below the other.
 void draw_hud_text(void *context, const char *const *lines, int line_count);
-// `count_frame` counts one shown frame and returns the frame rate, averaged over half a second.
-int count_frame(void);
-// `release_hud_font` deletes the font of the HUD text, if `draw_hud_text` made one.
-void release_hud_font(void);
+// Rectangle in screen pixels, with the fields of a Windows `RECT`.
+typedef struct {
+    int left;
+    int top;
+    int right;
+    int bottom;
+} ScreenBox;
 
-// `note_group_positions` hands out again the positions that the interface object `game_interface`
-// laid out for the squads of a group order of the player, so that the squads keep their order
-// from side to side (`--keeporder`, group_order.c). Without the switch, nothing changes.
+// `draw_badge_text` draws `text` in white with a black outline in the bottom right corner of
+// `box`, with letters sized to the box height.
+void draw_badge_text(void *context, const char *text, const ScreenBox *box);
+// `count_frame` counts one frame and returns the frame rate, updated every half second.
+int count_frame(void);
+// `release_overlay_fonts` deletes the overlay fonts; they would leak at each core unload.
+void release_overlay_fonts(void);
+// `note_screenshot_frame` runs each frame. It saves a screenshot when `is_on` and the
+// screenshot key is pressed, and shows the path of the last saved file.
+void note_screenshot_frame(void *context, bool is_on);
+
+// `note_group_positions` runs after the game places the squads of a group order, and keeps each
+// squad on its own side of the row.
 void note_group_positions(void *game_interface);
 
-// `install_ground_click_hook` makes a left click on empty ground in the 3D view deselect every
-// squad (`--clickdeselect`, ground_click.c). It hooks the mouse handler of the view with
-// `install_hook` (the service of the loader, which removes the hook before the core unloads), and
-// does nothing without the switch. It must run after `read_config`.
+// Interface changes (mod/interface/, mod/sound/). As above, each `install_*` function does
+// nothing while its feature is off, and logs the hooks that fail.
+
 void install_ground_click_hook(InstallHookFunction install_hook);
 
-// `install_middle_rotate_hook` makes the mouse turn the camera while the middle button is down,
-// and stops the screen borders from turning it (`--middlerotate`, middle_rotate.c), by a hook on
-// the border rotation of the game through `install_hook`. The turn per pixel grows with the
-// sensitivity in `config`. It does nothing without the switch, and must run after `read_config`.
+// Ring markers on the ground (mod/interface/ground_ring.c).
+// `load_game_texture` returns the game texture of the image file `file_name`, or NULL when it
+// cannot be loaded. The game frees all textures at a renderer reset, such as a mission load, and
+// a texture kept from before would then be invalid.
+void *load_game_texture(const char *file_name);
+// `build_ground_ring` creates a dotted ring marker of `radius_meters` on the game heap. The ring
+// is never freed; callers keep it and draw it again in later frames.
+void *build_ground_ring(float radius_meters);
+// `draw_ground_ring` draws `ring` with `texture` around the map point (`x`, `y`) in this frame.
+// Each ring can be drawn only once per frame: the game queues pointers to the ring lines, which
+// a second draw would change.
+void draw_ground_ring(void *ring, float x, float y, void *texture);
+// `build_ground_outline` creates a dotted outline marker on the game heap: a closed line through
+// as many points as a ring of `radius_meters` has segments. The outline does not turn, and its
+// points lie on a 1 m circle until `set_ground_outline_point` moves them. It is never freed and
+// is drawn with `draw_ground_ring`.
+void *build_ground_outline(float radius_meters);
+// `get_ground_outline_point_count` returns the number of points in `outline`.
+int get_ground_outline_point_count(const void *outline);
+// `set_ground_outline_point` moves the point `point_index` of `outline` to the map offset
+// (`x_offset`, `y_offset`) in meters from the position that `draw_ground_ring` gets.
+void set_ground_outline_point(void *outline, int point_index, float x_offset, float y_offset);
+// `draw_force_fire_rings` draws a red ring around each selected squad while the force-fire key is
+// held. Around the mean member position, the ring shows where the first armed member can hit: a
+// circle of its weapon range, or for artillery an outline that shrinks where the ground rises
+// above the shell launch height. The cursor hook in mod/gameplay/dropship_call.c calls it.
+void draw_force_fire_rings(const void *game_interface);
+
 void install_middle_rotate_hook(InstallHookFunction install_hook, const ModConfig *config);
 
-// `install_music_loop_hook` makes the music that starts when a mission loads repeat until the
-// mission ends, beside the ambient loop of the mission, by a hook through `install_hook`
-// (music_loop.c). A music track that a mission script sets still replaces that music. It does
-// nothing when `music_loop` in `config` is off, and must run after `read_config`.
-void install_music_loop_hook(InstallHookFunction install_hook, const ModConfig *config);
+// `install_group_focus_hook` hooks the group selection of the game. A double press of a group key
+// then moves the camera to a squad of that group, and each further double press moves it to the
+// next squad. With `is_group_center_on` (gcmod.ini `groupcenter`), the camera centers on the
+// squad; otherwise, it tracks the squad. It reads this switch and `is_group_focus_on` (gcmod.ini
+// `groupfocus`) from sim.h, not from `ModConfig`.
+void install_group_focus_hook(InstallHookFunction install_hook);
+// `reset_group_focus` stops the camera from tracking a squad. `note_map_loaded` calls it, since
+// a new mission has a new game interface and other squads.
+void reset_group_focus(void);
 
-// `install_resolution_hook` adds the new sizes that the display offers, up to the desktop size, to
-// the video menu of the game and applies them (resolution.c), by hooks through `install_hook`, when
-// `modern_resolution` is on. The size saved in `config` is the size of the first screen of the
-// game with loader 0.4.0 (with an older loader, it comes at the first frames); each later change
-// of size in the menu writes the `resolution` line of gcmod.ini.
+void install_music_loop_hook(InstallHookFunction install_hook, const ModConfig *config);
+// `install_ai_voice_hooks` adds the AI voice slider, which sets the volume for the computer's
+// voice announcements and saves it as `ai_voice_volume` in gcmod.ini. The game's voice slider
+// then sets only the other voices.
+void install_ai_voice_hooks(InstallHookFunction install_hook, const ModConfig *config);
+
 void install_resolution_hook(InstallHookFunction install_hook, const ModConfig *config);
-// `stop_resolution` must run before the core unloads. It sets the menu choice to 1024x768 during
-// a new size, which the game code cannot read; the screen keeps its size.
+// `stop_resolution` sets a modern size in the video menu back to a size of the game before a
+// core unload. Otherwise, the game would hold a menu index that only the mod knows.
 void stop_resolution(void);
-// `is_modern_screen_size` tells whether `width` by `height` is a new size of the video menu.
+// `is_modern_screen_size` returns whether `width` x `height` is one of the sizes that the mod
+// adds to the video menu.
 bool is_modern_screen_size(int width, int height);
 
-// `install_ui_scale_hook` makes the menus, the in-game interface and the cursor `ui_scale` times
-// larger at the sizes that the mod gives the screen (ui_scale.c), by hooks through `install_hook`
-// and in the methods of the Direct3D device. It does nothing without `ui_scale`, and needs
-// `modern_resolution`. It must run after `install_resolution_hook`.
 void install_ui_scale_hook(InstallHookFunction install_hook, const ModConfig *config);
-// `read_screen_size` sets `width` and `height` to the size of the D3DX context of `renderer`. The
-// size fields of the renderer hold the smaller size of the game code while the scale acts.
+// `read_screen_size` writes the screen size in pixels, even while the game draws its interface
+// at a smaller size.
 void read_screen_size(const void *renderer, int *width, int *height);
-// `stop_ui_scale` must run before the core unloads. It gives the game code the screen size again
-// and restores the methods of the Direct3D device.
+// `stop_ui_scale` gives the renderer its screen size back and removes the device hooks before a
+// core unload.
 void stop_ui_scale(void);
-// `note_ui_scale_frame` must run at each shown frame. At the first one after a core load during a
-// modern size, it starts the scale, since the core reads the renderer only between frames.
+// `note_ui_scale_frame` runs each frame. On the first frame after `install_ui_scale_hook`, it
+// starts the interface scaling if the renderer already runs at a modern size.
 void note_ui_scale_frame(void);
+// `scale_x_to_screen` and `scale_y_to_screen` convert an interface coordinate of the game to
+// screen pixels, and return it unchanged while the interface is not scaled.
+int scale_x_to_screen(int x);
+int scale_y_to_screen(int y);
 
-// `get_core_heap` returns the heap of the core (heap.c), or NULL before its first allocation.
+// `install_large_textures` patches the gc.exe texture load (0x44e010), which then loads 3D
+// textures of up to 2048 pixels per side. The game limit is 256, and a larger image would show
+// pure white on the model. The patch takes no setting and is always on. `install_large_textures`
+// logs whether it went in, and leaves the game code alone when its bytes differ from the expected
+// ones, as in another gc.exe build. docs/game/drawing.md, section "Textures", describes the load.
+void install_large_textures(void);
+// `stop_large_textures` writes the game bytes back before a core unload. A core without the
+// feature then gets the game limit.
+void stop_large_textures(void);
+
+// Virtual key that switches between the original game textures and the replacement textures in
+// data/textures. It has no gcmod.ini setting, and the HUD text in core.c shows it.
+#define TEXTURE_SWITCH_KEY VK_F11
+// Virtual key that saves a screenshot (screenshot.c). The HUD text in core.c lists it while the
+// `screenshot` setting is on.
+#define SCREENSHOT_KEY VK_F12
+// `install_texture_switch` hooks the gc.exe import of `CreateFileA`. In original mode, the hook
+// reports the replacement files as missing, and the game reads the originals from its archives.
+// Each core load starts in mod mode. If the hook fails, `TEXTURE_SWITCH_KEY` does nothing.
+void install_texture_switch(void);
+// `note_texture_switch_frame` runs each frame of a mission. A press of `TEXTURE_SWITCH_KEY` flips
+// the mode, and reloads at once each game texture that has a replacement .tga file.
+void note_texture_switch_frame(void);
+// `stop_texture_switch` writes the game `CreateFileA` back into the import table before a core
+// unload. Otherwise, the game would call into the freed core.
+void stop_texture_switch(void);
+
+// `get_core_heap` returns the private heap of the core (heap.c), or NULL before the first
+// allocation. The loader destroys it after it unloads the core.
 void *get_core_heap(void);
 
 #endif

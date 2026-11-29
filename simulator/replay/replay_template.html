@@ -1,10 +1,11 @@
 <!-- This page replays one run of the offline simulator on a canvas map, and it compares the
      numbers of each squad between the movement modes. Its styles are in replay.css and its
      script is in five files beside this file: replay_trace.js, replay_map.js, replay_strip.js,
-     replay_side.js and replay.js. The scripts share one global scope, so the tags must stay in
-     this order. make_replay.py replaces the tag of each file with the text of the file, so these
-     tags must keep their text. Then it puts a simulator trace into the script and saves the
-     result as the replay page. -->
+     replay_side.js and replay.js. The scripts share one global scope, and some of them use names
+     from the scripts above them as they load. In another order, those names would not exist yet.
+     make_replay.py replaces each tag with the text of its file, so these tags must keep their
+     text. Then it puts a simulator trace into the script and saves the result as the replay
+     page. -->
 <title>Squad Traffic Replay</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">

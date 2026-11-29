@@ -1,32 +1,25 @@
-// Routes of formation following: route points at route positions, the formation direction, free
-// distances along rays, and the preparation of the route that the base game path search gives a
-// squad. The preparation moves the route start toward the squad members, shortens the route where
-// a band as wide as the widest squad member is clear, and takes the route of a centered game
-// search (a second base game path search from the center of the squad) when it is clearly shorter.
-// The smoothing of the prepared route into curves is in smoothing.c.
-//
-// A route position is a distance along the route from the route start, and `route_distance` holds
-// the route position of each route point. A map cell holds a terrain value, and a unit crosses the
-// cells whose value is at most its terrain class.
 #include <string.h>
 
 #include "sim.h"
 #include "formation.h"
 
-#define MIN_CHORD_LENGTH_SQUARED 1.0f                // shorter chords give no formation direction
-#define CELL_SKIP_MARGIN_METERS 0.01                 // skipped probes lie this far inside a cell
-#define CORNER_CUT_STEPS 6                           // bisection steps of a corner cut
-#define CENTERED_SEARCH_BUDGET 500                   // expansion budget of the centered search
-#define CENTERED_SEARCH_TOLERANCE_METERS 0           // the centered search ends on the destination
-#define CENTERED_ROUTE_MIN_GAIN_METERS 10.0f         // smallest length gain of the centered route
-#define FORMATION_DIRECTION_SPAN_METERS 10.0f        // chord reach of the formation direction
-#define LEAD_IN_STEP_RADIANS (PI / 4)                // largest turn between two lead-in points
-#define LEAD_IN_MIN_SWEEP_RADIANS 0.2f               // smaller turns get no lead-in points
-#define LEAD_IN_MAX_POINTS 8                         // lead-in points of a full turn
+// Route geometry for formations: points and directions along the squad route, free distances
+// beside it, and the steps that shorten the route found by the path search and fit its start
+// to the squad.
 
+#define MIN_CHORD_LENGTH_SQUARED 1.0f           // shorter chords give the segment direction
+#define CELL_SKIP_MARGIN_METERS 0.01            // cell bounds shrink by this before probes skip
+#define CORNER_CUT_STEPS 6                      // bisection steps; precision is 1/64 of a segment
+#define CENTERED_SEARCH_BUDGET 500              // node expansions for each search direction
+#define CENTERED_SEARCH_TOLERANCE_METERS 0      // the search must reach the destination itself
+#define CENTERED_ROUTE_MIN_GAIN_METERS 10.0f    // least length saving that replaces the route
+#define FORMATION_DIRECTION_SPAN_METERS 10.0f   // chord reach ahead of and behind the point
+#define LEAD_IN_STEP_RADIANS (PI / 4)           // largest turn angle between lead-in points
+#define LEAD_IN_MIN_SWEEP_RADIANS 0.2f          // smaller turns get no lead-in arc
+#define LEAD_IN_MAX_POINTS 8                    // a full turn of 2 * PI in steps of PI / 4
 
-// A ray from `start` along the unit vector `direction`. `inverse_x` and `inverse_y` hold the
-// inverses of the two components, or zero for a zero component.
+// A ray that `measure_free_distance()` marches along. `inverse_x` and `inverse_y` hold
+// 1 / `direction` per axis, or 0 when that direction component is 0.
 typedef struct {
     V2 start;
     V2 direction;
@@ -35,20 +28,21 @@ typedef struct {
 } Ray;
 
 
-// `get_route_point` returns the point of the route of a squad at the route position `distance`,
-// and in `direction`, the direction of the route segment there. Positions outside the route read
-// the route start or the route end, and a segment of zero length has the final facing.
+// `get_route_point()` returns the point at `distance` along the route, clamped to the route
+// ends, and writes the direction of the route segment that holds it to `direction`.
 V2 get_route_point(const Squad *squad, float distance, V2 *direction) {
-    // The segment is the first one that ends at or past `distance`.
     int end_index = 1;
     while (end_index < squad->route_count - 1 && distance > squad->route_distance[end_index])
         end_index++;
     int start_index = end_index - 1;
+
     V2 from = squad->route[start_index];
     V2 segment = sub(squad->route[end_index], from);
-    float d_start = squad->route_distance[start_index];        // route position of the segment
+    float d_start = squad->route_distance[start_index];        // route distance at segment start
     float length = squad->route_distance[end_index] - d_start;
     float fraction;
+
+    // A segment of almost zero length has no direction of its own; it would divide by zero.
     if (length > ROUTE_EPSILON_METERS) {
         *direction = mul(segment, 1 / length);
         fraction = (distance - d_start) / length;
@@ -61,9 +55,8 @@ V2 get_route_point(const Squad *squad, float distance, V2 *direction) {
 }
 
 
-// `get_extended_route_point` returns the route point at `distance` as `get_route_point` does, but
-// before the route start and past the route end, the route continues straight along its first and
-// last segment.
+// `get_extended_route_point()` works like `get_route_point()`, but continues the route in a
+// straight line before its start and after its end, along the first and last segments.
 V2 get_extended_route_point(const Squad *squad, float distance, V2 *direction) {
     V2 point = get_route_point(squad, distance, direction);
     if (distance < 0)
@@ -74,41 +67,47 @@ V2 get_extended_route_point(const Squad *squad, float distance, V2 *direction) {
 }
 
 
-// `get_formation_direction` returns the formation direction at the route position `distance`: the
-// direction of the chord from `FORMATION_DIRECTION_SPAN_METERS` before to as far after it, so that
-// slots turn smoothly at route corners. A chord that is too short gives the segment direction.
+// `get_formation_direction()` returns the direction of the chord between the route points
+// `FORMATION_DIRECTION_SPAN_METERS` behind and ahead of `distance`. The direction then changes
+// gradually through route corners instead of at once.
 V2 get_formation_direction(const Squad *squad, float distance) {
     V2 segment_direction;
     V2 unused;
     get_route_point(squad, distance, &segment_direction);
-    float d_ahead = distance + FORMATION_DIRECTION_SPAN_METERS;
-    float d_behind = distance - FORMATION_DIRECTION_SPAN_METERS;
+    float d_ahead = distance + FORMATION_DIRECTION_SPAN_METERS;        // chord end distance
+    float d_behind = distance - FORMATION_DIRECTION_SPAN_METERS;       // chord start distance
     V2 ahead = get_route_point(squad, d_ahead, &unused);
     V2 behind = get_route_point(squad, d_behind, &unused);
     V2 chord = sub(ahead, behind);
+
+    // Both chord ends clamp to the same route end once `distance` is far past it, and on very
+    // short routes; such a chord would have no usable direction.
     return get_direction(chord, MIN_CHORD_LENGTH_SQUARED, segment_direction);
 }
 
 
-// `limit_to_cell_axis` narrows the ray distances `[from, to]` to those at which the coordinate of
-// a ray, starting at `start` with the rate `step` per meter, lies inside the cell `cell` of one
-// axis, at least `CELL_SKIP_MARGIN_METERS` from its edges. An empty range gets `to = -1`.
+// `limit_to_cell_axis()` narrows the ray interval [`from`, `to`] to the distances at which the
+// ray coordinate on one axis stays inside cell `cell`. `step` is the direction component on
+// that axis, and `inverse_step` is 1 / `step`.
 static void limit_to_cell_axis(float start, float step, double inverse_step, int cell,
                                double *from, double *to) {
-    // A ray parallel to the cell edges stays inside the cell or outside of it.
+    // The bounds shrink by a small margin. Otherwise a probe that lands on the cell border
+    // could fall into the next cell by rounding, and that cell would be skipped untested.
     double low = cell * (double)GC_CELL_METERS + CELL_SKIP_MARGIN_METERS;
     double high = (cell + 1) * (double)GC_CELL_METERS - CELL_SKIP_MARGIN_METERS;
+
+    // A ray parallel to this axis stays inside the cell bounds on it either always or never;
+    // a negative `to` empties the interval.
     if (step == 0) {
         if (start < low || start > high)
             *to = -1;
         return;
     }
 
-    // The ray enters the cell at one edge and leaves it at the other, depending on its sign.
     double enter_side = step > 0 ? low : high;
     double leave_side = step > 0 ? high : low;
-    double enter = (enter_side - start) * inverse_step;        // ray distance at the entry
-    double leave = (leave_side - start) * inverse_step;        // ray distance at the exit
+    double enter = (enter_side - start) * inverse_step;
+    double leave = (leave_side - start) * inverse_step;
     if (enter > *from)
         *from = enter;
     if (leave < *to)
@@ -116,16 +115,17 @@ static void limit_to_cell_axis(float start, float step, double inverse_step, int
 }
 
 
-// `find_free_cell_skip` returns how far a ray can skip past the probe at `distance`, which lies in
-// the free cell `(cell_x, cell_y)`: past all later probes inside that cell, which are free too, or
-// one probe step when the next probe leaves the cell.
+// `find_free_cell_skip()` returns how far the probe at `distance` can advance along `ray`. The
+// probe cell was found passable; the step skips all later probes inside it and lands on the
+// first probe beyond it.
 static float find_free_cell_skip(const Ray *ray, int cell_x, int cell_y, float distance) {
     double from = 0;
     double to = LANE_MAX_DISTANCE_METERS;
     limit_to_cell_axis(ray->start.x, ray->direction.x, ray->inverse_x, cell_x, &from, &to);
     limit_to_cell_axis(ray->start.y, ray->direction.y, ray->inverse_y, cell_y, &from, &to);
 
-    // `skips` counts the probe steps that stay inside the cell.
+    // `to` starts at `LANE_MAX_DISTANCE_METERS`. Probes beyond it get no cell skip, only single
+    // steps or the clearance skip. TODO: confirm this cap is intended for longer rays.
     double next = distance + FREE_DISTANCE_STEP_METERS;
     if (next < from || next > to)
         return FREE_DISTANCE_STEP_METERS;
@@ -134,8 +134,8 @@ static float find_free_cell_skip(const Ray *ray, int cell_x, int cell_y, float d
 }
 
 
-// `get_clearance_skip` returns how far a ray can skip past a probe in the cell `(cell_x, cell_y)`:
-// past all probes within the clearance of the cell, which are free.
+// `get_clearance_skip()` returns how far a probe in the given cell can advance: past every
+// probe within the cell clearance, the distance to which the map is known to be free.
 static float get_clearance_skip(int cell_x, int cell_y, int terrain_class) {
     float clearance = get_clearance_meters(cell_x, cell_y, terrain_class);
     int free_probes = (int)(clearance / FREE_DISTANCE_STEP_METERS);
@@ -143,7 +143,7 @@ static float get_clearance_skip(int cell_x, int cell_y, int terrain_class) {
 }
 
 
-// `get_inverse` returns `1 / value`, or zero for a zero value.
+// `get_inverse()` returns 1 / `value`, or 0 for 0, which `limit_to_cell_axis()` never uses.
 static double get_inverse(float value) {
     if (value == 0)
         return 0;
@@ -151,9 +151,10 @@ static double get_inverse(float value) {
 }
 
 
-// `measure_free_distance` returns the distance from `point` along `direction` to the first probe
-// in blocking terrain, with probes `FREE_DISTANCE_STEP_METERS` apart, or `max_distance` without
-// one. The skips leave out only probes that are known to be free, so they never change the result.
+// `measure_free_distance()` returns the distance from `point` along the unit vector `direction`
+// to the first cell that `terrain_class` cannot cross, or `max_distance` if there is none. The
+// probes lie every `FREE_DISTANCE_STEP_METERS`, and the result is a multiple of that step.
+// Probes that free cells or the clearance field show to be passable are skipped.
 float measure_free_distance(V2 point, V2 direction, int terrain_class, float max_distance) {
     Ray ray = {
         .start = point,
@@ -161,12 +162,15 @@ float measure_free_distance(V2 point, V2 direction, int terrain_class, float max
         .inverse_x = get_inverse(direction.x),
         .inverse_y = get_inverse(direction.y),
     };
-    float d = 0;        // ray distance of the probe
+    float d = 0;        // probe distance from `point`
     while (d < max_distance) {
         V2 probe = add(point, mul(direction, d));
         int cell_x;
         int cell_y;
-        if (gc_read_cell_at(probe.x, probe.y, &cell_x, &cell_y) > terrain_class)
+
+        // Points off the map read as `GC_CELL_OUTSIDE`, above every terrain class; the
+        // function returns before it would use the unset cell coordinates.
+        if (gc_get_cell_and_coordinates_at(probe.x, probe.y, &cell_x, &cell_y) > terrain_class)
             return d;
         float cell_skip = find_free_cell_skip(&ray, cell_x, cell_y, d);
         float clearance_skip = get_clearance_skip(cell_x, cell_y, terrain_class);
@@ -176,7 +180,7 @@ float measure_free_distance(V2 point, V2 direction, int terrain_class, float max
 }
 
 
-// `measure_points_length` returns the length of the polyline through `points`.
+// `measure_points_length()` returns the length of the polyline through `points`.
 float measure_points_length(const V2 *points, int point_count) {
     float length = 0;
     for (int point_index = 1; point_index < point_count; point_index++)
@@ -185,8 +189,9 @@ float measure_points_length(const V2 *points, int point_count) {
 }
 
 
-// `is_band_clear` tells whether a band from `from` to `to`, `half_width` to each side, is clear of
-// blocking terrain. It tests the middle line and the two edge lines of the band.
+// `is_band_clear()` tests whether a band of `half_width` on each side of the segment from
+// `from` to `to` is passable. It tests three lines only: the segment and its two parallels at
+// the band edges.
 static bool is_band_clear(V2 from, V2 to, float half_width, int terrain_class) {
     V2 line = sub(to, from);
     float length = len(line);
@@ -206,40 +211,48 @@ static bool is_band_clear(V2 from, V2 to, float half_width, int terrain_class) {
 }
 
 
-// `cut_corners` moves each inner route corner along its next segment, as far as the band from the
-// previous route point to the new corner stays clear. The band reaches the corner cut margin of
-// the faction tuning past the widest radius to each side, and a bisection of `CORNER_CUT_STEPS`
-// steps finds the cut.
+// `cut_corners()` moves each inner route corner along its outgoing segment, as far as the band
+// from the previous corner stays clear. Bisection finds that point.
+//
+//   before ------- corner
+//                    |
+//                    x    <- new corner: farthest clear point on the segment
+//                    |
+//                  after
+//
 static void cut_corners(Squad *squad, float max_radius, int terrain_class) {
     float half_width = max_radius + get_tuning(squad->unit_type)->corner_cut_margin_meters;
     for (int corner_index = 1; corner_index < squad->route_count - 1; corner_index++) {
-        // `clear` and `blocked` are fractions of the next segment with a clear and a blocked band.
+        // `before` is the previous corner after its own cut.
         V2 before = squad->route[corner_index - 1];
         V2 corner = squad->route[corner_index];
         V2 after = squad->route[corner_index + 1];
         V2 segment = sub(after, corner);
-        float clear = 0;
-        float blocked = 1;
+        float clear_fraction = 0;
+        float blocked_fraction = 1;
         for (int step_index = 0; step_index < CORNER_CUT_STEPS; step_index++) {
-            float middle = (clear + blocked) / 2;
+            float middle = (clear_fraction + blocked_fraction) / 2;
             V2 point = add(corner, mul(segment, middle));
             if (is_band_clear(before, point, half_width, terrain_class))
-                clear = middle;
+                clear_fraction = middle;
             else
-                blocked = middle;
+                blocked_fraction = middle;
         }
-        squad->route[corner_index] = add(corner, mul(segment, clear));
+        squad->route[corner_index] = add(corner, mul(segment, clear_fraction));
     }
 }
 
 
-// `shorten_route` removes route corners of a squad: from each kept route point, the route goes
-// straight to the farthest later point with a clear band of the widest radius on each side. This
-// removes corners and backtracking that would swing every slot around. It then cuts the corners.
+// `shorten_route()` removes route points that the squad can pass by: from each kept point, it
+// jumps to the farthest later point whose band of `max_radius` on each side is clear. Then it
+// cuts the remaining corners with `cut_corners()`.
 void shorten_route(Squad *squad, float max_radius, int terrain_class) {
     int last_index = squad->route_count - 1;
     int kept_count = 1;
     int from_index = 0;
+
+    // The kept points are written over the route in place; the write index never passes the
+    // read index.
     while (from_index < last_index) {
         V2 from = squad->route[from_index];
         int to_index = last_index;
@@ -258,21 +271,29 @@ void shorten_route(Squad *squad, float max_radius, int terrain_class) {
 }
 
 
-// `can_start_route_at` tells whether a route can start at `point`: on a cell that the unit can
-// cross, with a clear line to `next_point`.
+// `can_start_route_at()` tests whether `point` is passable and has a clear line to the next
+// route point.
 static bool can_start_route_at(V2 point, V2 next_point, int terrain_class) {
     bool is_passable = gc_get_cell_at(point.x, point.y) <= terrain_class;
     return is_passable && is_line_clear(point, next_point, terrain_class);
 }
 
 
-// `move_route_start` moves the start of the route of a squad, which the base game path search puts
-// at the front unit, to where the shape of the final parking positions, laid along the first route
-// segment, has its mean at `center`. When that point is not usable, the route starts at `center`.
+bool try_start_route_at(Squad *squad, V2 point, int terrain_class) {
+    if (!can_start_route_at(point, squad->route[1], terrain_class))
+        return false;
+    squad->route[0] = point;
+    return true;
+}
+
+
+// `move_route_start()` moves the route start to the point that relates to the squad `center`
+// as the route end relates to the mean parking position, with the formation turned along the
+// first route segment. If that point cannot start the route, it tries `center` itself, and
+// otherwise keeps the old start.
 void move_route_start(Squad *squad, const float *parking_positions, V2 facing, V2 center,
                       int terrain_class) {
-    // The mean offset of the final parking positions is relative to the route end, in the frame
-    // of the final facing.
+    // Mean parking offset from the route end, in the frame of the final `facing`.
     V2 end = squad->route[squad->route_count - 1];
     V2 mean_offset = v2(0, 0);
     float mean_weight = 1.0f / squad->unit_count;
@@ -281,10 +302,10 @@ void move_route_start(Squad *squad, const float *parking_positions, V2 facing, V
         mean_offset = add(mean_offset, mul(offset, mean_weight));
     }
 
-    // A route start at neither point keeps the start of the path search.
+    // The same offset, turned along the first segment, places the start behind `center`.
     V2 next_point = squad->route[1];
-    V2 first_segment = get_direction(sub(next_point, center), LENGTH_SQUARED_EPSILON, facing);
-    V2 best_fit = sub(center, get_map_offset(mean_offset, first_segment));
+    V2 first_direction = get_direction(sub(next_point, center), LENGTH_SQUARED_EPSILON, facing);
+    V2 best_fit = sub(center, get_map_offset(mean_offset, first_direction));
     if (can_start_route_at(best_fit, next_point, terrain_class))
         squad->route[0] = best_fit;
     else if (can_start_route_at(center, next_point, terrain_class))
@@ -292,7 +313,7 @@ void move_route_start(Squad *squad, const float *parking_positions, V2 facing, V
 }
 
 
-// `wrap_angle` returns `angle` moved by whole turns into `[0, 2 * PI)`.
+// `wrap_angle()` returns `angle` wrapped into [0, 2 * PI).
 static float wrap_angle(float angle) {
     float wrapped = fmodf(angle, 2 * PI);
     if (wrapped < 0)
@@ -301,70 +322,74 @@ static float wrap_angle(float angle) {
 }
 
 
-// `get_turn_center` returns the center of the turning circle that leaves `start` along
-// `motion_direction` and turns to the side `side` (1 to the left, -1 to the right, seen facing
-// along `motion_direction`).
+// `get_turn_center()` returns the center of the turn circle through `start`, tangent to
+// `motion_direction`. A `side` of 1 puts it to the left of the motion, and -1 to the right,
+// with left and right as returned by `get_right()`.
 static V2 get_turn_center(V2 start, V2 motion_direction, float turn_radius, float side) {
     V2 left = v2(-motion_direction.y, motion_direction.x);
     return add(start, mul(left, side * turn_radius));
 }
 
 
-// `find_lead_in_points` puts the lead-in points of a turn to the side `side` (1 to the left, -1 to
-// the right, seen facing along `motion_direction`) into `points`, and returns their number, or 0
-// when the next route point lies inside that turning circle or needs almost no turn.
+// `find_lead_in_points()` fills `points` with the arc on the turn circle that leaves `start`
+// along `motion_direction` and ends where the tangent line from the circle reaches
+// `next_point`. It returns the point count, or 0 when there is no tangent or the turn is small.
+//
+//   start ---> motion_direction
+//          `.
+//            `. arc on the turn circle
+//              x  <- tangent point: last lead-in point
+//               \
+//                next_point
+//
 static int find_lead_in_points(V2 start, V2 motion_direction, V2 next_point, float turn_radius,
                                float side, V2 *points) {
-    // On the circle around `center`, the angle `a` gives the point `center + r * (cos a, sin a)`.
-    // At the tangent point, the circle tangent along the turn points at the next route point.
     V2 center = get_turn_center(start, motion_direction, turn_radius, side);
-    V2 q = sub(next_point, center);        // next route point seen from the center
+    V2 q = sub(next_point, center);        // vector from the turn center to `next_point`
     float q_length = len(q);
+
+    // A point inside the circle has no tangent line through it.
     if (q_length <= turn_radius)
         return 0;
+
+    // Angles around `center`: `a_start` of the route start, `a_tangent` of the tangent point.
     float a_start = atan2f(start.y - center.y, start.x - center.x);
     float a_tangent = atan2f(q.y, q.x) - side * acosf(turn_radius / q_length);
-    float sweep = wrap_angle(side * (a_tangent - a_start));        // turned angle
+    float sweep = wrap_angle(side * (a_tangent - a_start));
     if (sweep < LEAD_IN_MIN_SWEEP_RADIANS)
         return 0;
 
-    // The points split the turn into equal steps of at most `LEAD_IN_STEP_RADIANS`.
+    // Equal angle steps; the arc start is already the route start, and the last point is the
+    // tangent point.
     int count = (int)ceilf(sweep / LEAD_IN_STEP_RADIANS);
     for (int point_index = 0; point_index < count; point_index++) {
-        float a = a_start + side * sweep * (point_index + 1) / count;
-        points[point_index] = add(center, mul(v2(cosf(a), sinf(a)), turn_radius));
+        float a = a_start + side * sweep * (point_index + 1) / count;        // point angle
+        V2 radial = v2(cosf(a), sinf(a));        // unit vector from the center at angle `a`
+        points[point_index] = add(center, mul(radial, turn_radius));
     }
     return count;
 }
 
 
-// `add_lead_in_points` takes the turn toward the side of the next route point, or the turn to the
-// other side when the next route point lies inside the turning circle of the first side.
-//
-//                     next route point
-//                          ^
-//                         /  <- tangent of the turning circle
-//                   T . '
-//                 .        C: center, one turning radius to the turn side of the start
-//                .    C    T: last lead-in point, where the tangent points at the next point
-//   start --> .
-//
+// `add_lead_in_points()` inserts a turn arc after the route start. The route then leaves along
+// the current `motion_direction` of the squad instead of turning sharply at its start. The arc
+// is added only if it fits in the route and its whole band of `max_radius` is clear.
 void add_lead_in_points(Squad *squad, V2 motion_direction, float turn_radius, float max_radius,
                         int terrain_class) {
     if (squad->route_count < 2)
         return;
+
+    // Turn toward the side of the next point, unless that point lies inside the turn circle
+    // there and only the longer turn the other way can reach it.
     V2 start = squad->route[0];
     V2 next_point = squad->route[1];
     float side = 1;
     if (det2(motion_direction, sub(next_point, start)) < 0)
         side = -1;
-
-    // The other side is only for a next route point inside the first circle. A turn to the other
-    // side after a first turn that needs almost no turn, or that crosses blocking terrain, would
-    // sweep almost a full circle, and the squad members would drive a loop.
     V2 first_center = get_turn_center(start, motion_direction, turn_radius, side);
     if (len(sub(next_point, first_center)) <= turn_radius)
         side = -side;
+
     V2 points[LEAD_IN_MAX_POINTS];
     int count = find_lead_in_points(start, motion_direction, next_point, turn_radius, side,
                                     points);
@@ -372,7 +397,7 @@ void add_lead_in_points(Squad *squad, V2 motion_direction, float turn_radius, fl
     if (!has_room)
         return;
 
-    // A turn whose band from point to point crosses blocking terrain is not taken.
+    // Test the band along the arc and from the tangent point on to the next point.
     bool is_clear = is_band_clear(start, points[0], max_radius, terrain_class);
     for (int point_index = 1; point_index < count && is_clear; point_index++)
         is_clear = is_band_clear(points[point_index - 1], points[point_index], max_radius,
@@ -381,6 +406,9 @@ void add_lead_in_points(Squad *squad, V2 motion_direction, float turn_radius, fl
                                          terrain_class);
     if (!is_clear)
         return;
+
+    // Insert the arc after the start. `lead_in_point_count` lets the smoothing keep the arc out
+    // of bend widening.
     size_t moved_bytes = (size_t)(squad->route_count - 1) * sizeof(V2);
     memmove(&squad->route[1 + count], &squad->route[1], moved_bytes);
     memcpy(&squad->route[1], points, (size_t)count * sizeof(V2));
@@ -389,14 +417,14 @@ void add_lead_in_points(Squad *squad, V2 motion_direction, float turn_radius, fl
 }
 
 
-// `take_shorter_centered_route` runs a centered game search from `center` to the destination of a
-// squad, prepares its route as the main route, and takes it when it is at least
-// `CENTERED_ROUTE_MIN_GAIN_METERS` shorter than the current route of the squad.
+// `take_shorter_centered_route()` searches a new path from the squad `center` instead of the
+// current route start, prepares it like the current route, and takes it if it is at least
+// `CENTERED_ROUTE_MIN_GAIN_METERS` shorter.
 void take_shorter_centered_route(Squad *squad, const float *parking_positions, V2 facing,
                                  V2 center, float max_radius, int terrain_class,
                                  float corner_gap) {
-    // The base game path search adds corners around the first blocking terrain on the line to the
-    // destination, so its start decides the way around. A backward search follows a failure.
+    // A backward search, from the destination toward `center`, follows a failed or unfinished
+    // forward search. TODO: confirm in which cases it finds a path.
     GcRequest search;
     gc_init_request(&search);
     V2 end = squad->destination;
@@ -408,14 +436,17 @@ void take_shorter_centered_route(Squad *squad, const float *parking_positions, V
                         terrain_class, corner_gap, CENTERED_SEARCH_TOLERANCE_METERS);
         is_found = gc_update_search(&search, CENTERED_SEARCH_BUDGET) == GC_SEARCH_FOUND;
     }
-    int count = 0;        // number of path points
+    // One waypoint stays free for `center`, which goes in front of the path.
+    int count = 0;
     if (is_found)
         count = gc_get_path(&search, path_points, MAX_WAYPOINTS - 1);
     gc_free_request(&search);
     if (count == 0)
         return;
 
-    // The candidate is a copy of the squad with the new route, which starts at `center`.
+    // The candidate copy of the squad is static. TODO: confirm that this keeps the large `Squad`
+    // off the stack. Two threads that ran this function at once would overwrite each other's
+    // candidate.
     static Squad candidate;
     candidate = *squad;
     candidate.route[0] = center;
@@ -425,6 +456,7 @@ void take_shorter_centered_route(Squad *squad, const float *parking_positions, V
     move_route_start(&candidate, parking_positions, facing, center, terrain_class);
     shorten_route(&candidate, max_radius, terrain_class);
 
+    // Only a clear saving replaces the route.
     float length = measure_points_length(squad->route, squad->route_count);
     float candidate_length = measure_points_length(candidate.route, candidate.route_count);
     float gain = length - candidate_length;

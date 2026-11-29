@@ -9,18 +9,18 @@ the template in place of the tag that links it, and it puts the trace into the s
 It saves the result as one page that a browser can open on its own.
 
 Each group of four extra arguments adds the runs of another trace, for example one written with
-`--seed 99 ridge`. Each of its runs gets `suffix` added to its name after a space, so that the page
-shows it on a tab of its own, and `note` added to its description after a space. Its runs also
-take `mode` as their mode, so that a trace written with other switches, such as
-`--avoid coord --widebends off`, can fill a mode button of its own. An empty argument keeps the
-names, the descriptions or the modes as they are. The page splits its address at "-", so `suffix`
-and `mode` must not hold one.
+`--seed 99 ridge`. Each of its runs gets `suffix` added to its name and `note` added to its
+description, each after a space. With the new name, the page shows the run on a tab of its own.
+The runs also take `mode` as their mode. A trace written with other switches, such as
+`--avoid coord --widebends off`, can then fill a mode button of its own. An empty argument keeps
+the names, the descriptions or the modes as they are. `suffix` and `mode` must not hold a "-":
+the page splits its address at "-" and would split them too.
 
-`--leave-out` drops every run of the scenarios `names`, separated by commas, from all traces, so
-that a page with many runs can stay under the size limit of one published file.
+`--leave-out` drops from all traces every run of the scenarios in `names`, a comma-separated list.
+A page with many runs could otherwise pass the size limit for one published file.
 
-An output path that ends with ".json" gets the merged trace alone, as a data file of a faction tab
-that the page loads from beside itself (`FACTIONS` in replay.js).
+When the output path ends with ".json", the script writes only the merged trace. The page loads
+such a file from its own folder as the data of a faction tab (`FACTIONS` in replay.js).
 """
 import json
 import sys
@@ -29,7 +29,8 @@ from pathlib import Path
 REPLAY_FOLDER = Path(__file__).parent  # The template, styles and script sit beside this file.
 TEMPLATE_PATH = REPLAY_FOLDER / "replay_template.html"
 STYLE_PATH = REPLAY_FOLDER / "replay.css"
-# The scripts share one global scope, so they must stay in the order of the tags of the template.
+# The template links these scripts; the list follows its tag order. Each script text replaces
+# the tag that links it, and the page keeps the template's script order.
 SCRIPT_NAMES = [
     "replay_trace.js",
     "replay_map.js",
@@ -51,8 +52,8 @@ if arguments[0] == LEAVE_OUT_OPTION:
 trace_path = Path(arguments[0])
 output_path = arguments[1]
 
-# Read the trace. Add the runs of each extra trace, renamed, after its own runs. All traces must
-# use the same time between frames, because the page reads it once for all runs.
+# Read the trace. Add the runs of each extra trace, renamed, after the main trace's runs. All
+# traces must use the same time between frames, because the page reads it once for all runs.
 trace = json.loads(trace_path.read_text(encoding="utf-8"))
 extra_arguments = arguments[2:]
 for group_start in range(0, len(extra_arguments), EXTRA_GROUP_SIZE):
@@ -71,7 +72,8 @@ for group_start in range(0, len(extra_arguments), EXTRA_GROUP_SIZE):
             extra_run["mode"] = mode
         trace["runs"].append(extra_run)
 
-# A run name starts with the name of its scenario, which holds no space.
+# Leave out the runs of `left_out_names`. A run name starts with its scenario name, which holds
+# no space.
 trace["runs"] = [run for run in trace["runs"] if run["name"].split()[0] not in left_out_names]
 
 # A data file of a faction tab holds only the merged trace.
@@ -84,12 +86,12 @@ if output_path.endswith(".json"):
 template = TEMPLATE_PATH.read_text(encoding="utf-8")
 style = STYLE_PATH.read_text(encoding="utf-8")
 
-# Write the trace as compact JSON. Change each "</" into "<\/", which JavaScript reads as the same
-# text, so that no "</script>" in the trace can end the script of the page early.
+# Write the trace as compact JSON, with each "</" changed into "<\/", which JavaScript reads as
+# the same text. Otherwise, a "</script>" in the trace would end the page script early.
 trace_json = json.dumps(trace, separators=(",", ":")).replace("</", "<\\/")
 
-# Put the styles and each script into the template in place of their tags. All files end with a
-# line break, so each closing tag starts a new line.
+# Put the styles and each script into the template in place of their tags. Each closing tag
+# starts a new line, because all files end with a line break.
 page = template.replace(STYLE_LINK, f"<style>\n{style}</style>")
 for script_name in SCRIPT_NAMES:
     script = (REPLAY_FOLDER / script_name).read_text(encoding="utf-8")

@@ -1,72 +1,84 @@
-// Reads and writes of the fields of game objects. The mod has no C types for the objects of
-// gc.exe, so it names each field by its byte offset (docs/PATHFINDING.md), and these functions
-// copy the bytes, which works at any alignment.
 #ifndef GAME_OBJECT_H
 #define GAME_OBJECT_H
+
+// Reads and writes fields of game objects, given the field's byte offset from the object start.
+// The copies go through `memcpy`; a pointer cast would be undefined behavior for fields that are
+// not aligned to their type, or that the compiler assumes are not aliased.
 
 #include <stdint.h>
 #include <string.h>
 
-
-// `read_float` reads the float at `offset` in the game object `object`.
+// `read_float` returns the float at byte `offset` in `object`.
 static inline float read_float(const void *object, int offset) {
     float value;
     memcpy(&value, &((const uint8_t *)object)[offset], sizeof value);
     return value;
 }
 
-
-// `write_float` writes the float at `offset` in the game object `object`.
+// `write_float` stores `value` at byte `offset` in `object`.
 static inline void write_float(void *object, int offset, float value) {
     memcpy(&((uint8_t *)object)[offset], &value, sizeof value);
 }
 
-
-// `read_pointer` reads the pointer at `offset` in the game object `object`.
+// `read_pointer` returns the pointer at byte `offset` in `object`.
 static inline void *read_pointer(const void *object, int offset) {
     void *value;
     memcpy(&value, &((const uint8_t *)object)[offset], sizeof value);
     return value;
 }
 
-
-// `write_pointer` writes the pointer at `offset` in the game object `object`.
+// `write_pointer` stores the pointer `value` at byte `offset` in `object`.
 static inline void write_pointer(void *object, int offset, const void *value) {
     memcpy(&((uint8_t *)object)[offset], &value, sizeof value);
 }
 
-
-// `read_byte` reads the byte at `offset` in the game object `object`.
+// `read_byte` returns the byte at `offset` in `object`.
 static inline uint8_t read_byte(const void *object, int offset) {
     return ((const uint8_t *)object)[offset];
 }
 
-
-// `write_byte` writes the byte at `offset` in the game object `object`.
+// `write_byte` stores `value` at byte `offset` in `object`.
 static inline void write_byte(void *object, int offset, uint8_t value) {
     ((uint8_t *)object)[offset] = value;
 }
 
-
-// `read_u16` reads the unsigned 16-bit number at `offset` in the game object `object`.
+// `read_u16` returns the unsigned 16-bit integer at byte `offset` in `object`.
 static inline uint16_t read_u16(const void *object, int offset) {
     uint16_t value;
     memcpy(&value, &((const uint8_t *)object)[offset], sizeof value);
     return value;
 }
 
+static inline int16_t read_i16(const void *object, int offset) {
+    int16_t value;
+    memcpy(&value, &((const uint8_t *)object)[offset], sizeof value);
+    return value;
+}
 
-// `read_int` reads the 32-bit integer at `offset` in the game object `object`.
+// `read_int` returns the `int` at byte `offset` in `object`.
 static inline int read_int(const void *object, int offset) {
     int value;
     memcpy(&value, &((const uint8_t *)object)[offset], sizeof value);
     return value;
 }
 
-
-// `write_int` writes the 32-bit integer at `offset` in the game object `object`.
+// `write_int` stores `value` at byte `offset` in `object`.
 static inline void write_int(void *object, int offset, int value) {
     memcpy(&((uint8_t *)object)[offset], &value, sizeof value);
+}
+
+// `read_double` returns the double at byte `offset` in `object`.
+static inline double read_double(const void *object, int offset) {
+    double value;
+    memcpy(&value, &((const uint8_t *)object)[offset], sizeof value);
+    return value;
+}
+
+// `get_field_address` returns the address of the field at byte `offset` in `object`, for fields
+// that are passed by pointer or hold embedded objects. The result is not `const`, even when
+// `object` is.
+static inline void *get_field_address(const void *object, int offset) {
+    return (void *)&((const uint8_t *)object)[offset];
 }
 
 #endif

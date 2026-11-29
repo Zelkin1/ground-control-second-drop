@@ -1,45 +1,62 @@
-// Entry point and main loop of the simulator. `main` reads the command line, maps gc.exe, and runs
-// the chosen scenarios in the chosen modes, or the route finder (`--find`). Each run gives the
-// orders in its first tick and then simulates ticks of `TICK_SECONDS` until no squad is busy for
-// `SETTLE_SECONDS`, or until `MAX_RUN_SECONDS`. Each run prints one result row per squad on
-// stdout, and its tick times on stderr. With `--trace`, the runs also go into a JSON trace file
-// for the replay.
+// Entry point of the simulator. It parses the command line, then runs each chosen scenario once
+// per chosen avoidance mode. Each run ticks the simulated game until all squads have been idle
+// for a few seconds, then prints the results and the compute time per tick. With `--trace`,
+// it also writes the runs as one JSON file:
 //
-// The switches of the command line set the global flags below: a switch name followed by `off`
-// turns its feature off, and any other word turns it on (docs/SWITCHES.md). Unknown words are
-// ignored, unless they name a scenario.
+//   {"dt": tick, "frame_dt": frame interval, "runs": [
+//       {...run header..., frames..., "squads": [...], grid}, ...]}
+//
+// The run header, frames, squad results, and grid are written by `begin_trace_run()`,
+// `write_trace_frame()`, `report_squad()`, and `write_trace_grid()`.
+
 #include <stdlib.h>
 #include <string.h>
 
 #include "sim.h"
+#include "simulator.h"
 #include "formation.h"
+#include "neural.h"
+#include "distance_field.h"
 
-#define MAX_RUN_SECONDS 240.0f             // longest simulated time of one run
-#define SETTLE_SECONDS 3.0f                // time after the last busy squad until the run ends
-#define TRACE_FRAME_SECONDS 0.12f          // time between two trace frames, rounded to ticks
-#define ALL_SCENARIOS (-1)                 // no single scenario chosen
-#define MICROSECONDS_PER_SECOND 1e6        // microseconds in one second
-#define TARGET_TICK_SECONDS 0.001          // most time of a tick in the game (one frame)
+#define DEFAULT_MAX_RUN_SECONDS 240.0f        // ends runs that never settle; `--maxseconds`
+#define NEURAL_SEED_MULTIPLIER 2654435761u    // Knuth's hash factor, near 2^32 / golden ratio
+#define SETTLE_SECONDS 3.0f                   // ticking time after all squads go idle
+#define TRACE_FRAME_SECONDS 0.12f             // simulated time between trace frames
+#define ALL_SCENARIOS (-1)                    // no scenario named on the command line
+#define MICROSECONDS_PER_SECOND 1e6
+#define TARGET_TICK_SECONDS 0.001             // compute time budget per tick (one game frame)
 
+// Simulated time per tick. It defaults to the game's frame length and can be changed with
+// `--tick`.
 float tick_seconds = GAME_FRAME_SECONDS;
 Unit units[MAX_UNITS];
 Squad squads[MAX_SQUADS];
 int unit_count;
 int squad_count;
 float now_seconds;
+
+// Points that path searches return, stored as x, y pairs.
 float path_points[2 * MAX_WAYPOINTS];
 FILE *trace_file;
 int avoid_mode;
+
+// Avoidance mode names that `--avoid` accepts and the result lines show.
 const char *MODE_NAME[] = {
     [AVOID_ORIGINAL] = "original",
     [AVOID_FORM] = "form",
     [AVOID_COORD] = "coord",
 };
 
+// Jitter seed from `--seed`; 0 places all units exactly as the scenario defines them.
 static unsigned seed;
+static float max_run_seconds = DEFAULT_MAX_RUN_SECONDS;
 
+// Number of runs started so far, used as the run index in the rollout file.
+static int started_run_count;
 
-// Choices of the command line other than the switches.
+// Options that select what `main` runs. `--find` and `--searchcheck` replace the scenario runs
+// with a map tool: the map name and the try or search count come from the two values after the
+// option.
 typedef struct {
     const char *exe_path;
     int only_scenario_index;
@@ -47,12 +64,13 @@ typedef struct {
     int last_mode;
     const char *find_map_name;
     int find_try_count;
+    const char *check_map_name;
+    int check_search_count;
 } CommandLine;
 
-
-// Tick times of one run: the moving ticks, the slowest order tick, and the number of ticks of both
-// kinds over `TARGET_TICK_SECONDS`. An order tick is the first tick, a tick that starts while a
-// squad searches its route, or a tick that starts a route search, for a new order or a re-route.
+// Compute times of one run. Order ticks, which give the first orders or run route searches, only
+// count toward their own maximum; the mean and maximum for moving ticks leave them out.
+// `slow_tick_count` counts ticks of both kinds that exceed `TARGET_TICK_SECONDS`.
 typedef struct {
     double move_sum_seconds;
     double move_max_seconds;
@@ -61,7 +79,8 @@ typedef struct {
     int slow_tick_count;
 } TickTimes;
 
-// `is_any_squad_busy` tells whether a squad still moves or searches.
+
+// `is_any_squad_busy` tells whether any squad is moving or searching for a route.
 static bool is_any_squad_busy(void) {
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
         if (is_squad_busy(&squads[squad_index]))
@@ -71,7 +90,8 @@ static bool is_any_squad_busy(void) {
 }
 
 
-// `is_any_unit_chasing` tells whether a unit still drives to board an APC.
+// `is_any_unit_chasing` tells whether any unit is still following a target unit, for example
+// marines that board an APC.
 static bool is_any_unit_chasing(void) {
     for (int unit_index = 0; unit_index < unit_count; unit_index++) {
         if (is_chasing(&units[unit_index]))
@@ -81,7 +101,7 @@ static bool is_any_unit_chasing(void) {
 }
 
 
-// `is_any_squad_searching` tells whether a squad searches its route.
+// `is_any_squad_searching` tells whether any squad is waiting for its route search to finish.
 static bool is_any_squad_searching(void) {
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
         if (squads[squad_index].state == SQUAD_SEARCHING)
@@ -91,30 +111,32 @@ static bool is_any_squad_searching(void) {
 }
 
 
-// `add_tick_time` adds the time of one tick to the order ticks or to the moving ticks.
-static void add_tick_time(TickTimes *times, double tick_seconds, bool is_order_tick) {
-    if (tick_seconds > TARGET_TICK_SECONDS)
+// `add_tick_time` adds the compute time of one tick to the order or moving tick statistics.
+static void add_tick_time(TickTimes *times, double compute_seconds, bool is_order_tick) {
+    if (compute_seconds > TARGET_TICK_SECONDS)
         times->slow_tick_count++;
     if (is_order_tick) {
-        times->order_max_seconds = fmax(times->order_max_seconds, tick_seconds);
+        times->order_max_seconds = fmax(times->order_max_seconds, compute_seconds);
         return;
     }
-    times->move_sum_seconds += tick_seconds;
-    times->move_max_seconds = fmax(times->move_max_seconds, tick_seconds);
+    times->move_sum_seconds += compute_seconds;
+    times->move_max_seconds = fmax(times->move_max_seconds, compute_seconds);
     times->move_tick_count++;
 }
 
 
-// `get_trace_every_ticks` returns the number of ticks between two trace frames: the ticks in
-// `TRACE_FRAME_SECONDS`, at least one, so that a short tick does not make the trace larger.
-static int get_trace_every_ticks(void) {
-    int tick_count = (int)lroundf(TRACE_FRAME_SECONDS / TICK_SECONDS);
+// `get_trace_frame_ticks` returns the number of ticks between two trace frames, at least 1.
+// Counting in ticks keeps the frame interval near `TRACE_FRAME_SECONDS` when `--tick` changes
+// the tick length.
+static int get_trace_frame_ticks(void) {
+    int tick_count = (int)lroundf(TRACE_FRAME_SECONDS / tick_seconds);
     return tick_count > 1 ? tick_count : 1;
 }
 
 
-// `print_tick_times` prints the tick times of a run on stderr, in microseconds.
+// `print_tick_times` prints the compute times of one run to stderr, in microseconds.
 static void print_tick_times(int scenario_index, const TickTimes *times) {
+    // A run without moving ticks would divide by zero.
     int tick_count = times->move_tick_count > 0 ? times->move_tick_count : 1;
     double mean_microseconds = MICROSECONDS_PER_SECOND * times->move_sum_seconds / tick_count;
     double max_microseconds = MICROSECONDS_PER_SECOND * times->move_max_seconds;
@@ -128,8 +150,8 @@ static void print_tick_times(int scenario_index, const TickTimes *times) {
 }
 
 
-// `give_order` orders the squad `squad_index` to its destination, with the facing of the order
-// when it has one.
+// `give_order` sends a squad to its scenario destination. When the scenario also sets a final
+// facing, it replaces the facing that the move order chose; a zero vector means no facing.
 static void give_order(int squad_index) {
     Squad *squad = &squads[squad_index];
     order_move(squad, order_destinations[squad_index]);
@@ -139,16 +161,17 @@ static void give_order(int squad_index) {
 }
 
 
-// `is_first_tick_order` tells whether the squad `squad_index` gets its order in the first tick.
+// `is_first_tick_order` tells whether a squad has a scenario order without a delay.
 static bool is_first_tick_order(int squad_index) {
     return has_order[squad_index] && order_seconds[squad_index] <= 0;
 }
 
 
-// `give_orders` gives each squad of the scenario whose order has no time its order.
+// `give_orders` gives all undelayed scenario orders on the first tick.
 static void give_orders(void) {
-    // Every ordered squad counts as busy before the first search, so that no search stamps another
-    // ordered squad as parked.
+    // All ordered squads are marked as searching before any order is given. Route searches
+    // treat squads that are not busy as parked obstacles; otherwise, a squad ordered early
+    // would route around squads that are about to leave.
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
         if (is_first_tick_order(squad_index))
             squads[squad_index].state = SQUAD_SEARCHING;
@@ -160,12 +183,12 @@ static void give_orders(void) {
 }
 
 
-// `give_late_orders` gives each squad whose order has a time its order in the first tick at or
-// after that time, once.
+// `give_late_orders` gives each delayed scenario order once its delay has passed, then clears
+// the delay to mark the order as given.
 static void give_late_orders(void) {
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-        float seconds = order_seconds[squad_index];        // time of the order
-        bool is_due = seconds > 0 && now_seconds >= seconds;
+        float order_time_seconds = order_seconds[squad_index];
+        bool is_due = order_time_seconds > 0 && now_seconds >= order_time_seconds;
         if (!has_order[squad_index] || !is_due)
             continue;
         order_seconds[squad_index] = 0;
@@ -174,8 +197,8 @@ static void give_late_orders(void) {
 }
 
 
-// `give_second_orders` gives each squad its second order in the first tick at or after the time of
-// that order, once.
+// `give_second_orders` gives each squad's second order when its time comes. Unlike the first
+// order, it never sets a final facing.
 static void give_second_orders(void) {
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
         bool is_due = now_seconds >= second_order_seconds[squad_index];
@@ -187,8 +210,7 @@ static void give_second_orders(void) {
 }
 
 
-// `give_timed_orders` gives each timed order of the scenario in the first tick at or after its
-// time, once.
+// `give_timed_orders` gives each order from the timed order list once its time comes.
 static void give_timed_orders(void) {
     for (int order_index = 0; order_index < timed_order_count; order_index++) {
         TimedOrder *order = &timed_orders[order_index];
@@ -200,18 +222,25 @@ static void give_timed_orders(void) {
 }
 
 
-// `has_pending_timed_order` tells whether a timed order of the scenario is still to come.
-static bool has_pending_timed_order(void) {
+// `has_pending_order` tells whether any scenario order is still waiting for its time. A run
+// must not end while squads are idle between two orders.
+static bool has_pending_order(void) {
     for (int order_index = 0; order_index < timed_order_count; order_index++) {
         if (!timed_orders[order_index].is_given)
+            return true;
+    }
+
+    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
+        bool has_delayed_order = has_order[squad_index] && order_seconds[squad_index] > 0;
+        if (has_delayed_order || has_second_order[squad_index])
             return true;
     }
     return false;
 }
 
 
-// `run_tick` simulates one tick: the speed effects, the orders, the coordination between squads,
-// the squads, and then the units.
+// `run_tick` advances the simulation by one tick: it applies speed effects and due orders,
+// updates the squads, then moves every unit.
 static void run_tick(bool is_first_tick) {
     update_speed_effects();
     if (is_first_tick)
@@ -219,50 +248,54 @@ static void run_tick(bool is_first_tick) {
     give_late_orders();
     give_second_orders();
     give_timed_orders();
-    if (is_formation_mode())
+
+    // Squads are coordinated only in the formation modes while neural planning is off.
+    // `plan_neural_routes()` does nothing unless parallel neural planning is on.
+    if (is_hand_made_planning_active())
         coordinate_squads();
+    plan_neural_routes();
+
+    // Squad updates share a budget of formation set-up work per tick. Set-ups that run on
+    // worker threads are collected before units move.
     reset_set_up_work();
     for (int squad_index = 0; squad_index < squad_count; squad_index++)
         update_squad(&squads[squad_index]);
     finish_threaded_set_ups();
+
     for (int unit_index = 0; unit_index < unit_count; unit_index++)
         tick_mover(unit_index);
+    count_neural_frame();
 }
 
 
-// `run_scenario` runs one scenario in the current mode and reports its squads. The tick time
-// covers the simulation of the tick, but not the metrics and the trace.
-static void run_scenario(int scenario_index) {
-    set_up_scenario(scenario_index, seed);
-    if (trace_file)
-        begin_trace_run(scenario_index);
-
-    // The run ends `SETTLE_SECONDS` after the first tick without a busy squad, a unit that drives
-    // to board an APC or a timed order still to come.
+// `run_ticks` ticks the current scenario until nothing has been busy for `SETTLE_SECONDS`,
+// or until `max_run_seconds`. It adds the compute time of each tick to `times`, and records
+// metrics, rollouts, and trace frames after each tick.
+static void run_ticks(TickTimes *times) {
     bool is_settling = false;
     float idle_since_seconds = 0;
     int tick_index = 0;
-    TickTimes times = {
-        .move_sum_seconds = 0,
-        .move_max_seconds = 0,
-        .move_tick_count = 0,
-        .order_max_seconds = 0,
-        .slow_tick_count = 0,
-    };
-    for (now_seconds = 0; now_seconds < MAX_RUN_SECONDS; now_seconds += TICK_SECONDS) {
+    for (now_seconds = 0; now_seconds < max_run_seconds; now_seconds += tick_seconds) {
+        // A tick counts as an order tick when it gives the first orders, continues a route
+        // search, or starts a new one.
         double tick_start_seconds = read_clock_seconds();
         bool is_order_tick = tick_index == 0 || is_any_squad_searching();
         int search_count_before = route_search_count;
         run_tick(tick_index == 0);
-        double tick_seconds = read_clock_seconds() - tick_start_seconds;
+        double compute_seconds = read_clock_seconds() - tick_start_seconds;
         is_order_tick = is_order_tick || route_search_count != search_count_before;
-        add_tick_time(&times, tick_seconds, is_order_tick);
+        add_tick_time(times, compute_seconds, is_order_tick);
 
+        // These records are written outside the timed section.
         measure();
-        if (trace_file && tick_index % get_trace_every_ticks() == 0)
+        record_rollout_tick();
+        if (trace_file && tick_index % get_trace_frame_ticks() == 0)
             write_trace_frame(tick_index == 0);
+
+        // Settling starts on the first tick on which nothing is busy, and it is not canceled
+        // if a squad becomes busy again in that time. TODO: confirm intended.
         bool is_any_busy = is_any_squad_busy() || is_any_unit_chasing();
-        is_any_busy = is_any_busy || has_pending_timed_order();
+        is_any_busy = is_any_busy || has_pending_order();
         if (!is_any_busy && !is_settling) {
             is_settling = true;
             idle_since_seconds = now_seconds;
@@ -271,8 +304,36 @@ static void run_scenario(int scenario_index) {
             break;
         tick_index++;
     }
+}
 
-    // The trace of a run ends with its squads and its map grid.
+
+// `run_scenario` sets up one scenario and runs it in the current avoidance mode. It then
+// prints the compute times and the squad results, and closes the run in the trace file.
+static void run_scenario(int scenario_index) {
+    reset_neural_pathing();
+    set_up_scenario(scenario_index, seed);
+    if (is_neural_pathing_active())
+        prepare_distance_fields();
+
+    // Seed 0 still gives a nonzero neural random state. Each scenario gets its own random
+    // sequence for the same seed.
+    neural_random_state = (seed + 1) * NEURAL_SEED_MULTIPLIER + (unsigned)scenario_index;
+    begin_rollout_run(started_run_count);
+    started_run_count++;
+    if (trace_file)
+        begin_trace_run(scenario_index);
+
+    TickTimes times = {
+        .move_sum_seconds = 0,
+        .move_max_seconds = 0,
+        .move_tick_count = 0,
+        .order_max_seconds = 0,
+        .slow_tick_count = 0,
+    };
+    run_ticks(&times);
+    end_rollout_run();
+
+    // In the trace, the squad results follow the frame list and close the run object.
     print_tick_times(scenario_index, &times);
     if (trace_file)
         fprintf(trace_file, "],\"squads\":[");
@@ -286,14 +347,14 @@ static void run_scenario(int scenario_index) {
 }
 
 
-// `is_switch_on` tells whether the value of a switch turns it on: any word but `off` does.
+// `is_switch_on` reads the value of an on/off option: anything other than "off" means on.
 static bool is_switch_on(const char *value) {
     return strcmp(value, "off") != 0;
 }
 
 
-// `find_name_index` returns the index of `value` among the `name_count` names of `names`, or
-// `fallback` when no name matches.
+// `find_name_index` returns the index of `value` in `names`, or `fallback` for an unknown
+// name. Callers pass the current setting as `fallback`, so a misspelled name keeps it.
 static int find_name_index(const char *value, const char *const *names, int name_count,
                            int fallback) {
     for (int name_index = 0; name_index < name_count; name_index++) {
@@ -304,8 +365,8 @@ static int find_name_index(const char *value, const char *const *names, int name
 }
 
 
-// `parse_variant` reads the value of the scenario variant `argument` into its global, and returns
-// false when `argument` names no variant. An unknown value keeps the variant unchanged.
+// `parse_variant` reads an option that changes the scenario setup or the tick length, and
+// returns false if `argument` is not such an option.
 static bool parse_variant(const char *argument, const char *value) {
     if (!strcmp(argument, "--faction"))
         scenario_faction = find_name_index(value, FACTION_NAME, FACTION_COUNT, scenario_faction);
@@ -329,42 +390,115 @@ static bool parse_variant(const char *argument, const char *value) {
 }
 
 
-// `parse_command_line` reads the command line into the switches, the scenario variants and
-// `command_line`. It returns false when the trace file cannot be opened. A word that names no
-// option or scenario is ignored, so a removed switch has no effect.
+// `parse_neural_option` reads an option for neural pathing or rollout recording, and returns
+// false if `argument` is not such an option. It sets `is_failed` when the weights file cannot
+// be read or the rollout file cannot be created.
+static bool parse_neural_option(const char *argument, const char *value, bool *is_failed) {
+    if (!strcmp(argument, "--neuralweights")) {
+        *is_failed = !load_neural_weights(value);
+        if (*is_failed)
+            fprintf(stderr, "cannot read neural weights %s\n", value);
+    } else if (!strcmp(argument, "--rollout")) {
+        *is_failed = !open_rollout_file(value);
+        if (*is_failed)
+            fprintf(stderr, "cannot write %s\n", value);
+    } else if (!strcmp(argument, "--neuralframes")) {
+        neural_decision_frames = atoi(value);
+    } else if (!strcmp(argument, "--neuralsample")) {
+        is_neural_sampling_on = is_switch_on(value);
+    } else if (!strcmp(argument, "--neuralteacher")) {
+        // Values other than "drive" and "label" turn the teacher off.
+        neural_teacher_mode = NEURAL_TEACHER_OFF;
+        if (!strcmp(value, "drive"))
+            neural_teacher_mode = NEURAL_TEACHER_DRIVES;
+        else if (!strcmp(value, "label"))
+            neural_teacher_mode = NEURAL_TEACHER_LABELS;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+
+// `parse_map_tool` reads `--find` or `--searchcheck` with its two `values`, the map name and
+// the try or search count, and returns false if `argument` is neither option.
+static bool parse_map_tool(const char *argument, char *const *values, CommandLine *command_line) {
+    if (!strcmp(argument, "--find")) {
+        command_line->find_map_name = values[0];
+        command_line->find_try_count = atoi(values[1]);
+        return true;
+    }
+    if (!strcmp(argument, "--searchcheck")) {
+        command_line->check_map_name = values[0];
+        command_line->check_search_count = atoi(values[1]);
+        return true;
+    }
+    return false;
+}
+
+
+// `select_avoid_mode` limits the runs to the avoidance mode named by `--avoid`. An unknown
+// mode name keeps all modes.
+static void select_avoid_mode(const char *mode_name, CommandLine *command_line) {
+    for (int mode = AVOID_ORIGINAL; mode <= AVOID_COORD; mode++) {
+        if (!strcmp(mode_name, MODE_NAME[mode])) {
+            command_line->first_mode = mode;
+            command_line->last_mode = mode;
+        }
+    }
+}
+
+
+// `select_scenario` limits the runs to the scenario named by `scenario_name`. An unknown name
+// leaves the selection unchanged.
+static void select_scenario(const char *scenario_name, CommandLine *command_line) {
+    for (int scenario_index = 0; scenario_index < SCENARIO_COUNT; scenario_index++) {
+        if (!strcmp(scenario_name, SCENARIO_NAME[scenario_index]))
+            command_line->only_scenario_index = scenario_index;
+    }
+}
+
+
+// `parse_command_line` fills `command_line` and sets the global options from the arguments.
+// It returns false when a file named by an option cannot be opened.
 static bool parse_command_line(int argc, char **argv, CommandLine *command_line) {
+    // On/off switches are matched first, then scenario variants and neural options. An
+    // argument that matches no option is taken as a scenario name. An option without its
+    // value is therefore ignored, like an unknown name.
     for (int argument_index = 1; argument_index < argc; argument_index++) {
-        // An option without its value at the end of the line is ignored.
         const char *argument = argv[argument_index];
         bool has_value = argument_index + 1 < argc;
         bool has_two_values = argument_index + 2 < argc;
         bool *on_off_value = find_on_off_switch(argument);
+        bool is_failed = false;
         if (on_off_value && has_value) {
             argument_index++;
             *on_off_value = is_switch_on(argv[argument_index]);
         } else if (has_value && parse_variant(argument, argv[argument_index + 1])) {
             argument_index++;
+        } else if (has_value && parse_neural_option(argument, argv[argument_index + 1],
+                                                    &is_failed)) {
+            argument_index++;
+            if (is_failed)
+                return false;
         } else if (!strcmp(argument, "--exe") && has_value) {
             argument_index++;
             command_line->exe_path = argv[argument_index];
         } else if (!strcmp(argument, "--maps") && has_value) {
             argument_index++;
             maps_dir = argv[argument_index];
-        } else if (!strcmp(argument, "--find") && has_two_values) {
-            command_line->find_map_name = argv[argument_index + 1];
-            command_line->find_try_count = atoi(argv[argument_index + 2]);
+        } else if (has_two_values && parse_map_tool(argument, &argv[argument_index + 1],
+                                                    command_line)) {
             argument_index += 2;
         } else if (!strcmp(argument, "--avoid") && has_value) {
             argument_index++;
-            for (int mode = AVOID_ORIGINAL; mode <= AVOID_COORD; mode++) {
-                if (!strcmp(argv[argument_index], MODE_NAME[mode])) {
-                    command_line->first_mode = mode;
-                    command_line->last_mode = mode;
-                }
-            }
+            select_avoid_mode(argv[argument_index], command_line);
         } else if (!strcmp(argument, "--seed") && has_value) {
             argument_index++;
             seed = (unsigned)atoi(argv[argument_index]);
+        } else if (!strcmp(argument, "--maxseconds") && has_value) {
+            argument_index++;
+            max_run_seconds = (float)atof(argv[argument_index]);
         } else if (!strcmp(argument, "--trace") && has_value) {
             argument_index++;
             trace_file = fopen(argv[argument_index], "w");
@@ -373,27 +507,22 @@ static bool parse_command_line(int argc, char **argv, CommandLine *command_line)
                 return false;
             }
         } else {
-            for (int scenario_index = 0; scenario_index < SCENARIO_COUNT; scenario_index++) {
-                if (!strcmp(argument, SCENARIO_NAME[scenario_index]))
-                    command_line->only_scenario_index = scenario_index;
-            }
+            select_scenario(argument, command_line);
         }
     }
     return true;
 }
 
 
-// `run_chosen_scenarios` runs the chosen scenario, or every scenario of `SCENARIO_RUN_ORDER`, each
-// in the modes from `first_mode` to `last_mode`, and writes the frame of the trace file around the
-// runs.
+// `run_chosen_scenarios` runs the named scenario, or all scenarios of the run order, once per
+// avoidance mode from `first_mode` to `last_mode`. It also opens and closes the trace JSON.
 static void run_chosen_scenarios(int only_scenario_index, int first_mode, int last_mode) {
     if (trace_file) {
-        float frame_seconds = get_trace_every_ticks() * TICK_SECONDS;
-        fprintf(trace_file, "{\"dt\":%g,\"frame_dt\":%g,\"runs\":[", TICK_SECONDS, frame_seconds);
+        float frame_seconds = get_trace_frame_ticks() * tick_seconds;
+        fprintf(trace_file, "{\"dt\":%g,\"frame_dt\":%g,\"runs\":[", tick_seconds, frame_seconds);
     }
     print_result_header();
 
-    // The runs in the trace are separated by commas.
     bool are_all_scenarios_chosen = only_scenario_index == ALL_SCENARIOS;
     int chosen_count = are_all_scenarios_chosen ? RUN_ORDER_COUNT : 1;
     int run_count = 0;
@@ -416,9 +545,8 @@ static void run_chosen_scenarios(int only_scenario_index, int first_mode, int la
 }
 
 
-// `main` runs the simulator. Without `--exe`, it maps gc.exe from the default folder of the GOG
-// edition, which has the same gc.exe as the Steam edition, and without `--avoid`, it runs every
-// mode.
+// `main` loads the game executable, then runs either one of the map tools or the scenarios.
+// The game is read from its default GOG install path unless `--exe` names another one.
 int main(int argc, char **argv) {
     CommandLine command_line = {
         .exe_path = "C:\\Program Files\\GOG Galaxy\\Games\\Ground Control\\gc.exe",
@@ -427,6 +555,8 @@ int main(int argc, char **argv) {
         .last_mode = AVOID_COORD,
         .find_map_name = NULL,
         .find_try_count = 0,
+        .check_map_name = NULL,
+        .check_search_count = 0,
     };
     if (!parse_command_line(argc, argv, &command_line))
         return EXIT_FAILURE;
@@ -434,12 +564,19 @@ int main(int argc, char **argv) {
     if (!gc_load(command_line.exe_path))
         return EXIT_FAILURE;
     allocate_lanes();
+
+    // `--find` lists random routes on a map; `--searchcheck` tests path searches on a map.
     if (command_line.find_map_name) {
         find_spots(command_line.find_map_name, command_line.find_try_count);
+        return EXIT_SUCCESS;
+    }
+    if (command_line.check_map_name) {
+        check_path_search(command_line.check_map_name, command_line.check_search_count);
         return EXIT_SUCCESS;
     }
 
     int only_scenario_index = command_line.only_scenario_index;
     run_chosen_scenarios(only_scenario_index, command_line.first_mode, command_line.last_mode);
+    close_rollout_file();
     return EXIT_SUCCESS;
 }

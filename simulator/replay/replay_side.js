@@ -5,7 +5,7 @@
 // replay_template.html loads it, and make_replay.py copies it into a script element of
 // the saved page, so that the page is one file.
 
-// The trace names the unit types after the unit files of the game, and the page shows these names.
+// The trace names the unit types after the game's unit files, and the page shows these names.
 const UNIT_TYPE_LABEL = {
   cc_mediumtank: "Medium tanks",
   cc_lighttank: "Light tanks",
@@ -84,14 +84,13 @@ function allowMissing(formatValue) {
   };
 }
 
-// `TABLE_ROWS` holds the rows of the comparison table. Each row has its label, the key of the
-// number of the squad in the trace, a function that shows the number, and a function that tells
-// whether the table marks the number as bad, in the contact color. `report_squad` in
-// simulator/src/metrics.c writes these keys and more, which the table leaves out. A negative number
-// means that there is no value, so `arrive` is -1 when the squad never arrived. The trace can
-// leave out `top_speed`. Stops per unit get two decimals and no dash for a negative value.
-// `top_speed` is the share of the travel time of the members at 95% of their top speed or more,
-// in percent.
+// `TABLE_ROWS` holds the rows of the comparison table. Each row has its label, the trace key of
+// the squad number, a function that shows the number, and a function that tells whether the
+// table marks the number as bad, in the contact color. `report_squad` in simulator/src/metrics.c
+// writes these keys and more, which the table leaves out. A negative number means that there is
+// no value, so `arrive` is -1 when the squad never arrived. The trace can leave out `top_speed`.
+// Stops per unit get two decimals and no dash for a negative value. `top_speed` is the percent of
+// the members' travel time that they spend at 95% of their top speed or more.
 // TODO: confirm why stops per unit are shown in a different way from the other numbers.
 const STOPS_PER_UNIT_LIMIT = 0.5; // The table marks this many stops per unit or more as bad.
 const SLOW_SECONDS_LIMIT = 2; // The table marks more slow time per unit than this as bad.

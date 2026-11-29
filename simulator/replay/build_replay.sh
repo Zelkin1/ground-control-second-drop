@@ -13,9 +13,9 @@
 # same variants, with the description of the scenario itself. The first pair is the worst
 # run, and the others are runs that still need work. Each scenario of `LINE_SCENARIOS` adds a tab
 # with its run at seed 0 in line formation (`--layout line`). make_replay.py, beside this script,
-# merges the traces. The page shows the scenarios as written, with the Crayven units. Each faction of
-# `EXTRA_FACTIONS` gets the same runs with `--faction`, merged into OUT_DIR/faction_NAME.json, which
-# the page loads from beside itself when its faction tab is selected.
+# merges the traces. The page shows the scenarios as written, with the Crayven units. Each faction
+# of `EXTRA_FACTIONS` gets the same runs with `--faction`, merged into OUT_DIR/faction_NAME.json,
+# which the page loads from beside itself when its faction tab is selected.
 #
 # Usage: bash simulator/replay/build_replay.sh OUT_DIR SEED SCENARIO [SEED SCENARIO]...
 # Set PYTHON to the Python that runs make_replay.py. It is `python` by default. The script runs
@@ -26,14 +26,16 @@ OUT_DIR=$1
 shift
 PYTHON=${PYTHON:-python}
 SIM=build/sim.exe
-NEW_FEATURE_SWITCHES=() # "new" adds these.
+# "new" adds these switches.
+NEW_FEATURE_SWITCHES=()
 BASE_GAME_SWITCHES=(--fullsearch off) # "original" adds these, to show the base game.
 LINE_SCENARIOS=(headon) # Each gets a tab in line formation.
 EXTRA_FACTIONS=(order phoenix) # Each gets a data file with the same runs for its faction tab.
 # The page and the data files leave out these scenarios, separated by commas: with them, the page
 # would pass the 16 MB limit of one published file.
-LEFT_OUT_SCENARIOS=closequarters,boarding,marineorders,parkedend
+LEFT_OUT_SCENARIOS=closequarters,boarding,marineorders
 NEW_MODE=new # The "new" variant shows under this mode.
+TRACE_ARGUMENT_COUNT=4 # Each trace in the merge list comes with its path, suffix, note and mode.
 
 # `write_run_traces PREFIX SUFFIX ARGUMENT...` writes the traces of one run in every variant, with
 # the simulator arguments ARGUMENT, to files that start with PREFIX. It lists them for the merge,
@@ -69,7 +71,7 @@ write_faction_traces() {
     shift
     extra_arguments=()
     write_run_traces "${prefix}t" "" "$@"
-    extra_arguments=("${extra_arguments[@]:4}")
+    extra_arguments=("${extra_arguments[@]:TRACE_ARGUMENT_COUNT}")
     local pair_index=0
     for ((pair_start = 0; pair_start < ${#PAIRS[@]}; pair_start += 2)); do
         local seed=${PAIRS[pair_start]}

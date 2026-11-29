@@ -6,11 +6,11 @@ HANDOVER.md
 .claude/
 
 # Third-party tools: llvm-mingw, Ghidra, JDK, Doxygen, Graphviz, PyGhidra (see Environment in NOTES.md).
-toolchain/
+tools/toolchain/
 
-# The capstone Python package: pip install --target tools/pylib capstone==5.0.9
-tools/pylib/
+# The capstone Python package: pip install --target tools/decompilation/pylib capstone==5.0.9
+tools/decompilation/pylib/
 
-# Ghidra decompilation of the copyrighted gc.exe; decompilation/tools/ghidra_decompile.py makes it
+# Ghidra decompilation of the copyrighted gc.exe; tools/decompilation/ghidra_decompile.py makes it
 # again.
 decompilation/gc_decompiled.c

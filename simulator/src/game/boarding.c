@@ -1,41 +1,57 @@
-// Rebuilt boarding of an APC (docs/PATHFINDING.md). A unit whose mover has a target unit drives
-// straight at it, as `Mover::Update` (0x50eec0) does while the line to the target is clear, and
-// *Tick* (0x50f634) puts it inside the target once it comes within `BOARDING_RADII` radii of the
-// target. The simulator models open ground only: a chasing unit never searches a path. A unit
-// inside an APC rides at the APC position; the movement, the avoidance, the physics and the
-// metrics of the other units leave it out, as the mod leaves out units inside an APC.
+// boarding.c moves units that board another unit, the carrier (`target_unit_index`): such a unit
+// chases its carrier, boards it when close, and then rides inside it.
+
 #include "sim.h"
 
-#define BOARDING_RADII 2.0f                    // a unit boards within this many APC radii
+#define BOARDING_RADII 2.0f        // center distance for boarding, in carrier radii
 
 
-// `is_chasing` tells whether a unit drives to its target unit and is not inside it yet.
+// is_chasing tells whether `unit` has a carrier and has not boarded it yet.
 bool is_chasing(const Unit *unit) {
     return unit->target_unit_index != NO_TARGET_UNIT && !unit->is_carried;
 }
 
 
-// `board_if_close` puts a chasing unit inside its target APC once their centers are within
-// `BOARDING_RADII` radii of the APC.
-void board_if_close(Unit *unit) {
-    const Unit *carrier = &units[unit->target_unit_index];
-    float boarding_distance = BOARDING_RADII * carrier->unit_type->radius;
-    float d_squared = length_squared(sub(carrier->position, unit->position));
-    if (d_squared <= boarding_distance * boarding_distance)
-        unit->is_carried = true;
+// board_squad_mates puts the members of the `boarded` unit's squad that chase the same carrier
+// into it as well.
+static void board_squad_mates(const Unit *boarded) {
+    const Squad *squad = &squads[boarded->squad_index];
+    int end_index = squad->first_unit_index + squad->unit_count;
+    for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
+        Unit *mate = &units[unit_index];
+        if (is_chasing(mate) && mate->target_unit_index == boarded->target_unit_index)
+            mate->is_carried = true;
+    }
 }
 
 
-// `aim_at_target` makes the position of the target unit the only waypoint of a chasing unit.
-// A standing unit starts with a turn on the spot, as after an order.
-void aim_at_target(Unit *unit) {
+// board_if_close puts `unit` into its carrier when it is within `BOARDING_RADII` carrier radii.
+// With `--squadboarding`, the other members chasing the same carrier board with it.
+void board_if_close(Unit *unit) {
+    const Unit *carrier = &units[unit->target_unit_index];
+    float boarding_distance = BOARDING_RADII * carrier->unit_type->radius;
+    float distance_squared = length_squared(sub(carrier->position, unit->position));
+    if (distance_squared > boarding_distance * boarding_distance)
+        return;
+    unit->is_carried = true;
+    if (is_squad_boarding_on)
+        board_squad_mates(unit);
+}
+
+
+// aim_at_carrier sets the waypoint of a chasing unit to the current carrier position, each tick,
+// because the carrier can move.
+void aim_at_carrier(Unit *unit) {
+    // A stopped unit starts again by turning toward the carrier before it accelerates.
     if (unit->is_stopped) {
         unit->is_stopped = false;
         unit->is_reorienting = true;
     }
 
-    // The waypoint does not count as the last one, so the unit does not brake toward the moving
-    // target (TODO: confirm how the game brakes toward a target).
+    // Queued waypoints are dropped, and the carrier counts as a middle waypoint, not as the route
+    // end. The game reduces the throttle only near the last waypoint, the final parking spot.
+    // `reach_mid` is 1 m, because the game's `Mover::SetReachMid` (0x50ee40) ignores its argument.
+    // TODO: confirm the effect on the unit's speed near the carrier.
     unit->waypoint = units[unit->target_unit_index].position;
     unit->waypoint_count = 0;
     unit->is_last_waypoint = false;
@@ -43,7 +59,7 @@ void aim_at_target(Unit *unit) {
 }
 
 
-// `ride_in_carrier` keeps a carried unit at the position and heading of its APC, standing.
+// ride_in_carrier keeps a boarded unit at the position and heading of its carrier, stopped.
 void ride_in_carrier(Unit *unit) {
     const Unit *carrier = &units[unit->target_unit_index];
     unit->position = carrier->position;

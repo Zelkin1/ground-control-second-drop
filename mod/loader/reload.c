@@ -1,29 +1,22 @@
-// Loading of the core DLL, gcmod_core.dll, from the game folder. Windows keeps a loaded DLL file
-// open, so the loader runs a copy of it from the temporary folder, and the file in the game folder
-// can be replaced while the game runs. Windows signals `folder_change` when a file of the game
-// folder changes, and `update_core` then reloads the core at the first frame at which the new
-// file is complete:
-//
-//   old core stops its squads -> remove its hooks -> unload -> destroy its heap -> copy -> load
-//   -> start new core (installs its hooks)
-//
-// A new core starts with no squad in formation following, its switches read again from
-// gcmod.ini, and the clearance fields of the current map. All this runs between two game frames
-// on the thread of the game, so no hook is inside the core while it changes. The core installs
-// its own hooks through `CoreHost`, and the loader removes them before the unload, since a hook
-// left in place would jump into the freed DLL.
+// Loading the core (gcmod_core.dll) and loading it again whenever its file changes, while the
+// game runs. The loader runs a copy of the file in the temporary folder; the original file then
+// stays unlocked, and a new build can replace it. Before each reload, the loader stops the old
+// core, removes its hooks, and frees its memory.
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
 
 #include "mod.h"
 
-#define CORE_FILE_NAME "gcmod_core.dll"                 // core file in the game folder
-#define LOADED_CORE_FILE_NAME "gcmod_core_loaded.dll"   // its copy in the temporary folder
-#define MAX_MAP_NAME_LENGTH 64
-#define MAX_CORE_HOOKS 32                               // most hooks that one core installs
+#define CORE_FILE_NAME "gcmod_core.dll"                // In the game folder.
+#define LOADED_CORE_FILE_NAME "gcmod_core_loaded.dll"  // The copy in the temporary folder.
+#define MAP_NAME_BYTES 64                              // Longer map names are cut.
 
-// A hook that the core installed, with what `remove_hook` needs to undo it.
+// The most hooks that one core may install; `install_core_hook()` refuses and logs any hook
+// beyond it. With every feature on, the core installs 35 hooks; the limit leaves room for more.
+#define MAX_CORE_HOOKS 64
+
+// A hook that the core installed, with what `remove_hook()` needs to restore the game code.
 typedef struct {
     uintptr_t address;
     void *trampoline;
@@ -34,23 +27,31 @@ static char core_path[MAX_PATH];
 static char loaded_core_path[MAX_PATH];
 static CoreHost core_host;
 static HMODULE core_module;
-static const CoreApi *core;
-static int load_count;
-static char map_name[MAX_MAP_NAME_LENGTH];
-static CoreHook core_hooks[MAX_CORE_HOOKS];     // hooks of the loaded core
+static const CoreApi *core;  // NULL while no core is loaded.
+static int load_count;       // Number of core loads, written to the log.
+
+// The last map that the game loaded, passed to each newly loaded core. Empty before the first
+// map.
+static char map_name[MAP_NAME_BYTES];
+
+// The hooks of the loaded core, in installation order, in the first `core_hook_count` entries.
+static CoreHook core_hooks[MAX_CORE_HOOKS];
 static int core_hook_count;
 
-// Change notification of the game folder, and whether a change since the last load could be a
-// new core file. The log of the mod is in the same folder, so most changes are log lines.
-static HANDLE folder_change = INVALID_HANDLE_VALUE;
+// Notification handle for file writes, creations, and renames in the game folder, or
+// `INVALID_HANDLE_VALUE` when the folder is not watched. `is_change_pending` starts true;
+// otherwise, the first core load would wait for a change in the folder.
+static HANDLE folder_change_notification = INVALID_HANDLE_VALUE;
 static bool is_change_pending = true;
 
-// Write time of the last core file that `load_core` tried; that file is not tried again.
+// The write time of the core file that the loader last tried to load, whether the load worked
+// or not. The same file is not loaded twice.
 static FILETIME tried_write_time;
 static bool has_tried_write_time;
 
 
-// `install_core_hook` installs a hook for the core and records it for `remove_core_hooks`.
+// `install_core_hook` installs a hook for the core, like `install_hook()`, and records it.
+// `remove_core_hooks()` can then remove it before the core is unloaded.
 static void *install_core_hook(uintptr_t address, int stolen_length, const void *hook) {
     if (core_hook_count == MAX_CORE_HOOKS) {
         write_log("core hook at 0x%x refused: the core already has %d hooks", (unsigned)address,
@@ -60,6 +61,8 @@ static void *install_core_hook(uintptr_t address, int stolen_length, const void 
     void *trampoline = install_hook(address, stolen_length, hook);
     if (!trampoline)
         return NULL;
+
+    // Record the hook for `remove_core_hooks()`.
     core_hooks[core_hook_count] = (CoreHook){
         .address = address,
         .trampoline = trampoline,
@@ -70,8 +73,8 @@ static void *install_core_hook(uintptr_t address, int stolen_length, const void 
 }
 
 
-// `remove_core_hooks` removes every hook that the core installed. A hook that cannot be removed
-// would jump into the core after the unload, so its address goes to the log.
+// `remove_core_hooks` puts back the game code under each core hook and frees the trampolines.
+// A hook left in place would jump into the core after it is freed.
 static void remove_core_hooks(void) {
     for (int hook_index = 0; hook_index < core_hook_count; hook_index++) {
         const CoreHook *hook = &core_hooks[hook_index];
@@ -82,9 +85,12 @@ static void remove_core_hooks(void) {
 }
 
 
-// `start_core_loader` sets the paths and the services that the core gets.
+// `start_core_loader` sets up the paths of the core file and its copy, the services given to
+// the core, and the watch on the game folder. It loads no core; `update_core()` does.
 void start_core_loader(void) {
     snprintf(core_path, sizeof core_path, "%s%s", get_game_folder_path(), CORE_FILE_NAME);
+
+    // Without a temporary folder, the copy goes into the current folder.
     char temporary_folder[MAX_PATH];
     DWORD folder_length = GetTempPathA(MAX_PATH, temporary_folder);
     if (folder_length == 0 || folder_length >= MAX_PATH)
@@ -97,29 +103,34 @@ void start_core_loader(void) {
         .install_hook = install_core_hook,
     };
 
-    // A new core file comes as a write into the old file, or as a new file of that name.
+    // Watch writes and file creations or renames, but not subfolders. Without a watch, the core
+    // still loads once, at the first `update_core()` call.
     DWORD change_filter = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME;
-    folder_change = FindFirstChangeNotificationA(get_game_folder_path(), FALSE, change_filter);
-    if (folder_change == INVALID_HANDLE_VALUE)
+    folder_change_notification = FindFirstChangeNotificationA(get_game_folder_path(), FALSE,
+                                                              change_filter);
+    if (folder_change_notification == INVALID_HANDLE_VALUE)
         write_log("no change notification for the game folder (error %lu): no core reloads",
                   GetLastError());
 }
 
 
-// `get_core` returns the entry points of the loaded core.
+// `get_core` returns the functions of the loaded core, or NULL when no core is loaded. The
+// game hooks then run only the game code.
 const CoreApi *get_core(void) {
     return core;
 }
 
 
-// `remember_map_name` copies the map name for later loads of the core.
+// `remember_map_name` stores the name of the map that the game loaded. `load_core()` passes it
+// to each new core; otherwise, a core loaded during a mission would not know the map.
 void remember_map_name(const char *name) {
     snprintf(map_name, sizeof map_name, "%s", name);
 }
 
 
-// `read_write_time` reads the last write time of the core file without opening it. It returns
-// false when the file does not exist.
+// `read_write_time` reads the last write time of the core file without opening it. Most folder
+// changes are log lines; opening the file at each one could block a copy into it that starts
+// at that moment. Returns false when the file is missing or cannot be read.
 static bool read_write_time(FILETIME *write_time) {
     WIN32_FILE_ATTRIBUTE_DATA attributes;
     if (!GetFileAttributesExA(core_path, GetFileExInfoStandard, &attributes))
@@ -129,9 +140,12 @@ static bool read_write_time(FILETIME *write_time) {
 }
 
 
-// `read_complete_write_time` reads the last write time of the core file once no other program
-// has it open, so a copy into it is complete. It returns false while the file is missing or open.
+// `read_complete_write_time` reads the last write time of the core file only when no other
+// program has the file open. Returns false while a build or copy could still be writing the
+// file; loading it then could load a partly written DLL.
 static bool read_complete_write_time(FILETIME *write_time) {
+    // A share mode of 0 asks for sole access, which fails while another program has the file
+    // open.
     HANDLE file = CreateFileA(core_path, GENERIC_READ, 0, NULL, OPEN_EXISTING,
                               FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE)
@@ -142,17 +156,21 @@ static bool read_complete_write_time(FILETIME *write_time) {
 }
 
 
-// `is_tried_write_time` tells whether `write_time` is that of the core file tried last.
+// `is_tried_write_time` tells whether `write_time` matches the core file that the loader last
+// tried to load.
 static bool is_tried_write_time(const FILETIME *write_time) {
     return has_tried_write_time && CompareFileTime(write_time, &tried_write_time) == 0;
 }
 
 
-// `unload_core` stops the core, removes its hooks, unloads it and frees all its memory. The heap
-// goes last, because the C runtime of the core can still free memory while it unloads.
+// `unload_core` stops the loaded core, removes its hooks, unloads its DLL, and destroys its
+// heap. Destroying the heap frees all the core's memory, including blocks the core never freed.
 static void unload_core(void) {
     if (!core)
         return;
+
+    // Get the heap first; after `FreeLibrary()`, the core's functions are gone. The heap is
+    // destroyed last, since the core's C runtime can still free memory while the DLL unloads.
     HANDLE heap = core->get_core_heap();
     core->stop_core();
     remove_core_hooks();
@@ -165,9 +183,10 @@ static void unload_core(void) {
 }
 
 
-// `load_core` copies the core file, loads the copy and starts it. A core loaded during a mission
-// also gets the map name, as at a map load. On failure, the game moves every unit itself.
+// `load_core` copies the core file to the temporary folder, loads the copy, and starts the
+// core. On failure, it logs why and leaves no core loaded.
 static void load_core(void) {
+    // Overwriting the copy works because `unload_core()` has already released it.
     if (!CopyFileA(core_path, loaded_core_path, FALSE)) {
         write_log("cannot copy %s to %s (error %lu)", core_path, loaded_core_path, GetLastError());
         return;
@@ -177,6 +196,7 @@ static void load_core(void) {
         write_log("cannot load %s (error %lu)", loaded_core_path, GetLastError());
         return;
     }
+
     StartCoreFunction start_core = (StartCoreFunction)GetProcAddress(core_module,
                                                                      CORE_START_EXPORT);
     if (!start_core) {
@@ -188,26 +208,29 @@ static void load_core(void) {
     load_count++;
     write_log("core load %d", load_count);
     core = start_core(&core_host);
+
+    // A core loaded during a mission learns the current map here, not at the next map load.
     if (map_name[0])
         core->note_map_loaded(map_name);
 }
 
 
-// `update_core` looks at the core file after a change in the game folder. While a new file is
-// still open in another program, it looks again at each frame. A file that failed to load is not
-// tried again until it changes.
+// `update_core` loads the core again when its file has changed and is completely written. The
+// game hooks call it each frame. It must run on the thread that runs the core's hooks; on
+// another thread, the core could be unloaded while one of its functions runs.
 void update_core(void) {
-    bool has_folder_changed = folder_change != INVALID_HANDLE_VALUE &&
-                              WaitForSingleObject(folder_change, 0) == WAIT_OBJECT_0;
+    // Read the folder notification and ask for the next one.
+    bool has_folder_changed = folder_change_notification != INVALID_HANDLE_VALUE &&
+                              WaitForSingleObject(folder_change_notification, 0) == WAIT_OBJECT_0;
     if (has_folder_changed) {
-        FindNextChangeNotification(folder_change);
+        FindNextChangeNotification(folder_change_notification);
         is_change_pending = true;
     }
     if (!is_change_pending)
         return;
 
-    // The open for the complete check comes only after a new write time, so that a look caused
-    // by a log line could never block a copy that starts at that moment.
+    // Clear the pending change when the file is missing or was already tried. While another
+    // program still has the file open, the change stays pending for the next frame.
     FILETIME write_time;
     if (!read_write_time(&write_time) || is_tried_write_time(&write_time)) {
         is_change_pending = false;
@@ -216,6 +239,10 @@ void update_core(void) {
     if (!read_complete_write_time(&write_time))
         return;
     is_change_pending = false;
+
+    // Check the write time read from the open file too. TODO: confirm when this check matters.
+    // The time is recorded before the load; otherwise, a file that fails to load would be
+    // tried again at each change in the game folder, such as a log write.
     if (is_tried_write_time(&write_time))
         return;
     tried_write_time = write_time;

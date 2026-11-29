@@ -1,54 +1,41 @@
-// Hooks on eight game functions (docs/PATHFINDING.md). They hand game objects to the core of the mod
-// (core_api.h) while one is loaded, and without a core the game runs as before:
-// - `Squad::Update` 0x504950 runs once per squad and frame, for player and computer squads;
-//   the bridge learns from it which squads exist.
-// - `Mover::SetMove` 0x50e7e0 gives each member the route of its squad at a move order; the
-//   bridge copies the route for the formation set-up.
-// - *Tick* 0x50e5b0 moves one unit per frame; the bridge moves the members of squads in
-//   formation following, and the original moves every other unit.
-// - `PathFinder::LoadGrid` 0x4e8200 loads the grid of a map; the bridge then selects its
-//   clearance fields.
-// - `Squad::~Squad` 0x504510 runs when the game destroys a squad (the destructor of computer
-//   squads, 0x502950, calls it too); the bridge drops the squad at once, so it never reads a
-//   destroyed squad.
-// - `CD3duContext::UpdateFrame` 0x4085c4 shows each finished frame (Flip or Blt); before it, the
-//   hook loads or reloads the core (reload.c), and the core writes whether the mod is on
-//   (overlay.c). It is a COM method of the D3DX utility library linked into gc.exe (stdcall, the
-//   context first); its vtable entry is at 0x60f294.
-// - `Ingameinterface::CalculateSquadFormationPoints` 0x4b1020 lays out one position per selected
-//   squad for a move order of the player; the core may hand these positions out again
-//   (group_order.c) before the preview shows them and the order uses them.
-// - The constructor of the D3DX renderer 0x431cd0 (thiscall: window, windowed flag, D3DX device
-//   index) runs in WinMain before the game creates its first screen; without a core, the hook
-//   loads it there, so that the core can choose the size and mode of that first screen.
-// Hooks added later live in the core, which installs them through `CoreHost` (core_api.h), so they
-// change with a core reload.
-// The stolen lengths end on instruction boundaries (decompilation/tools/gcdis.py func):
-// `Squad::Update` push, push, mov, xor (6 bytes); *Tick*, `SetMove`, `Squad::~Squad` and
-// `CalculateSquadFormationPoints` push -1, push imm32 (7 bytes); `LoadGrid` mov eax, fs:[0]
-// (6 bytes); `UpdateFrame` mov eax, imm32 (5 bytes); the renderer constructor mov eax,
-// [esp + 8], push esi (5 bytes). None of them is a relative jump or call.
+// Game hooks of the loader DLL. They stay in place for the whole game session and forward each
+// event to the reloadable core through `CoreApi`. Without a loaded core, the game code runs as
+// in the base game.
 #include <windows.h>
+#include <string.h>
 
 #include "mod.h"
 
+// Calling conventions of the game functions (32-bit MSVC code): `thiscall` passes the object in
+// `ecx`, and both conventions let the called function remove its arguments from the stack.
 #define THISCALL __attribute__((thiscall))
 #define STDCALL __attribute__((stdcall))
 
+// Game function addresses in gc.exe, found by reverse engineering (see docs/game/loader.md).
+// Each stolen byte count is the length of the whole instructions at the function start that the
+// 5-byte jump overwrites, read from the disassembly; a wrong count would cut an instruction.
+// `Squad::Update`, once per squad per game tick.
 #define SQUAD_UPDATE_ADDRESS 0x504950
 #define SQUAD_UPDATE_STOLEN_BYTES 6
+// Mover tick (slot 0 of the mover vtable 0x613498), once per unit per game tick.
 #define MOVER_TICK_ADDRESS 0x50e5b0
 #define MOVER_TICK_STOLEN_BYTES 7
+// `Mover::SetMove`, which gives a unit its route after a move order.
 #define SET_MOVE_ADDRESS 0x50e7e0
 #define SET_MOVE_STOLEN_BYTES 7
+// `PathFinder::LoadGrid`, which reads the terrain grid of the map once per mission.
 #define LOAD_GRID_ADDRESS 0x4e8200
 #define LOAD_GRID_STOLEN_BYTES 6
+// `CD3duContext::UpdateFrame`, once per shown frame, before the picture goes to the screen.
 #define UPDATE_FRAME_ADDRESS 0x4085c4
 #define UPDATE_FRAME_STOLEN_BYTES 5
+// `Squad::~Squad`, also called by the destructor of computer squads.
 #define SQUAD_DESTRUCTOR_ADDRESS 0x504510
 #define SQUAD_DESTRUCTOR_STOLEN_BYTES 7
+// `Ingameinterface::CalculateSquadFormationPoints`, which places the squads of a group order.
 #define GROUP_POSITIONS_ADDRESS 0x4b1020
 #define GROUP_POSITIONS_STOLEN_BYTES 7
+// Constructor of the D3DX renderer, which runs before the first screen is shown.
 #define CREATE_RENDERER_ADDRESS 0x431cd0
 #define CREATE_RENDERER_STOLEN_BYTES 5
 
@@ -63,6 +50,7 @@ typedef void(THISCALL *GroupPositionsFunction)(void *game_interface);
 typedef void *(THISCALL *CreateRendererFunction)(void *renderer, HWND window, int is_windowed,
                                                  int device_index);
 
+// Trampolines that run the original game functions (see `install_hook()`).
 static SquadUpdateFunction original_squad_update;
 static MoverTickFunction original_mover_tick;
 static SetMoveFunction original_set_move;
@@ -72,13 +60,13 @@ static SquadDestructorFunction original_squad_destructor;
 static GroupPositionsFunction original_group_positions;
 static CreateRendererFunction original_create_renderer;
 
-// Thread of the frame hook, and whether the squad hook compared its own thread with it.
+// Thread of the last shown frame, compared once with the thread of the squad updates.
 static DWORD frame_thread_id;
 static bool is_thread_checked;
 
 
-// `hook_update_frame` updates the core between two frames, lets it write the state of the mod,
-// and then shows the frame with the original.
+// `hook_update_frame` loads a new core file between frames, where no core code is running, then
+// lets the core draw on the frame before the game shows it.
 static int STDCALL hook_update_frame(void *context, uint32_t flags) {
     frame_thread_id = GetCurrentThreadId();
     update_core();
@@ -89,18 +77,20 @@ static int STDCALL hook_update_frame(void *context, uint32_t flags) {
 }
 
 
-// `hook_create_renderer` loads the core before the game builds a D3DX renderer, unless one is
-// loaded. A reload here could unload a core whose code is on the stack (the game also builds a
-// renderer inside 0x403f20, which the core hooks), so reloads stay at the frame hook.
+// `hook_create_renderer` loads the core before the first renderer exists. The core hooks are
+// then in place before the first screen is shown.
 static void *THISCALL hook_create_renderer(void *renderer, HWND window, int is_windowed,
                                            int device_index) {
+    // Only a first load, never a reload: when the game changes the video device, it builds
+    // renderers while core code is on the stack, and a reload would unload that code.
     if (!get_core())
         update_core();
     return original_create_renderer(renderer, window, is_windowed, device_index);
 }
 
 
-// `hook_squad_destructor` makes the core forget the squad before the game destroys it.
+// `hook_squad_destructor` lets the core forget the squad before the game frees it. Otherwise,
+// the core could read the destroyed squad during one more frame.
 static void THISCALL hook_squad_destructor(void *squad) {
     const CoreApi *core = get_core();
     if (core)
@@ -109,8 +99,9 @@ static void THISCALL hook_squad_destructor(void *squad) {
 }
 
 
-// `check_game_thread` logs once whether the game updates squads on the thread of the frame hook.
-// On another thread, a reload of the core could unload it while a hook runs inside it.
+// `check_game_thread` logs once whether squads update on the thread that shows the frames.
+// Reloads run on the frame thread; a squad update on another thread could then run core code
+// while that code is unloaded.
 static void check_game_thread(void) {
     if (is_thread_checked || !frame_thread_id)
         return;
@@ -124,7 +115,7 @@ static void check_game_thread(void) {
 }
 
 
-// `hook_squad_update` records the squad, then runs the original update.
+// `hook_squad_update` reports each squad update to the core, before the game updates the squad.
 static int THISCALL hook_squad_update(void *squad) {
     check_game_thread();
     const CoreApi *core = get_core();
@@ -134,7 +125,8 @@ static int THISCALL hook_squad_update(void *squad) {
 }
 
 
-// `hook_mover_tick` lets the core move formation members, and the original move the others.
+// `hook_mover_tick` lets the core move the units that follow a mod formation, and runs the game
+// tick for all other units.
 static void THISCALL hook_mover_tick(void *mover) {
     const CoreApi *core = get_core();
     bool is_moved_by_core = core && core->tick_formation_mover(mover);
@@ -143,8 +135,8 @@ static void THISCALL hook_mover_tick(void *mover) {
 }
 
 
-// `hook_set_move` runs the original, which sets up the waypoints of the member, and then hands
-// the route to the core. Every member of the squad gets the same route.
+// `hook_set_move` passes the route of a new move order to the core. The game function runs
+// first and keeps its own bookkeeping of the unit.
 static void THISCALL hook_set_move(void *mover, const void *route_list, float facing_x,
                                    float facing_y, void *squad) {
     original_set_move(mover, route_list, facing_x, facing_y, squad);
@@ -154,9 +146,11 @@ static void THISCALL hook_set_move(void *mover, const void *route_list, float fa
 }
 
 
-// `hook_load_grid` loads the grid with the original, then passes the map name on.
+// `hook_load_grid` reports a new map to the core once the game has read its terrain grid.
 static int THISCALL hook_load_grid(void *pathfinder, const char *map_name) {
     int result = original_load_grid(pathfinder, map_name);
+
+    // A core loaded later during the mission gets the map name from the loader.
     remember_map_name(map_name);
     const CoreApi *core = get_core();
     if (core)
@@ -165,8 +159,8 @@ static int THISCALL hook_load_grid(void *pathfinder, const char *map_name) {
 }
 
 
-// `hook_group_positions` lays out the positions with the original, then lets the core hand them
-// out again.
+// `hook_group_positions` lets the core rewrite, in place, the squad positions that the game has
+// computed for a group order.
 static void THISCALL hook_group_positions(void *game_interface) {
     original_group_positions(game_interface);
     const CoreApi *core = get_core();
@@ -175,56 +169,93 @@ static void THISCALL hook_group_positions(void *game_interface) {
 }
 
 
-// `install_game_hooks` installs the hooks in turn and logs the first one that fails.
+// One loader hook: game function address, stolen byte count, hook function, address of the
+// variable that receives the trampoline, and the function name for the log.
+typedef struct {
+    uintptr_t address;
+    int stolen_length;
+    const void *hook;
+    void *original;
+    const char *name;
+} GameHook;
+
+
+// `install_game_hooks` installs the loader hooks once, when the DLL loads. It stops at the first
+// failure and returns false; the hooks installed before it stay in place.
 bool install_game_hooks(void) {
-    original_load_grid = install_hook(LOAD_GRID_ADDRESS, LOAD_GRID_STOLEN_BYTES,
-                                      (const void *)hook_load_grid);
-    if (!original_load_grid) {
-        write_log("hook LoadGrid failed");
-        return false;
-    }
-    original_set_move = install_hook(SET_MOVE_ADDRESS, SET_MOVE_STOLEN_BYTES,
-                                     (const void *)hook_set_move);
-    if (!original_set_move) {
-        write_log("hook SetMove failed");
-        return false;
-    }
-    original_squad_update = install_hook(SQUAD_UPDATE_ADDRESS, SQUAD_UPDATE_STOLEN_BYTES,
-                                         (const void *)hook_squad_update);
-    if (!original_squad_update) {
-        write_log("hook Squad::Update failed");
-        return false;
-    }
-    original_squad_destructor = install_hook(SQUAD_DESTRUCTOR_ADDRESS,
-                                             SQUAD_DESTRUCTOR_STOLEN_BYTES,
-                                             (const void *)hook_squad_destructor);
-    if (!original_squad_destructor) {
-        write_log("hook Squad destructor failed");
-        return false;
-    }
-    original_update_frame = install_hook(UPDATE_FRAME_ADDRESS, UPDATE_FRAME_STOLEN_BYTES,
-                                         (const void *)hook_update_frame);
-    if (!original_update_frame) {
-        write_log("hook UpdateFrame failed");
-        return false;
-    }
-    original_group_positions = install_hook(GROUP_POSITIONS_ADDRESS, GROUP_POSITIONS_STOLEN_BYTES,
-                                            (const void *)hook_group_positions);
-    if (!original_group_positions) {
-        write_log("hook CalculateSquadFormationPoints failed");
-        return false;
-    }
-    original_mover_tick = install_hook(MOVER_TICK_ADDRESS, MOVER_TICK_STOLEN_BYTES,
-                                       (const void *)hook_mover_tick);
-    if (!original_mover_tick) {
-        write_log("hook Tick failed");
-        return false;
-    }
-    original_create_renderer = install_hook(CREATE_RENDERER_ADDRESS, CREATE_RENDERER_STOLEN_BYTES,
-                                            (const void *)hook_create_renderer);
-    if (!original_create_renderer) {
-        write_log("hook of the renderer constructor failed");
-        return false;
+    // Map loading, move orders, squad updates and destruction, shown frames (which also drive
+    // the core reloads), group order positions, unit movement, and the first core load.
+    const GameHook hooks[] = {
+        {
+            .address = LOAD_GRID_ADDRESS,
+            .stolen_length = LOAD_GRID_STOLEN_BYTES,
+            .hook = (const void *)hook_load_grid,
+            .original = &original_load_grid,
+            .name = "LoadGrid",
+        },
+        {
+            .address = SET_MOVE_ADDRESS,
+            .stolen_length = SET_MOVE_STOLEN_BYTES,
+            .hook = (const void *)hook_set_move,
+            .original = &original_set_move,
+            .name = "SetMove",
+        },
+        {
+            .address = SQUAD_UPDATE_ADDRESS,
+            .stolen_length = SQUAD_UPDATE_STOLEN_BYTES,
+            .hook = (const void *)hook_squad_update,
+            .original = &original_squad_update,
+            .name = "Squad::Update",
+        },
+        {
+            .address = SQUAD_DESTRUCTOR_ADDRESS,
+            .stolen_length = SQUAD_DESTRUCTOR_STOLEN_BYTES,
+            .hook = (const void *)hook_squad_destructor,
+            .original = &original_squad_destructor,
+            .name = "Squad destructor",
+        },
+        {
+            .address = UPDATE_FRAME_ADDRESS,
+            .stolen_length = UPDATE_FRAME_STOLEN_BYTES,
+            .hook = (const void *)hook_update_frame,
+            .original = &original_update_frame,
+            .name = "UpdateFrame",
+        },
+        {
+            .address = GROUP_POSITIONS_ADDRESS,
+            .stolen_length = GROUP_POSITIONS_STOLEN_BYTES,
+            .hook = (const void *)hook_group_positions,
+            .original = &original_group_positions,
+            .name = "CalculateSquadFormationPoints",
+        },
+        {
+            .address = MOVER_TICK_ADDRESS,
+            .stolen_length = MOVER_TICK_STOLEN_BYTES,
+            .hook = (const void *)hook_mover_tick,
+            .original = &original_mover_tick,
+            .name = "Tick",
+        },
+        {
+            .address = CREATE_RENDERER_ADDRESS,
+            .stolen_length = CREATE_RENDERER_STOLEN_BYTES,
+            .hook = (const void *)hook_create_renderer,
+            .original = &original_create_renderer,
+            .name = "renderer constructor",
+        },
+    };
+
+    // The trampoline variables have different function pointer types. `memcpy` writes each one
+    // through the untyped `original` address.
+    int hook_count = sizeof hooks / sizeof hooks[0];
+    for (int hook_index = 0; hook_index < hook_count; hook_index++) {
+        const GameHook *game_hook = &hooks[hook_index];
+        void *trampoline = install_hook(game_hook->address, game_hook->stolen_length,
+                                        game_hook->hook);
+        if (!trampoline) {
+            write_log("hook %s failed", game_hook->name);
+            return false;
+        }
+        memcpy(game_hook->original, &trampoline, sizeof trampoline);
     }
     write_log("hooks installed");
     return true;
