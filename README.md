@@ -82,7 +82,7 @@ A called dropship brings back the lost members of nearby squads.
 
 **Setting:** `dropship_heal`
 
-A called dropship heals nearby units. VABs no longer heal.
+A called dropship heals nearby units. APCs no longer heal.
 
 #### ◆ Dropship faction fix
 
