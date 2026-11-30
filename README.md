@@ -19,8 +19,8 @@ The mod loads when the game starts. It reads its settings from `gcmod.ini` and w
 
 | Shortcut | Action |
 | --- | --- |
-| **F11** | Switch between the original and the replacement textures. |
 | **F10** | Show or hide the status overlay in the upper-right corner. |
+| **F11** | Switch between the original and the replacement textures. |
 | **F12** | Save a screenshot. |
 | **Alt + move order** | Make vehicles drive backward. |
 | **Hold middle mouse button** | Turn and tilt the camera. |
