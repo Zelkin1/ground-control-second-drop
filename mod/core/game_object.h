@@ -3,10 +3,18 @@
 
 // Reads and writes fields of game objects, given the field's byte offset from the object start.
 // The copies go through `memcpy`; a pointer cast would be undefined behavior for fields that are
-// not aligned to their type, or that the compiler assumes are not aliased.
+// not aligned to their type, or that the compiler assumes are not aliased. The header also
+// defines `THISCALL`, the calling convention of the game methods.
 
 #include <stdint.h>
 #include <string.h>
+
+// Calling convention of the game methods (MSVC `thiscall`): the object pointer goes in `ECX`, and
+// the callee pops the stack arguments. With clang's default `cdecl`, a call would pass the object
+// on the stack instead. mod/loader/hooks.c and mod/pathfinding/game/game.c keep their own copies:
+// the loader includes no core headers, and builds of game.c outside the mod have no include path
+// to mod/core.
+#define THISCALL __attribute__((thiscall))
 
 // `read_float` returns the float at byte `offset` in `object`.
 static inline float read_float(const void *object, int offset) {

@@ -1,11 +1,18 @@
 // Shared declarations for the dropship call feature, which lets the player call an empty
-// dropship to a chosen point. The dropship lands and stays, with a dropship building under it,
-// until the building is destroyed. While it stands, it can bring lost squad members back and
-// heal the units near it.
+// dropship to a chosen point. The dropship lands and stays until it is destroyed. While it
+// stands, it can bring lost squad members back and heal the units near it.
+//
+// Once a called dropship lands, the server creates a game building of the ship size at its
+// position: the landed dropship (`building_cc_dropship`). This entity gives the dropship its hit
+// points and a health bar in the team color, and makes it a target for enemies and for the
+// game's guard order. It also owns the heal rays, and it is the entity under the cursor when the
+// player points at the ship. The client hides the building model, and the player sees only the
+// ship. When the landed dropship dies, the dropship is destroyed and the client removes the ship.
 //
 // The feature is split by side: `dropship_call.c` handles the player input, `dropship_server.c`
-// the server dropship and its building, `dropship_visual.c` the client ship and building models,
-// `dropship_reinforce.c` the returning squad members, and `dropship_heal.c` the healing.
+// the server dropship and its landed dropship, `dropship_visual.c` the client ship and the hidden
+// building model, `dropship_reinforce.c` the returning squad members, and `dropship_heal.c` the
+// healing.
 // `dropship_faction.c`, which fixes the model of some mission-script dropships, also uses the
 // server dropship constructor declared here.
 //
@@ -33,9 +40,9 @@
 #define ADD_SPECIAL_OBJECT_ADDRESS 0x500050
 // Game server dropship constructor (see `ServerDropshipConstructFunction`).
 #define SERVER_DROPSHIP_CONSTRUCT_ADDRESS 0x50c970
-// Name given to the dropships and buildings that the mod creates. It tells called dropships
-// apart from the dropships that the game creates itself.
-#define CALLED_DROPSHIP_NAME "gcmod dropship"
+// Name given to the server dropships and landed dropships that the mod creates. It tells called
+// dropships apart from the dropships that the game creates itself.
+#define CALLED_DROPSHIP_NAME "gcsd dropship"
 
 // Offsets in a node of a game linked list: the stored object and the next node. The first node
 // pointer of the special object container is at `CONTAINER_FIRST_NODE`.
@@ -58,7 +65,8 @@
 // Array of `SQUAD_SLOT_COUNT` server squad pointers in the game session; empty slots are null.
 #define SESSION_SQUAD_SLOTS 0x30
 #define SQUAD_SLOT_COUNT 200
-// Largest distance at which an entity counts as standing on the spot of a building (chosen).
+// Largest distance at which an entity counts as standing on the spot of a called dropship
+// (chosen).
 #define SAME_SPOT_METERS 1.0f
 // A squad that lost hit points gets no member back and no heal for this time (chosen).
 #define DAMAGE_FREEZE_SECONDS 3.0
@@ -86,13 +94,13 @@
 // from 10 s, then places the squads. For a called dropship, the mod does not count it down and
 // writes these marks into it instead, to track the state that the server and client hooks
 // share:
-// - `TOUCHDOWN_MARK`: the client ship has landed; the server hook creates the building.
-// - `BUILDING_MARK`: the building stands, and the ship stays.
-// - `DESTROYED_MARK`: the building was destroyed; the client hook removes the ship.
+// - `TOUCHDOWN_MARK`: the client ship has landed; the server hook creates the landed dropship.
+// - `STANDING_MARK`: the dropship stands on the ground.
+// - `DESTROYED_MARK`: the dropship was destroyed; the client hook removes the ship.
 // - `REMOVED_MARK`: the client ship is gone; the server hook removes the server dropship.
 #define SERVER_DROPSHIP_TIMER 0x28
 #define TOUCHDOWN_MARK 0.0f
-#define BUILDING_MARK (-1.0f)
+#define STANDING_MARK (-1.0f)
 #define DESTROYED_MARK (-2.0f)
 #define REMOVED_MARK (-3.0f)
 
@@ -163,38 +171,37 @@ static inline int sum_hit_points(const void *squad) {
 
 
 // `install_dropship_server_hooks` hooks the server dropship update and the entity death.
-// `is_reinforcement_on` turns on the return of lost squad members near called dropships, and
-// `is_heal_on` their healing of units. Returns false if the dropship update hook fails; the
+// Called dropships always heal nearby units, and `is_reinforcement_on` also turns on the return
+// of lost squad members near them. Returns false if the dropship update hook fails; the
 // dropship call cannot work then.
-bool install_dropship_server_hooks(InstallHookFunction install_hook, bool is_reinforcement_on,
-                                   bool is_heal_on);
+bool install_dropship_server_hooks(InstallHookFunction install_hook, bool is_reinforcement_on);
 
 // `find_called_server_dropship` returns the server dropship with the special object `id`, or
 // null if that object does not exist or is not a called dropship.
 void *find_called_server_dropship(int id);
 
-// `is_called_dropship_building` tells whether an entity of `type` at `position` (a game
-// position) is the building under a called dropship. It remembers only the last 32 buildings.
-bool is_called_dropship_building(const void *type, const float *position);
+// `is_landed_dropship` tells whether an entity of `type` at `position` (a game position) is the
+// landed dropship of a called dropship. It remembers only the last 32 landings.
+bool is_landed_dropship(const void *type, const float *position);
 
 // `install_dropship_visual_hook` hooks the client dropship visual update, which keeps called
-// dropships on the ground and removes them once their building is destroyed. Returns false if
-// the hook fails.
+// dropships on the ground and removes them once they are destroyed. Returns false if the hook
+// fails.
 bool install_dropship_visual_hook(InstallHookFunction install_hook);
 
 // `reinforce_near_dropship` brings lost members back to player squads of `team` that stand
-// idle, move, or search a route, and have a member near `center` (a game position). The server calls it on each update of a called
-// dropship whose building stands, and it adds at most one member per squad each time.
+// idle, move, or search a route, and have a member near `center` (a game position). The server
+// calls it on each update of a standing called dropship, and it adds at most one member per
+// squad each time.
 void reinforce_near_dropship(void *session, const float *center, uint8_t team);
 
 // `heal_near_dropship` heals the damaged members of squads allied to `team` within range of
 // `center` (a game position), and shows a heal ray to each healed unit. The server calls it
-// on each update of a called dropship whose building stands; it heals at most once per second.
+// on each update of a standing called dropship; it heals at most once per second.
 void heal_near_dropship(void *session, const float *center, uint8_t team);
 
-// `find_standing_dropship` finds the called dropship whose building stands and whose ground
-// disc holds `point`. It writes the ship center and team and returns true, or returns false if
-// there is none.
+// `find_standing_dropship` finds the standing called dropship whose ground disc holds `point`.
+// It writes the ship center and team and returns true, or returns false if there is none.
 bool find_standing_dropship(V2 point, V2 *center, uint8_t *team);
 
 // `install_reinforcement_hook` hooks the client handler of squad member lists, which keeps the
@@ -202,11 +209,18 @@ bool find_standing_dropship(V2 point, V2 *center, uint8_t *team);
 bool install_reinforcement_hook(InstallHookFunction install_hook);
 
 // `install_building_model_hook` hooks the client model creation, which hides the building
-// model under a called dropship. Returns false if the hook fails.
+// model of each landed dropship. Returns false if the hook fails.
 bool install_building_model_hook(InstallHookFunction install_hook);
 
-// `is_called_dropship_under_cursor` tells whether the entity under the mouse cursor, which
-// `game_interface` holds at offset 0x9e4, is the building under a called dropship.
+// `install_dropship_wreck_hook` hooks the client entity death, `CL_Session::EntityDeath`
+// (0x4a3ea0), which keeps a destroyed called dropship from leaving a wreck. Every faction's
+// landed dropship is a `building_cc_dropship` entity; without the hook, it would leave the
+// Crayven dropship wreck. Returns false if the hook fails.
+bool install_dropship_wreck_hook(InstallHookFunction install_hook);
+
+// `is_called_dropship_under_cursor` tells whether the mouse cursor points at a called dropship:
+// whether the entity under the cursor, which `game_interface` holds at offset 0x9e4, is a
+// landed dropship.
 bool is_called_dropship_under_cursor(const void *game_interface);
 
 // `install_dropship_guard_hooks` hooks the order builder and the squad move. A right click on a

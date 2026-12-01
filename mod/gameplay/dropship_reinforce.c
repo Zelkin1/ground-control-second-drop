@@ -1,10 +1,10 @@
-// Reinforcement near a called dropship. While the building under the dropship stands, player
-// squads with a member in range get their lost members back, one at a time, while they stand
-// idle or move, but not while they attack. Each new member copies the type and weapon of the
-// member in range, and appears on a free point next to the ship, on the side of that member.
-// The formation bridge (mod/pathfinding/) starts each new unit stopped. After a member comes
-// back, its squad therefore gets its current move order again, which lays out every member in
-// the formation, the new one included.
+// Reinforcement near a called dropship. While the dropship stands, player squads with a member
+// in range get their lost members back, one at a time, while they stand idle or move, but not
+// while they attack. Each new member copies the type and weapon of the member in range, and
+// appears on a free point next to the ship, on the side of that member. The formation bridge
+// (mod/pathfinding/) starts each new unit stopped. After a member comes back, its squad
+// therefore gets its current move order again, which lays out every member in the formation,
+// the new one included.
 //
 // Addresses are locations in the game executable, and offsets are byte positions inside game
 // objects. A `*_STOLEN_BYTES` value is the length of the whole instructions that a hook
@@ -52,11 +52,12 @@
 #define FOOT_CATEGORY 1
 
 // Waiting time before a member comes back, for vehicles, infantry, and aircraft (TODO: confirm
-// how the vehicle and infantry times were chosen; the aircraft time is a chosen value). A wait that has not been updated for `TIMER_RESET_SECONDS` starts over;
-// this chosen time is longer than a server update, and without the reset, a squad that left
-// the ship range and came back would get a head start. The wait pauses until the squad has
-// taken no damage for `DAMAGE_FREEZE_SECONDS` (chosen). Shots land seconds apart, and a test
-// of single updates would let the wait run between two hits.
+// how the vehicle and infantry times were chosen; the aircraft time is a chosen value). A wait
+// that has not been updated for `TIMER_RESET_SECONDS` starts over; this chosen time is longer
+// than a server update, and without the reset, a squad that left the ship range and came back
+// would get a head start. The wait pauses until the squad has taken no damage for
+// `DAMAGE_FREEZE_SECONDS` (chosen). Shots land seconds apart, and a test of single updates would
+// let the wait run between two hits.
 #define MEMBER_INTERVAL_SECONDS 10.0
 #define FOOT_MEMBER_INTERVAL_SECONDS 2.0
 #define AIRCRAFT_MEMBER_INTERVAL_SECONDS 15.0
@@ -149,8 +150,7 @@ static bool overlaps_member(void *session, V2 point, float radius) {
         for (int member_index = 0; member_index < member_count; member_index++) {
             const void *member = members[member_index];
             const void *type = read_pointer(member, ENTITY_TYPE);
-            bool is_aircraft = read_byte(type, TYPE_TERRAIN_CLASS) == AIRCRAFT_TERRAIN_CLASS;
-            if (is_aircraft || read_pointer(member, ENTITY_CARRIER))
+            if (is_aircraft_type(type) || read_pointer(member, ENTITY_CARRIER))
                 continue;
             float reach = radius + read_float(type, TYPE_RADIUS) + SPAWN_GAP_METERS;
             V2 offset = sub(get_entity_ground_point(member), point);
@@ -229,7 +229,8 @@ static void repeat_squad_order(void *squad) {
         return;
 
     // The order is written as `Squad::OrderMove` (0x50ab30) writes it, which only stores these
-    // fields. Calling the function would make the `--reverse` hook on it read the reverse key now.
+    // fields. Calling the function would make the backward move hook on it (reverse_order.c)
+    // read the reverse key now.
     // Every kind of move sets the current destination, and `Squad::Stop` sets it to the member
     // centroid. The order fields could still hold an older order after queued or direct moves.
     // A quiet order keeps the order queue.

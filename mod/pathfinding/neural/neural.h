@@ -1,14 +1,14 @@
 // Neural pathing: a small neural network drives each squad member in place of the hand-made
 // formation steering. At each decision, it maps the inputs of one unit to a target speed and a
 // target direction, which the throttle and the steering follow in every frame until the next
-// decision. The network matches `PolicyNet` in simulator/training/neural_model.py.
+// decision. The network layout matches the training model that produces the weights file.
 #ifndef NEURAL_H
 #define NEURAL_H
 
 #include "sim.h"
 
-// Sizes of the input groups, in their order in the input vector. neural_model.py repeats them
-// in `INPUT_COUNT`, and `load_neural_weights()` rejects a weights file with other layer sizes.
+// Sizes of the input groups, in their order in the input vector. The training model repeats
+// them, and `load_neural_weights()` rejects a weights file with other layer sizes.
 #define NEURAL_OWN_INPUT_COUNT 7            // motion and unit type of the unit itself
 #define NEURAL_GOAL_INPUT_COUNT 12          // way to the destination, final parking position
 #define NEURAL_SQUAD_INPUT_COUNT 9          // squad center, motion, spread, formation slot
@@ -34,7 +34,7 @@ extern int neural_decision_frames;
 // When on (`--neuralsample`), each decision adds random noise to the network outputs. Training
 // runs use it to try actions that differ from the mean outputs of the network.
 extern bool is_neural_sampling_on;
-// State of the random generator for the sampling noise; the simulator seeds it for each run.
+// State of the random generator for the sampling noise, seeded for each training run.
 extern unsigned neural_random_state;
 
 // Teacher modes (`--neuralteacher`). The teacher is the hand-made formation steering; at each
@@ -50,11 +50,11 @@ enum {
 };
 extern int neural_teacher_mode;
 
-// Latest decision of each unit, indexed by unit index. simulator/src/rollout.c writes these
-// arrays to the rollout file for training. The outputs are the raw `u` values, after any
-// sampling noise, and stay zero while the teacher drives. The labels are the teacher's speed
-// share (0..1) and turn share (-1..1). Each decision increments the unit's decision count,
-// which tells rollout.c that the arrays hold a new decision.
+// Latest decision of each unit, indexed by unit index, which training runs save to a rollout
+// file. The outputs are the raw `u` values, after any sampling noise, and stay zero while the
+// teacher drives. The labels are the teacher's speed share (0..1) and turn share (-1..1). Each
+// decision increments the unit's decision count, which tells the rollout writer that the
+// arrays hold a new decision.
 extern float neural_inputs[MAX_UNITS][NEURAL_INPUT_COUNT];
 extern float neural_outputs[MAX_UNITS][NEURAL_OUTPUT_COUNT];
 extern float neural_labels[MAX_UNITS][NEURAL_OUTPUT_COUNT];

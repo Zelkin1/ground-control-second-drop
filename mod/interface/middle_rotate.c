@@ -13,7 +13,6 @@
 #include "game_object.h"
 #include "sim.h"
 
-#define THISCALL __attribute__((thiscall))
 #define STDCALL __attribute__((stdcall))
 
 // Border rotation: a method of the game interface without arguments, which the interface input
@@ -34,8 +33,8 @@
 #define IS_PITCH_UNLOCKED_ADDRESS 0x67d0c5
 
 // Each pixel of mouse movement turns the camera as far as the border rotation does in this many
-// seconds, before the sensitivity factor. At sensitivity 1 and the default rotation rate, a full
-// turn takes about 1750 pixels. TODO: confirm how this value was chosen.
+// seconds; only the rotation speed option of the game scales the turn. At the default rotation
+// rate, a full turn takes about 1750 pixels. TODO: confirm how this value was chosen.
 #define ROTATION_SECONDS_PER_PIXEL 0.0018f
 
 // Game mouse object: the cursor position, and the function that moves the cursor.
@@ -63,9 +62,6 @@ typedef struct {
 typedef void(THISCALL *TurnCameraFunction)(void *camera, float angle);
 typedef void(STDCALL *SetCursorFunction)(int x, int y);
 typedef long(STDCALL *GetDeviceStateFunction)(void *device, unsigned long size, void *state);
-
-// The `middlerotate_sensitivity` factor from gcmod.ini.
-static float sensitivity;
 
 // `is_rotating` is set while the middle button is held. The held cursor position is where the
 // button went down, and the cursor goes back there after each turn.
@@ -101,18 +97,17 @@ static void *get_camera(void *game_interface) {
 // vertical axis, and vertical movement as a tilt. Axes that the game locks stay as they are.
 static void turn_camera(void *game_interface, int x_pixels, int y_pixels) {
     void *camera = get_camera(game_interface);
-    float seconds_per_pixel = ROTATION_SECONDS_PER_PIXEL * sensitivity;
     bool is_yaw_unlocked = read_byte((const void *)IS_YAW_UNLOCKED_ADDRESS, 0);
     if (x_pixels != 0 && is_yaw_unlocked) {
         float rate = read_float((const void *)YAW_RATE_ADDRESS, 0);
         TurnCameraFunction turn_yaw = (TurnCameraFunction)TURN_YAW_ADDRESS;
-        turn_yaw(camera, x_pixels * rate * seconds_per_pixel);
+        turn_yaw(camera, x_pixels * rate * ROTATION_SECONDS_PER_PIXEL);
     }
     bool is_pitch_unlocked = read_byte((const void *)IS_PITCH_UNLOCKED_ADDRESS, 0);
     if (y_pixels != 0 && is_pitch_unlocked) {
         float rate = read_float((const void *)PITCH_RATE_ADDRESS, 0);
         TurnCameraFunction turn_pitch = (TurnCameraFunction)TURN_PITCH_ADDRESS;
-        turn_pitch(camera, y_pixels * rate * seconds_per_pixel);
+        turn_pitch(camera, y_pixels * rate * ROTATION_SECONDS_PER_PIXEL);
     }
 }
 
@@ -142,13 +137,9 @@ static void THISCALL hook_border_rotation(void *game_interface) {
 }
 
 
-// `install_middle_rotate_hook` installs the hook when the `middlerotate` switch is on. The hook
-// never calls the game's border rotation, and the trampoline only shows whether the install
-// worked.
-void install_middle_rotate_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!is_middle_rotate_on)
-        return;
-    sensitivity = config->middle_rotate_sensitivity;
+// `install_middle_rotate_hook` installs the hook. The hook never calls the game's border
+// rotation, and the trampoline only shows whether the install worked.
+void install_middle_rotate_hook(InstallHookFunction install_hook) {
     is_rotating = false;
     void *trampoline = install_hook(BORDER_ROTATION_ADDRESS, BORDER_ROTATION_STOLEN_BYTES,
                                     (const void *)hook_border_rotation);

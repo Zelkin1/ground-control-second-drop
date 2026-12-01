@@ -14,3 +14,7 @@ tools/decompilation/pylib/
 # Ghidra decompilation of the copyrighted gc.exe; tools/decompilation/ghidra_decompile.py makes it
 # again.
 decompilation/gc_decompiled.c
+
+# Upscaled game fonts, made from the copyrighted game art; tools/mod/make_hd_font.py reads them.
+mod/fonts/
+mod/FONT_*_preview_*.png

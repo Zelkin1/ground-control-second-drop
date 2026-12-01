@@ -52,7 +52,7 @@ def collect_round(round_index, first_seed, seed_count, weights_path):
     paths = [rollout_folder / f"run_{index}.bin" for index in range(seed_count)]
     argument_lists = [
         ["training", "--seed", str(first_seed + index), "--avoid", "coord",
-         "--neuralpathing", "on", "--neuralweights", str(weights_path),
+         "--neuralpathing", "true", "--neuralweights", str(weights_path),
          "--neuralteacher", teacher, "--maxseconds", str(RUN_MAX_SECONDS),
          "--rollout", str(path)]
         for index, path in enumerate(paths)

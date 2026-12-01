@@ -8,11 +8,11 @@
 
 // Route smoothing turns the polyline route into a uniform cubic B-spline curve. Control points
 // start evenly along the route. Where a curve position lacks clearance, nearby control points
-// move away from the closest obstacle. Optionally, later passes then widen bends that are
-// tighter than the squad can drive at full speed. The work runs in steps with a budget of
-// clearance tests, which lets a caller spread one smoothing over several calls.
+// move away from the closest obstacle. Later passes then widen bends that are tighter than the
+// squad can drive at full speed. Each smoothing runs to its end in one call.
 //
-// All state is thread-local. The smoothing runs on worker threads too, one job per thread.
+// All state is thread-local. The smoothing runs on worker threads too, one route per thread at
+// a time.
 
 #define REROUTE_MAX_LENGTH_FACTOR 1.25f         // longest rerouted curve, relative to the route
 #define CONTROL_SPACING_METERS 16.0f            // control point spacing on routes up to 8 km
@@ -110,7 +110,6 @@ typedef struct {
     int widening_iteration_index;
     int best_widening_iteration_index;
     bool is_widening;                   // the last widening pass still moved points
-    uint32_t stamp_hash;                // `hash_stamped_cells()` when the memo was valid
 } Smoothing;
 
 static _Thread_local CosEntry *cos_cache;
@@ -121,9 +120,6 @@ static _Thread_local ClearanceEntry *clearance_memo;
 static _Thread_local int clearance_memo_bits;
 static _Thread_local int clearance_memo_count;
 static _Thread_local uint32_t clearance_generation;
-
-// Clearance tests run on this thread, the unit of the `run_smoothing()` budget.
-static _Thread_local int clearance_test_count;
 
 static _Thread_local Smoothing smoothing;
 
@@ -420,7 +416,7 @@ static void grow_clearance_memo(void) {
 
 
 // `find_position_clearance()` returns the clearance test of a curve position, from the memo or
-// from a new test. Only new tests count toward `clearance_test_count`.
+// from a new test.
 static const ClearanceEntry *find_position_clearance(V2 point, V2 tangent,
                                                      const CurveClearance *clearance) {
     // The key holds the exact bits. Only a position recomputed from unchanged control points
@@ -445,20 +441,26 @@ static const ClearanceEntry *find_position_clearance(V2 point, V2 tangent,
     memcpy(entry->key, key, sizeof key);
     test_position_clearance(point, tangent, clearance, entry);
     clearance_memo_count++;
-    clearance_test_count++;
     return entry;
 }
 
 
-// `start_smoothing_caches()` allocates the caches of this thread on first use and empties the
-// clearance memo. The zeroed entries of a new memo hold generation 0, which the raised
+// `allocate_cos_cache()` allocates the cosine cache of this thread on first use.
+static void allocate_cos_cache(void) {
+    if (cos_cache == NULL)
+        cos_cache = calloc(COS_CACHE_SIZE, sizeof *cos_cache);
+}
+
+
+// `start_smoothing_caches()` allocates the caches of the current job on first use and empties
+// the clearance memo. The zeroed entries of a new memo hold generation 0, which the raised
 // generation makes stale.
 static void start_smoothing_caches(void) {
     if (clearance_memo == NULL) {
         clearance_memo_bits = CLEARANCE_MEMO_START_BITS;
         clearance_memo = calloc((size_t)1 << clearance_memo_bits, sizeof *clearance_memo);
-        cos_cache = calloc(COS_CACHE_SIZE, sizeof *cos_cache);
     }
+    allocate_cos_cache();
     start_clearance_generation();
 }
 
@@ -762,23 +764,19 @@ static void start_widening(void) {
 
 
 // `end_displacements()` ends the displacement phase. A curve without body clearance
-// everywhere is dropped and the polyline route stays. Otherwise the job widens bends, if the
-// `is_wide_bend_on` switch is on, or finishes.
+// everywhere is dropped and the polyline route stays. Otherwise the job widens bends.
 static void end_displacements(void) {
     if (!smoothing.is_curve_clear) {
         smoothing.phase = SMOOTHING_FINISHED;
         return;
     }
-    if (is_wide_bend_on)
-        start_widening();
-    else
-        finish_smoothing();
+    start_widening();
 }
 
 
 // `run_displacement_iteration()` runs one displacement pass. The phase ends when the curve
-// has full clearance or the passes run out. With the `is_smoothing_stop_on` switch, it also
-// ends when the body still lacks clearance after `BODY_PATIENCE_ITERATIONS` passes.
+// has full clearance, when the passes run out, or when the body still lacks clearance after
+// `BODY_PATIENCE_ITERATIONS` passes.
 static void run_displacement_iteration(void) {
     smoothing.has_clearance = displace_curve_clear(smoothing_control, smoothing.control_count,
                                                    &smoothing.clearance, smoothing_curve,
@@ -788,7 +786,7 @@ static void run_displacement_iteration(void) {
     int iteration_count = smoothing.displacement_iteration_index;
 
     bool is_patience_over = iteration_count >= BODY_PATIENCE_ITERATIONS;
-    bool is_hopeless = is_smoothing_stop_on && is_patience_over && !smoothing.is_curve_clear;
+    bool is_hopeless = is_patience_over && !smoothing.is_curve_clear;
     bool is_out_of_iterations = iteration_count >= SMOOTHING_ITERATIONS;
     if (smoothing.has_clearance || is_out_of_iterations || is_hopeless)
         end_displacements();
@@ -796,17 +794,16 @@ static void run_displacement_iteration(void) {
 
 
 // `is_better_curve()` tests whether a widened curve beats the best one: by a lower bend
-// excess, or, with the `is_tight_bend_on` switch, by the same excess and a clearly shorter
-// length.
+// excess, or by the same excess and a clearly shorter length.
 static bool is_better_curve(float excess, float length) {
     if (excess < smoothing.best_excess)
         return true;
     bool is_shorter = length < smoothing.best_length - TIGHTEN_MIN_GAIN_METERS;
-    return is_tight_bend_on && excess <= smoothing.best_excess && is_shorter;
+    return excess <= smoothing.best_excess && is_shorter;
 }
 
 
-// `run_widening_iteration()` widens (and optionally tightens) the bends of the widened control
+// `run_widening_iteration()` widens and tightens the bends of the widened control
 // points, restores clearance with a displacement pass, and keeps the resulting curve if it is
 // better and no more cramped than the displaced curve.
 static void run_widening_iteration(void) {
@@ -823,7 +820,7 @@ static void run_widening_iteration(void) {
         smoothing.is_widening = false;
     // Tightening keeps bends below a lower limit than widening; otherwise it could undo the
     // widening.
-    if (may_widen && is_tight_bend_on) {
+    if (may_widen) {
         float tight_curvature = TIGHTEN_CURVATURE_FRACTION * max_curvature;
         smoothing.is_widening |= tighten_bends(widened_control, control_count, tight_curvature,
                                                is_frozen);
@@ -846,12 +843,9 @@ static void run_widening_iteration(void) {
     }
 
     // A better curve must keep body clearance everywhere and lose no target clearance.
-    // `length` is needed only for the tightening test.
     float excess = measure_bend_excess(widened_curve, widened_count, max_curvature,
                                        clearance->bend_stencil_positions);
-    float length = 0;
-    if (is_tight_bend_on)
-        length = measure_points_length(widened_curve, widened_count);
+    float length = measure_points_length(widened_curve, widened_count);
     if (is_better_curve(excess, length)) {
         bool is_body_clear = false;
         int cramped_count = count_cramped_positions(widened_curve, widened_count, clearance,
@@ -914,45 +908,25 @@ void begin_smoothing(Squad *squad, float max_radius, float half_width, float ful
         .turn_radius = full_speed_min_radius + half_width,
         .control_count = control_count,
         .lead_in_control_count = lead_in_control_count,
-        .stamp_hash = hash_stamped_cells(),
     };
 }
 
 
-// `run_smoothing()` continues the smoothing job of this thread for about `max_clearance_tests`
-// new clearance tests, and returns whether the job finished.
-bool run_smoothing(int max_clearance_tests) {
-    // Callers may stamp parked units anew between calls, and tests made with other stamped
-    // cells would be wrong. A changed stamp hash therefore empties the memo.
-    uint32_t stamp_hash = hash_stamped_cells();
-    if (stamp_hash != smoothing.stamp_hash) {
-        start_clearance_generation();
-        smoothing.stamp_hash = stamp_hash;
-    }
-
-    // The budget is checked between passes only; the last pass can exceed it.
-    int first_test_count = clearance_test_count;
+// `run_smoothing()` runs the displacement passes and then the widening passes of the smoothing
+// job of this thread, until the job finishes.
+void run_smoothing(void) {
     while (smoothing.phase != SMOOTHING_FINISHED) {
-        if (clearance_test_count - first_test_count >= max_clearance_tests)
-            return false;
         if (smoothing.phase == SMOOTHING_DISPLACEMENTS)
             run_displacement_iteration();
         else
             run_widening_iteration();
     }
-    return true;
 }
 
 
-// `get_clearance_test_count()` returns the clearance tests run on this thread so far.
-int get_clearance_test_count(void) {
-    return clearance_test_count;
-}
-
-
-// `smooth_route()` smooths the squad route in one call, without a test budget.
+// `smooth_route()` smooths the squad route in one call.
 void smooth_route(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                   int terrain_class) {
     begin_smoothing(squad, max_radius, half_width, full_speed_min_radius, terrain_class);
-    run_smoothing(INT_MAX);
+    run_smoothing();
 }

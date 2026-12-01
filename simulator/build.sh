@@ -11,10 +11,11 @@
 # sets the x87 precision mode, but it is not known whether the simulator needs it too.
 #
 # Sources: the script compiles the mod's squad movement code from mod/pathfinding/: sim.h, the
-# switches, the map clearance fields, the worker threads, the base game steps in game/, formation
-# following with the coordination between squads in formation/, and neural pathing in neural/.
+# switches, the map clearance fields, the worker threads and the clock, the matching of squads to
+# the target positions of a group order, the base game steps in game/, formation following with the coordination between squads in formation/, and neural
+# pathing in neural/.
 # simulator/src/ holds the simulator alone: the main loop, the unit types, the scenarios, the
-# metrics, the timing, the training rollouts and orders, the path search check, and in
+# metrics, the training rollouts and orders, the path search check, and in
 # simulator/src/game/ the rebuilt movement of the original game and the mapping of gc.exe.
 # `INCLUDE_FLAGS` lets every file include each header by its plain name, such as "sim.h".
 #
@@ -34,9 +35,10 @@ LINK_FLAGS=(-static -Wl,--image-base,0x10000 -Wl,--disable-dynamicbase)
 SOURCES=(
     simulator/src/game/game_image.c
     simulator/src/sim.c simulator/src/find.c simulator/src/units.c simulator/src/scenarios.c
-    simulator/src/metrics.c simulator/src/timing.c simulator/src/game/movement.c
+    simulator/src/metrics.c simulator/src/game/movement.c
     simulator/src/game/physics.c simulator/src/game/squad.c simulator/src/game/boarding.c
     "$PATHFINDING_DIR/maps.c" "$PATHFINDING_DIR/workers.c" "$PATHFINDING_DIR/switches.c"
+    "$PATHFINDING_DIR/group_places.c"
     "$PATHFINDING_DIR/game/game.c" "$PATHFINDING_DIR/game/mover_steps.c"
     "$PATHFINDING_DIR/game/reroute.c" "$PATHFINDING_DIR/game/moving_ahead.c"
     "$PATHFINDING_DIR/formation/avoidance.c" "$PATHFINDING_DIR/formation/route.c"

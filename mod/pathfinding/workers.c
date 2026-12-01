@@ -155,12 +155,28 @@ static LONG WINAPI handle_crash(EXCEPTION_POINTERS *exception) {
 }
 
 
+// `read_clock_seconds` converts the performance counter of Windows to seconds.
+double read_clock_seconds(void) {
+    LARGE_INTEGER frequency;
+    LARGE_INTEGER count;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&count);
+    return (double)count.QuadPart / (double)frequency.QuadPart;
+}
+
+
+// `get_core_count` returns the number of logical processors that Windows reports.
+static int get_core_count(void) {
+    SYSTEM_INFO system_info;
+    GetSystemInfo(&system_info);
+    return (int)system_info.dwNumberOfProcessors;
+}
+
+
 // `start_workers` starts one thread per processor core but one, since the thread that waits
 // for the jobs runs jobs too, and installs the handlers that stop the threads.
 static void start_workers(void) {
-    SYSTEM_INFO system_info;
-    GetSystemInfo(&system_info);
-    worker_count = (int)system_info.dwNumberOfProcessors - 1;
+    worker_count = get_core_count() - 1;
 
     // `worker_threads` holds `MAXIMUM_WAIT_OBJECTS` threads, the most that one call to
     // `WaitForMultipleObjects` in `stop_workers` waits for. Without the cap, a machine with

@@ -188,10 +188,10 @@ static void write_record(int unit_index, int flags) {
 
 
 // `get_parked_reach` returns the largest distance from its parking position at which a stopped
-// `unit` counts as parked. With `--neuralgamereach`, it follows the reach of the last waypoint
+// `unit` counts as parked. With `--neuralpathing`, it follows the reach of the last waypoint
 // that stops the unit.
 static float get_parked_reach(const Unit *unit) {
-    if (is_neural_game_reach_on)
+    if (is_neural_pathing_on)
         return unit->reach_last + PARKED_SLIDE_METERS;
     return PARKED_REACH_METERS;
 }

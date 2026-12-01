@@ -1,5 +1,5 @@
 // Declarations shared by the two DLLs of the mod: the loader (wsock32.dll, mod/loader/) and the
-// reloadable core (gcmod_core.dll, the other folders). Each function is defined in only one of
+// reloadable core (gcsd_core.dll, the other folders). Each function is defined in only one of
 // them, except the first two below, which each DLL defines for its own use.
 #ifndef MOD_H
 #define MOD_H
@@ -9,7 +9,7 @@
 
 #include "core_api.h"
 
-// `write_log` formats one line and appends it to gcmod.log in the game folder. In the core, it
+// `write_log` formats one line and appends it to gcsd.log in the game folder. In the core, it
 // writes nothing while the `log` setting is off.
 void write_log(const char *format, ...);
 // `get_game_folder_path` returns the folder of gc.exe, ending with a backslash, or "" when it
@@ -43,34 +43,45 @@ const CoreApi *get_core(void);
 // `remember_map_name` keeps the name of the last loaded map, which a newly loaded core receives.
 void remember_map_name(const char *map_name);
 
-// Settings read from gcmod.ini. Each load of the core starts from the defaults in core.c, and
-// `read_config` overwrites the ones that the file sets.
+#define CONFIG_FILE_NAME "gcsd_settings.ini"   // settings file in the game folder
+
+// Default interface scales of `ModConfig` in missions and menus (a mod choice). The options
+// sliders of ui_scale.c reset to them.
+#define DEFAULT_UI_SCALE 1.5f
+#define DEFAULT_MENU_SCALE 2.25f
+
+// Settings read from gcsd_settings.ini. Each load of the core starts from the values in core.c;
+// `start_mod_options` then applies the Mod options page defaults, and `read_config` overwrites
+// the settings that the file sets.
 typedef struct {
     int reverse_key;                   // virtual key (alt, ctrl or shift) for backward moves
     bool is_log_on;
-    bool is_modern_resolution_on;      // adds sizes above 1024x768 to the video menu
     int saved_resolution_width;        // 0: no modern size saved
     int saved_resolution_height;
-    float ui_scale_factor;             // above 1; 0: the interface keeps its size in pixels
-    float middle_rotate_sensitivity;   // factor on the camera turn per pixel of mouse movement
+    float ui_scale_factor;             // at least 1; 0: the interface keeps its size in pixels
+    float menu_scale_factor;           // for menus; at least 1; 0: `ui_scale_factor`
     bool is_music_loop_on;
     bool is_hit_slowdown_disabled;
-    bool is_dropship_call_on;
     int music_loop_pause_seconds;
-    bool is_dropship_reinforce_on;
-    bool is_dropship_heal_on;          // called dropships heal, and VABs do not
-    bool is_screenshot_on;
-    bool is_dropship_faction_fix_on;   // Order model for 10 script dropships marked Crayven
-    bool is_ai_voice_slider_on;        // adds an AI voice slider to the General options page
+    bool is_dropship_reinforce_on;     // dropship call, and reinforcement and heal near called
+                                       // dropships
     float ai_voice_volume;             // 0 to 1, for the computer's voice announcements
 } ModConfig;
 
-// `read_config` applies each "name = value" line of gcmod.ini to `config` and logs the lines
-// that it cannot use. Other names set the movement mode and the on/off switches of sim.h.
+// `read_config` applies each "name = value" line of gcsd_settings.ini to `config`, logs the lines
+// that it cannot use, and passes the others to `note_mod_option_value`. Other names set the
+// route set-up budget and the on/off switches of sim.h. While gcsd_settings.ini is missing,
+// `config` keeps its defaults.
 void read_config(ModConfig *config);
-// `save_config_line` writes "`name` = `value`" into gcmod.ini in place of every line that sets
-// `name`, or at the end, and keeps every other line. Returns false, with the file unchanged, when
-// the file is missing or cannot be replaced.
+// `apply_config_setting` applies one setting, `name` set to `value`, to `config`, the route
+// set-up budget, or a switch of sim.h. Returns false, after a log line, for an
+// unknown name or a value that the setting cannot use; the setting then keeps its value.
+bool apply_config_setting(const char *name, const char *value, ModConfig *config);
+// `apply_default_setting` applies a default like `apply_config_setting`, but without log lines.
+bool apply_default_setting(const char *name, const char *value, ModConfig *config);
+// `save_config_line` writes "`name` = `value`" into gcsd_settings.ini in place of every line that
+// sets `name`, or at the end, and keeps every other line. A missing file is created. Returns false,
+// with the file unchanged, when the file cannot be written or replaced.
 bool save_config_line(const char *name, const char *value);
 
 // Formation following (mod/pathfinding/)
@@ -113,54 +124,81 @@ void note_squad_refilled(void *squad_object);
 // `get_game_squad` returns the game squad object in slot `slot_index`, or NULL for a free slot.
 void *get_game_squad(int slot_index);
 
-// Gameplay changes (mod/gameplay/). Each `install_*` function does nothing while its feature is
-// off, and logs the hooks that fail.
+// Gameplay changes (mod/gameplay/). Each `install_*` function logs the hooks that fail. Each one
+// also does nothing while its feature is off, except `install_apc_exit_hooks`,
+// `install_search_budget_hook`, and `install_dropship_faction_fix`, which have no switch and
+// always install their hooks.
 
 void install_reverse_order_hook(InstallHookFunction install_hook, const ModConfig *config);
 void install_crush_hook(InstallHookFunction install_hook);
 void install_hit_slowdown_hook(InstallHookFunction install_hook, const ModConfig *config);
+void install_search_budget_hook(InstallHookFunction install_hook);
+
 void install_dropship_call_hooks(InstallHookFunction install_hook, const ModConfig *config);
 // `install_dropship_faction_fix` gives the Order model to the base game script dropships that
 // name the Crayven force but land Order units.
-void install_dropship_faction_fix(InstallHookFunction install_hook, const ModConfig *config);
-// `draw_dropship_call_frame` draws the number of calls left on the dropship button when the
-// button was shown in this frame.
-void draw_dropship_call_frame(void *context);
-// `install_dropship_heal_hook` stops the VAB heal, and lets healed aircraft lose their hurt
-// smoke on the clients. The heal around called dropships runs in the dropship server hooks,
-// which `install_dropship_call_hooks` installs.
+void install_dropship_faction_fix(InstallHookFunction install_hook);
+// `queue_dropship_call_badge` queues the number of calls left as a badge on the dropship button,
+// when the button was shown in this frame. The badge appears in the next frame.
+void queue_dropship_call_badge(void);
+// `install_dropship_heal_hook` stops the Command APC heal, and lets healed aircraft lose their
+// hurt smoke on the clients, when the `dropship_reinforce` setting is on. The heal around called
+// dropships runs in the dropship server hooks, which `install_dropship_call_hooks` installs.
 void install_dropship_heal_hook(InstallHookFunction install_hook, const ModConfig *config);
 // `reset_dropship_calls` gives the mission its full number of dropship calls, which is half the
 // number of game dropships in the mission, rounded up.
 // `note_map_loaded` calls it at each map load, which includes loading a saved game.
 void reset_dropship_calls(void);
+// `keep_blocked_discs` keeps a copy of the blocked-disc records outside the core, which a core
+// reload unloads with them. Without the records, a dropship called before the reload would
+// leave its ground blocked once destroyed. `stop_core` calls it; it keeps nothing before the
+// first map load.
+void keep_blocked_discs(void);
+// `restore_blocked_discs` puts the copy from `keep_blocked_discs`, if any, back into the
+// records, and frees it. `note_map_loaded` calls it after `select_map_clearance`, which clears
+// them. A copy from a core with another record layout is dropped.
+void restore_blocked_discs(void);
 // `note_crush_frame` runs each frame. It runs the run-over kills while `is_active` and the
 // `crush` switch is on, and clears their unit lists otherwise.
 void note_crush_frame(bool is_active);
 void note_squad_boarding_frame(bool is_active);
+// `install_apc_exit_hooks` makes infantry leave a Command APC toward its move destination or
+// attack target: first 45 degrees to one side of that direction, then 45 degrees to the other
+// side, with the two back diagonals as fallbacks.
+void install_apc_exit_hooks(InstallHookFunction install_hook);
 
-// Text drawn over the frame (mod/core/overlay.c). `context` is the D3DX context of the game.
+// Text drawn over the frame (mod/core/overlay.c), in the bitmap font of the game. The queue
+// functions keep the text until the next 2D item draw of the game, which shows it in the next
+// frame, on top of the game interface. Text that is not queued again in a frame disappears.
 
-// `draw_hud_text` draws `lines` in grey at the top right of the frame, one below the other.
-void draw_hud_text(void *context, const char *const *lines, int line_count);
-// Rectangle in screen pixels, with the fields of a Windows `RECT`.
+// `queue_hud_text` queues `lines` in grey at the top right of the frame, one below the other.
+// Several calls in one frame fill the same rows: an empty line keeps the row text that an
+// earlier call queued. At most 8 rows are kept, each cut to 159 characters.
+void queue_hud_text(const char *const *lines, int line_count);
+// Rectangle in interface pixels, with the fields of a Windows `RECT`.
 typedef struct {
     int left;
     int top;
     int right;
     int bottom;
-} ScreenBox;
+} InterfaceBox;
 
-// `draw_badge_text` draws `text` in white with a black outline in the bottom right corner of
-// `box`, with letters sized to the box height.
-void draw_badge_text(void *context, const char *text, const ScreenBox *box);
+// `queue_badge_text` queues `text` in white with a black outline in the bottom right corner of
+// `box`. A later call in the same frame replaces it. The text is cut to 15 characters.
+void queue_badge_text(const char *text, const InterfaceBox *box);
+// `clear_overlay_text` drops the queued HUD text and badge.
+void clear_overlay_text(void);
+// `install_overlay_hook` hooks the 2D item draw of the game, which then draws the queued text.
+// Without it, no queued text is shown.
+void install_overlay_hook(InstallHookFunction install_hook);
 // `count_frame` counts one frame and returns the frame rate, updated every half second.
 int count_frame(void);
-// `release_overlay_fonts` deletes the overlay fonts; they would leak at each core unload.
-void release_overlay_fonts(void);
-// `note_screenshot_frame` runs each frame. It saves a screenshot when `is_on` and the
-// screenshot key is pressed, and shows the path of the last saved file.
-void note_screenshot_frame(void *context, bool is_on);
+// `note_screenshot_frame` runs each frame. It saves a screenshot in the frame after a press of
+// the screenshot key, and shows the path of the last saved file.
+void note_screenshot_frame(void *context);
+// `is_screenshot_pending` returns whether `note_screenshot_frame` saves a screenshot in the
+// next frame. No HUD text should be queued then; otherwise, it would show in the picture.
+bool is_screenshot_pending(void);
 
 // `note_group_positions` runs after the game places the squads of a group order, and keeps each
 // squad on its own side of the row.
@@ -199,13 +237,14 @@ void set_ground_outline_point(void *outline, int point_index, float x_offset, fl
 // above the shell launch height. The cursor hook in mod/gameplay/dropship_call.c calls it.
 void draw_force_fire_rings(const void *game_interface);
 
-void install_middle_rotate_hook(InstallHookFunction install_hook, const ModConfig *config);
+// `install_middle_rotate_hook` lets the held middle mouse button turn the camera. The rotation
+// speed option of the game scales the turn.
+void install_middle_rotate_hook(InstallHookFunction install_hook);
 
 // `install_group_focus_hook` hooks the group selection of the game. A double press of a group key
 // then moves the camera to a squad of that group, and each further double press moves it to the
-// next squad. With `is_group_center_on` (gcmod.ini `groupcenter`), the camera centers on the
-// squad; otherwise, it tracks the squad. It reads this switch and `is_group_focus_on` (gcmod.ini
-// `groupfocus`) from sim.h, not from `ModConfig`.
+// next squad. The camera centers on the squad, keeps its turn and tilt, and follows the squad
+// until another camera move.
 void install_group_focus_hook(InstallHookFunction install_hook);
 // `reset_group_focus` stops the camera from tracking a squad. `note_map_loaded` calls it, since
 // a new mission has a new game interface and other squads.
@@ -213,8 +252,8 @@ void reset_group_focus(void);
 
 void install_music_loop_hook(InstallHookFunction install_hook, const ModConfig *config);
 // `install_ai_voice_hooks` adds the AI voice slider, which sets the volume for the computer's
-// voice announcements and saves it as `ai_voice_volume` in gcmod.ini. The game's voice slider
-// then sets only the other voices.
+// voice announcements and saves it as `ai_voice_volume` in gcsd_settings.ini. The game's voice
+// slider then sets only the other voices.
 void install_ai_voice_hooks(InstallHookFunction install_hook, const ModConfig *config);
 
 void install_resolution_hook(InstallHookFunction install_hook, const ModConfig *config);
@@ -229,16 +268,100 @@ void install_ui_scale_hook(InstallHookFunction install_hook, const ModConfig *co
 // `read_screen_size` writes the screen size in pixels, even while the game draws its interface
 // at a smaller size.
 void read_screen_size(const void *renderer, int *width, int *height);
-// `stop_ui_scale` gives the renderer its screen size back and removes the device hooks before a
-// core unload.
+// `stop_ui_scale` gives the renderer and the in-game interface the screen size back, and removes
+// the device hooks before a core unload.
 void stop_ui_scale(void);
 // `note_ui_scale_frame` runs each frame. On the first frame after `install_ui_scale_hook`, it
 // starts the interface scaling if the renderer already runs at a modern size.
 void note_ui_scale_frame(void);
-// `scale_x_to_screen` and `scale_y_to_screen` convert an interface coordinate of the game to
-// screen pixels, and return it unchanged while the interface is not scaled.
-int scale_x_to_screen(int x);
-int scale_y_to_screen(int y);
+// `has_ingame_interface` returns whether a mission runs, with its in-game interface.
+bool has_ingame_interface(void);
+// `is_interface_scaled` returns whether the game lays out its interface at a game screen size
+// other than the screen size, which the mod then scales to the screen.
+bool is_interface_scaled(void);
+// `install_hd_font_hooks` hooks the font load and the 2D image draw (mod/interface/hd_fonts.c).
+// While the interface is scaled and the mod textures show, the game text is then drawn from the
+// large font images `gcsd_hd_<font file name>`, 4 times the game size, next to the game fonts.
+void install_hd_font_hooks(InstallHookFunction install_hook);
+
+// Mod sliders on the General page of the game options (mod/interface/options_page.c). Each
+// slider shows a mod value, which the Reset button sets to `default_value` and the Accept button
+// applies when it changed.
+
+#define OPTIONS_LABEL_SIZE 64
+
+typedef enum {
+    SLIDER_BEFORE_EFFECTS,                 // between the voice and the effects volume sliders
+    SLIDER_PAGE_END,
+} SliderPlace;
+
+typedef struct OptionsSlider OptionsSlider;
+struct OptionsSlider {
+    SliderPlace place;
+    float default_value;                   // value that the Reset button sets
+    float (*get_value)(void);              // current mod value, shown when the page opens
+    void (*apply)(float value);            // runs at Accept, only for a changed value
+    // `prepare` sets `label`, `min_value`, and `max_value` each time the page is built. Its
+    // `voice_label` is the label of the game's voice slider, in the game language, or NULL.
+    void (*prepare)(OptionsSlider *slider, const char *voice_label);
+    char label[OPTIONS_LABEL_SIZE];
+    float min_value;
+    float max_value;
+    float *menu_value;                     // value on the page, in the game heap; set by
+                                           // `register_options_slider`
+};
+
+// `register_options_slider` adds `slider` to the General options page, and keeps the pointer. It
+// returns false when the page already holds 4 mod sliders. Call it before
+// `install_options_page_hooks`.
+bool register_options_slider(OptionsSlider *slider);
+// `install_options_page_hooks` hooks the General page build, the slider draw, and the options
+// load and save. The load and save hooks also fill and save the Mod options page.
+void install_options_page_hooks(InstallHookFunction install_hook);
+// `is_french_options_menu` returns whether the options menu is in French, as read from the label
+// of the game's voice slider at the last General page build.
+bool is_french_options_menu(void);
+// `install_title_screen_hooks` adds the Second Drop logo and the mod version to the title
+// screen, and slows the menu background movie. A hook that fails loses only its own change.
+void install_title_screen_hooks(InstallHookFunction install_hook);
+// `find_menu_x` and `find_menu_y` turn a coordinate on the 640x480 menu page into a layout
+// coordinate, from the menu origin in the video settings.
+int find_menu_x(int page_x);
+int find_menu_y(int page_y);
+
+// Mod options page, the "second drop" tab of the game options (mod/interface/mod_options.c).
+// Each setting saves to gcsd_settings.ini at Accept, and applies then, at the next mission start,
+// or at the next game start, as each setting marks.
+
+// `start_mod_options` applies the page defaults to `config`, without log lines, and keeps
+// `config` for the later changes. `start_core` calls it before `read_config`.
+void start_mod_options(ModConfig *config);
+// `note_mod_option_value` records `value` as the saved value of the page setting `name`, and
+// ignores other names. `read_config` calls it for each line that it applied.
+void note_mod_option_value(const char *name, const char *value);
+// `start_options_page_parse` and `finish_options_page_parse` wrap the dialog parser hook of
+// title_screen.c. The first returns the page name to parse: the Mod page in place of its Reset
+// command, which also sets the page values to the defaults. The second adds the "second drop" tab
+// to the options pages, and the settings to the Mod page.
+const char *start_options_page_parse(const char *name);
+void finish_options_page_parse(const char *name, void *dialog);
+// `load_mod_options` sets the page values to the saved values. The options load hook calls it,
+// except for the Reset button of the General page.
+void load_mod_options(void);
+// `save_mod_options` saves each changed page value to gcsd_settings.ini, and applies the ones
+// that apply at Accept. The Accept hook calls it.
+void save_mod_options(void);
+// `apply_mission_start_options` applies the settings that were accepted since the last map load
+// and wait for a mission start. It runs at each map load.
+void apply_mission_start_options(void);
+// `format_mod_option_number` writes the value and unit of the Mod page slider whose value is at
+// `value` into `text`. Returns false for sliders that are not on the Mod page.
+bool format_mod_option_number(const void *value, char *text, int text_size);
+
+// `relayout_ingame_interface` places the in-game interface widgets of `game_interface` for a
+// layout of `width` x `height`, as the game places them at the interface creation
+// (mod/interface/ingame_layout.c).
+void relayout_ingame_interface(void *game_interface, int width, int height);
 
 // `install_large_textures` patches the gc.exe texture load (0x44e010), which then loads 3D
 // textures of up to 2048 pixels per side. The game limit is 256, and a larger image would show
@@ -251,7 +374,7 @@ void install_large_textures(void);
 void stop_large_textures(void);
 
 // Virtual key that switches between the original game textures and the replacement textures in
-// data/textures. It has no gcmod.ini setting, and the HUD text in core.c shows it.
+// data/textures. It has no setting in gcsd_settings.ini, and the HUD text in core.c shows it.
 #define TEXTURE_SWITCH_KEY VK_F11
 // Virtual key that saves a screenshot (screenshot.c). The HUD text in core.c lists it while the
 // `screenshot` setting is on.
@@ -266,6 +389,9 @@ void note_texture_switch_frame(void);
 // `stop_texture_switch` writes the game `CreateFileA` back into the import table before a core
 // unload. Otherwise, the game would call into the freed core.
 void stop_texture_switch(void);
+// `is_original_texture_mode` returns whether `TEXTURE_SWITCH_KEY` has switched to the original
+// game textures. Each core load starts with the mod textures.
+bool is_original_texture_mode(void);
 
 // `get_core_heap` returns the private heap of the core (heap.c), or NULL before the first
 // allocation. The loader destroys it after it unloads the core.

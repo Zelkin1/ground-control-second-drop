@@ -1,7 +1,7 @@
 // Modern screen sizes: adds 1920x1080, 2560x1440 and 3840x2160 to the video menu, whose own sizes
 // are 640x480, 800x600 and 1024x768. The mod resizes the D3DX renderer itself to a modern size,
 // since the game's apply function would find no width for it, and saves the size in the
-// `resolution` line of gcmod.ini. At the next start, `hook_set_renderer_size` creates the
+// `resolution` line of gcsd_settings.ini. At the next start, `hook_set_renderer_size` creates the
 // renderer at that saved size, and `hook_apply_video_menu` puts it into the menu choice.
 //
 // Addresses are code and data addresses in gc.exe, and the other numbers below are byte offsets
@@ -15,8 +15,6 @@
 
 #include "mod.h"
 #include "game_object.h"
-
-#define THISCALL __attribute__((thiscall))
 
 // Applies the choices of the video menu. The main loop (in `WinMain`, 0x404210) calls it at each
 // iteration while the renderer is active. It compares the menu choices with the settings applied
@@ -151,8 +149,8 @@ static void *modern_size_row;
 // Indexed like `MODERN_SIZES`: whether the size row shows each size.
 static bool is_size_offered[MODERN_SIZE_COUNT];
 
-// Size entry index of the `resolution` line in gcmod.ini. While `is_restore_pending` is set, the
-// first apply of the video menu still has to choose that size.
+// Size entry index of the `resolution` line in gcsd_settings.ini. While `is_restore_pending` is
+// set, the first apply of the video menu still has to choose that size.
 static int saved_size_index = NO_SIZE_INDEX;
 static bool is_restore_pending;
 
@@ -204,7 +202,7 @@ static bool is_movie_playing(void) {
 
 
 // `save_size` writes a modern size, or "off" for `NO_SIZE_INDEX`, to the `resolution` line in
-// gcmod.ini. It skips the write when the line already holds that size.
+// gcsd_settings.ini. It skips the write when the line already holds that size.
 static void save_size(int size_index) {
     if (size_index == saved_size_index)
         return;
@@ -292,8 +290,9 @@ static bool is_modern_size_current(const void *settings, const void *renderer, i
 }
 
 
-// `apply_modern_size` resizes the screen to a modern size and saves that size in gcmod.ini. When
-// Direct3D refuses the size, the function removes it from the size row and chooses 1024x768.
+// `apply_modern_size` resizes the screen to a modern size and saves that size in the settings
+// file. When Direct3D refuses the size, the function removes it from the size row and chooses
+// 1024x768.
 static void apply_modern_size(void *settings, void *renderer, int size_index) {
     // The applied width stays 1024 at every modern size. The game saves it in data/gcvideo.dat,
     // and a width that is not one of its own would end its next start, before the core loads,
@@ -320,7 +319,7 @@ static void apply_modern_size(void *settings, void *renderer, int size_index) {
 
 
 // `leave_modern_size` prepares the game to apply one of its own sizes after a modern size, and
-// saves "off" in gcmod.ini.
+// saves "off" in gcsd_settings.ini.
 static void leave_modern_size(void *settings, const void *renderer) {
     int width;
     int height;
@@ -336,8 +335,8 @@ static void leave_modern_size(void *settings, const void *renderer) {
 
 
 // `hook_set_renderer_size` gives the first screen of the D3DX renderer the size saved in
-// gcmod.ini, since data/gcvideo.dat holds only the game's own sizes. Size changes after the first
-// screen, and the other renderers, keep the size that the game asks for.
+// gcsd_settings.ini, since data/gcvideo.dat holds only the game's own sizes. Size changes after
+// the first screen, and the other renderers, keep the size that the game asks for.
 static HRESULT THISCALL hook_set_renderer_size(void *renderer, int width, int height, int flag) {
     bool is_d3dx_renderer = read_pointer(renderer, 0) == (void *)D3DX_RENDERER_VTABLE;
     if (!is_d3dx_renderer || flag == IS_SIZE_CHANGE)
@@ -375,7 +374,7 @@ static bool hook_apply_video_menu(void) {
     void *renderer = read_pointer((const void *)RENDERER_POINTER_ADDRESS, 0);
 
     // At start-up, the game chose its size from data/gcvideo.dat. The first call replaces that
-    // choice with the modern size saved in gcmod.ini.
+    // choice with the modern size saved in gcsd_settings.ini.
     if (is_restore_pending) {
         write_int(settings, MENU_SIZE_INDEX, saved_size_index);
         is_restore_pending = false;
@@ -525,8 +524,8 @@ static bool find_offered_sizes(void) {
 }
 
 
-// `find_saved_size` finds the size entry of the `resolution` line in gcmod.ini, which the first
-// apply of the video menu restores. A width of 0 stands for "off".
+// `find_saved_size` finds the size entry of the `resolution` line in gcsd_settings.ini, which the
+// first apply of the video menu restores. A width of 0 stands for "off".
 static void find_saved_size(const ModConfig *config) {
     saved_size_index = NO_SIZE_INDEX;
     is_restore_pending = false;
@@ -545,7 +544,7 @@ static void find_saved_size(const ModConfig *config) {
         is_restore_pending = true;
         return;
     }
-    write_log("gcmod.ini: resolution %dx%d is not a size of the video menu",
+    write_log(CONFIG_FILE_NAME ": resolution %dx%d is not a size of the video menu",
               config->saved_resolution_width, config->saved_resolution_height);
 }
 
@@ -566,7 +565,7 @@ bool is_modern_screen_size(int width, int height) {
 // The video menu hook is required. Each of the others adds one part: the saved size at the start,
 // or the modern size row.
 void install_resolution_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!config->is_modern_resolution_on || !find_desktop_size() || !find_offered_sizes())
+    if (!find_desktop_size() || !find_offered_sizes())
         return;
     find_saved_size(config);
     original_apply_video_menu = install_hook(APPLY_VIDEO_MENU_ADDRESS,

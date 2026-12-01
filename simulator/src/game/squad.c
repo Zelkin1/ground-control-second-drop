@@ -7,10 +7,9 @@
 #include "distance_field.h"
 #include "path_search.h"
 
-// STALE: docs/PATHFINDING.md is now docs/game/movement.md
 // Squad orders: the route search at an order, the set-up of the move (final parking positions
 // and the routes of the members), and the arrival. It copies the game's squad (see
-// docs/PATHFINDING.md) and adds the set-ups of the formation modes and of neural pathing.
+// docs/game/movement.md) and adds the set-ups of the formation modes and of neural pathing.
 
 #define SQUAD_SEARCH_BUDGET 60                 // expansions per tick, as in the game
 #define SQUAD_SEARCH_TOLERANCE_METERS 0.0f     // the route ends exactly at the destination
@@ -21,35 +20,21 @@
 #define NO_STRAGGLER_TIMER -1.0f
 #define FULL_SEARCH_BUDGET 500                 // the game ends every search at 500 expansions
 
-// The work of an accumulated set-up counts clearance tests of the route smoothing; the other
-// steps are charged as that many tests. TODO: confirm how these values were chosen.
-#define SET_UP_WORK_PER_TICK 4000
-#define SET_UP_WORK_PER_ROUTE_CORNER 60        // charged per route point at the start
-#define SET_UP_WORK_PER_CROSS_SECTION 2        // charged per lane cross section at the end
-
-// Phases of an accumulated set-up (`--setupaccumulate`), in `Squad.set_up_phase`
-enum {
-    SET_UP_NONE = 0,       // no set-up runs
-    SET_UP_WAITING,        // the search found a route; waits for the set-up of another squad
-    SET_UP_SMOOTHING,      // route smoothing, spread over ticks
-    SET_UP_FINISHING,      // last step, then the squad starts to move
-};
-
 // The squad route before `store_found_route()` replaced it, restored by `fail_move()`. One copy
 // serves every squad: each caller restores it right after the replacement fails.
 static V2 saved_route[MAX_WAYPOINTS];
-static bool is_unstamped_search[MAX_SQUADS];
 static int saved_route_count;
+
+// Per squad: the route search of the order runs again without the parked squads stamped,
+// after the stamped search failed (`update_search()`)
+static bool is_unstamped_search[MAX_SQUADS];
 
 // Set-ups of `--setupthreads` on the worker threads, one per squad, and the count of those that
 // `finish_threaded_set_ups()` must still finish
 static ThreadedSetUp threaded_set_ups[MAX_SQUADS];
 static int waiting_set_up_count;
 
-// Work left in this tick for accumulated set-ups, in clearance tests
-static int set_up_work_left;
-
-// A route search of `--parallelplanning` on a worker thread. The forward search uses the
+// A route search of `--neuralparallel` on a worker thread. The forward search uses the
 // terrain class and corner gap of the front unit, stored at the order.
 typedef struct {
     Squad *squad;
@@ -86,9 +71,9 @@ static int find_closest_member(const Squad *squad, V2 point) {
 
 
 // `is_parallel_planning_active` tells whether the route searches run on the worker threads:
-// `--parallelplanning` with neural planning.
+// `--neuralparallel` with neural planning.
 static bool is_parallel_planning_active(void) {
-    return is_parallel_planning_on && is_neural_planning_active();
+    return is_neural_parallel_on && is_neural_planning_active();
 }
 
 
@@ -118,7 +103,6 @@ void start_route_search(Squad *squad) {
         unstamp_parked();
     }
     squad->state = SQUAD_SEARCHING;
-    squad->set_up_phase = SET_UP_NONE;
     route_search_count++;
 }
 
@@ -264,10 +248,10 @@ static bool lay_out_parking_positions(Squad *squad, const V2 *route, int point_c
     unstamp_parked();
     if (!is_laid_out)
         return false;
-    if (is_whole_parked_on && is_formation_mode())
+    if (is_smooth_route_on && is_formation_mode()) {
         shift_parking_positions(squad, parking_positions);
-    if (is_free_parking_on && is_formation_mode())
         free_parking_positions(squad, parking_positions);
+    }
 
     // As in the game, a facing against the last one reverses the order in which the members
     // get the final parking positions.
@@ -278,12 +262,12 @@ static bool lay_out_parking_positions(Squad *squad, const V2 *route, int point_c
 }
 
 
-// `fail_move` denies the move of `squad` when its search or layout failed. With `--parkrobust`,
-// a failed re-route instead keeps the old route; `has_stored_route` tells whether
-// `store_found_route()` already replaced that route.
+// `fail_move` denies the move of `squad` when its search or layout failed. With
+// `--smoothroute`, a failed re-route instead keeps the old route; `has_stored_route` tells
+// whether `store_found_route()` already replaced that route.
 static void fail_move(Squad *squad, bool has_stored_route) {
     squad->is_move_ahead_reroute = false;
-    if (!is_park_robust_on || !squad->is_rerouting) {
+    if (!is_smooth_route_on || !squad->is_rerouting) {
         squad->state = SQUAD_DENIED;
         return;
     }
@@ -397,7 +381,7 @@ static void start_neural_move(Squad *squad) {
 }
 
 
-// `plan_route` runs on a worker thread for `--parallelplanning`. It searches the route of one
+// `plan_route` runs on a worker thread for `--neuralparallel`. It searches the route of one
 // squad within the call, with the C copy of the game's path search, then computes the squad
 // distance field, and sets `is_ready` when both succeed.
 static void plan_route(void *argument) {
@@ -491,42 +475,6 @@ void plan_neural_routes(void) {
 }
 
 
-// `is_other_squad_setting_up` tells whether another squad has an accumulated set-up past its
-// waiting phase.
-static bool is_other_squad_setting_up(const Squad *squad) {
-    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-        const Squad *other = &squads[squad_index];
-        if (other != squad && other->set_up_phase > SET_UP_WAITING)
-            return true;
-    }
-    return false;
-}
-
-
-// `begin_accumulated_set_up` starts the accumulated set-up of `squad` unless another squad runs
-// one; the squad then keeps waiting. Only one set-up can run at a time: the route smoothing
-// keeps its state in globals (`run_smoothing()`).
-static void begin_accumulated_set_up(Squad *squad) {
-    static V2 route[MAX_WAYPOINTS];
-    if (is_other_squad_setting_up(squad))
-        return;
-
-    int count = store_found_route(squad, route);
-    if (!lay_out_parking_positions(squad, route, count, squad->set_up_parking_positions,
-                                   &squad->set_up_facing)) {
-        squad->set_up_phase = SET_UP_NONE;
-        fail_move(squad, true);
-        return;
-    }
-
-    stamp_parked(squad, squad->start_position, squad->destination);
-    bool is_smoothing = begin_formation_set_up(squad, squad->set_up_parking_positions,
-                                               squad->set_up_facing);
-    unstamp_parked();
-    squad->set_up_phase = is_smoothing ? SET_UP_SMOOTHING : SET_UP_FINISHING;
-}
-
-
 // `begin_threaded_set_up` stores the route and the final parking positions of `squad`, and
 // hands its route smoothing to a worker thread; `finish_threaded_set_ups()` ends the set-up.
 static void begin_threaded_set_up(Squad *squad) {
@@ -564,63 +512,11 @@ void finish_threaded_set_ups(void) {
 }
 
 
-// `reset_set_up_work` gives the accumulated set-ups their work budget for this tick.
-void reset_set_up_work(void) {
-    set_up_work_left = SET_UP_WORK_PER_TICK;
-}
-
-
-// `run_set_up_step` runs the next step of the accumulated set-up of `squad` and returns the
-// work that it used. `max_clearance_tests` limits the smoothing step.
-static int run_set_up_step(Squad *squad, int max_clearance_tests) {
-    if (squad->set_up_phase == SET_UP_WAITING) {
-        begin_accumulated_set_up(squad);
-        if (squad->set_up_phase == SET_UP_WAITING)
-            return 0;
-        return SET_UP_WORK_PER_ROUTE_CORNER * squad->route_count;
-    }
-
-    stamp_parked(squad, squad->start_position, squad->destination);
-    if (squad->set_up_phase == SET_UP_SMOOTHING) {
-        int first_test_count = get_clearance_test_count();
-        if (run_smoothing(max_clearance_tests))
-            squad->set_up_phase = SET_UP_FINISHING;
-        unstamp_parked();
-        return get_clearance_test_count() - first_test_count;
-    }
-
-    finish_formation_set_up(squad, squad->set_up_parking_positions, squad->set_up_facing);
-    unstamp_parked();
-    squad->set_up_phase = SET_UP_NONE;
-    start_squad_move(squad, squad->set_up_parking_positions);
-    int cross_section_count = are_lanes_on ? squad->cross_section_count : 0;
-    return SET_UP_WORK_PER_CROSS_SECTION * cross_section_count;
-}
-
-
-// `continue_accumulated_set_up` runs the steps of the accumulated set-up of `squad` while the
-// work budget of the tick lasts.
-static void continue_accumulated_set_up(Squad *squad) {
-    while (squad->set_up_phase != SET_UP_NONE && set_up_work_left > 0) {
-        // A squad that keeps waiting uses no work; without this exit, the loop would not end.
-        bool was_waiting = squad->set_up_phase == SET_UP_WAITING;
-        set_up_work_left -= run_set_up_step(squad, set_up_work_left);
-        bool is_still_waiting = was_waiting && squad->set_up_phase == SET_UP_WAITING;
-        if (is_still_waiting)
-            return;
-    }
-}
-
-
 // `update_search` runs one tick of the route search of `squad`, like the game's
 // `CalculatingMoveOrderLogic` (0x50a6a0), and sets up the move once a route is found. A failed
-// forward search starts the backward search; when both fail, the move fails.
+// forward search starts the backward search. When both fail, the order of a new move searches
+// once more without stamps; otherwise, the move fails.
 static void update_search(Squad *squad) {
-    if (squad->set_up_phase != SET_UP_NONE) {
-        continue_accumulated_set_up(squad);
-        return;
-    }
-
     // As in the game, the backward search uses the terrain class and corner gap of the first
     // member. With `--fullsearch`, it runs in the same tick.
     bool is_full_search = is_full_search_on;
@@ -645,21 +541,19 @@ static void update_search(Squad *squad) {
         result = gc_update_search(&squad->search, budget);
     unstamp_parked();
 
-    // The set-up depends on the planning: neural, accumulated over ticks, on worker threads, or
-    // at once. A backward search that still has to run delays the denial.
+    // The set-up depends on the planning: neural, on worker threads, or at once. A backward search that still has to run delays the denial.
     bool is_neural = is_neural_planning_active();
     bool is_hand_made = is_hand_made_planning_active();
-    bool is_accumulated = is_set_up_accumulate_on && is_hand_made;
-    bool can_thread = is_hand_made && is_smooth_on && !is_accumulated;
+    bool can_thread = is_hand_made && is_smooth_route_on;
     bool is_threaded = is_set_up_threads_on && can_thread;
     bool has_backward_to_run = must_start_backward && !is_full_search;
     bool is_denied = result == GC_SEARCH_FAILED && !has_backward_to_run;
 
-    // WHY: a destination inside the stamped cells of a parked squad has no stamped path. The
-    // mod then keeps the game route, which the game searched without stamps
-    // (`take_route_around_parked`, bridge.c); the order of a new move searches once more
-    // without stamps instead of failing. A re-route keeps failing, so that `--parkrobust`
-    // keeps the old route.
+    // A destination inside the stamped cells of a parked squad has no stamped path. The mod
+    // then keeps the game route, which the game searched without stamps
+    // (`take_route_around_parked()`, bridge.c). The simulator would otherwise deny moves that
+    // the mod lets through. A re-route still fails, and with `--smoothroute`, `fail_move()` keeps
+    // its old route.
     bool can_search_unstamped = !is_unstamped && !squad->is_rerouting
                                 && avoid_mode != AVOID_ORIGINAL;
     if (is_denied && can_search_unstamped) {
@@ -675,9 +569,6 @@ static void update_search(Squad *squad) {
     }
     if (result == GC_SEARCH_FOUND && is_neural) {
         start_neural_move(squad);
-    } else if (result == GC_SEARCH_FOUND && is_accumulated) {
-        squad->set_up_phase = SET_UP_WAITING;
-        continue_accumulated_set_up(squad);
     } else if (result == GC_SEARCH_FOUND && is_threaded)
         begin_threaded_set_up(squad);
     else if (result == GC_SEARCH_FOUND)

@@ -1,11 +1,10 @@
 // Group focus: a double press of a group key (1 to 0) selects the group as in the base game, and
-// then moves the camera to one of its squads. With `is_group_center_on`, the camera centers on
-// the squad, no farther than the game's tracking camera at its largest zoom level, keeps its
-// turn and tilt, and then follows the squad until another camera move. During the follow, a
-// turn or tilt input orbits the camera around the unit, and each mouse wheel step moves it to
-// the game's tracking camera distance at the next zoom level. Without `is_group_center_on`, the
-// camera tracks the squad, as a double click on a squad does. In a group of several squads, each
-// further double press of the same key moves the camera to the next squad.
+// then centers the camera on one of its squads, no farther than the game's tracking camera at
+// its largest zoom level. The camera keeps its turn and tilt, and then follows the squad until
+// another camera move. During the follow, a turn or tilt input orbits the camera around the
+// unit, and each mouse wheel step moves it to the game's tracking camera distance at the next
+// zoom level. In a group of several squads, each further double press of the same key moves the
+// camera to the next squad.
 //
 // Addresses are code and data addresses in gc.exe, and the other numbers below are byte offsets
 // in game objects. Each `*_STOLEN_BYTES` constant is the length of the whole instructions that a
@@ -19,21 +18,15 @@
 #include "game_object.h"
 #include "sim.h"
 
-#define THISCALL __attribute__((thiscall))
-
 // Selects a group. Its only caller is the key handler (0x4d04d0), for keys 1 to 0 without the
 // group-assign modifier. `is_new_selection` is 1 when Shift is not held, and 0 adds the group to
 // the selection. The stolen bytes are push ebx, push esi, and mov esi, [esp+0xc].
 #define SELECT_GROUP_ADDRESS 0x4b8520
 #define SELECT_GROUP_STOLEN_BYTES 6
 
-// Game functions that the double click on a squad (0x4b6de0) calls to follow it, and two squad
-// member functions.
-#define FOLLOW_ENTITY_ADDRESS 0x4aee10        // stores the id at camera +0x64c (0x4c0dc0)
-#define PICK_FOLLOW_ZOOM_ADDRESS 0x4b5ea0     // zoom distance at +0x808, +0x80c, from 5 levels
+// Squad member functions
 #define HAS_MEMBERS_ADDRESS 0x4c6920          // nonzero when the member list is not empty
 #define GET_FIRST_MEMBER_ADDRESS 0x4c6930     // 16-bit entity id, 600 for an empty list
-#define MOVE_VIEW_AT_ONCE 0                   // follow flag of a squad icon double click
 
 // Game functions that move the camera without turning or zooming it. The game calls them with
 // the same flags when the player clicks an object in a side panel list.
@@ -166,10 +159,6 @@
 
 typedef void(THISCALL *SelectGroupFunction)(void *game_interface, unsigned group_index,
                                              int is_new_selection);
-// `follow_flag` 0 moves the view to the entity at once. TODO: confirm what a nonzero flag does.
-typedef void(THISCALL *FollowEntityFunction)(void *game_interface, unsigned entity_id,
-                                             int follow_flag);
-typedef void(THISCALL *PickFollowZoomFunction)(void *game_interface);
 // `FreeCameraFunction` puts the camera in free mode 1 and clears the tracked entity id at
 // interface +0x810 (600 means none). A tracking camera gets its tracking angles copied into the
 // free angles; otherwise, the view would jump.
@@ -272,17 +261,6 @@ static int list_group_squads(const void *game_interface, int group_index, void *
         node = read_pointer(node, GROUP_NODE_NEXT);
     }
     return squad_count;
-}
-
-
-// `track_entity` makes the camera track the entity `entity_id` with the calls and the flag of the
-// game's double click on a squad icon (0x4b6de0). The camera then turns toward the unit heading,
-// takes the tracking tilt and zoom, and moves with the unit.
-static void track_entity(void *game_interface, uint16_t entity_id) {
-    PickFollowZoomFunction pick_follow_zoom = (PickFollowZoomFunction)PICK_FOLLOW_ZOOM_ADDRESS;
-    FollowEntityFunction follow_entity = (FollowEntityFunction)FOLLOW_ENTITY_ADDRESS;
-    pick_follow_zoom(game_interface);
-    follow_entity(game_interface, entity_id, MOVE_VIEW_AT_ONCE);
 }
 
 
@@ -582,16 +560,15 @@ static void center_camera(void *game_interface, uint8_t squad_number, uint16_t e
     // back to a zoom level, for example at the next zoom input. Near a map edge, the camera
     // update (0x4c09d0) keeps the camera inside the map limits at camera +0x6e8 to +0x6f4, which
     // could put it closer to the unit or off the line of sight. That target shift would also stop
-    // the follow. TODO: confirm in game.
+    // the follow. TODO: confirm.
     set_camera_target(camera, target_x, target_ground_height, target_y, IS_TARGET_MOVE_SMOOTH,
                       IS_CAMERA_HEIGHT_ADDED);
     start_follow(game_interface, camera, squad_number, entity_id, view_distance);
 }
 
 
-// `focus_group_squad` moves the camera to the first unit of the next squad in group
-// `group_index`. With `is_group_center_on`, it centers the camera on that unit and follows the
-// squad; otherwise, it makes the camera track the unit.
+// `focus_group_squad` centers the camera on the first unit of the next squad in group
+// `group_index`, and follows that squad.
 static void focus_group_squad(void *game_interface, int group_index) {
     void *squads[MAX_GROUP_SQUADS];
     int squad_count = list_group_squads(game_interface, group_index, squads);
@@ -610,10 +587,7 @@ static void focus_group_squad(void *game_interface, int group_index) {
     GetFirstMemberFunction get_first_member = (GetFirstMemberFunction)GET_FIRST_MEMBER_ADDRESS;
     uint16_t entity_id = get_first_member(squads[squad_index]);
     uint8_t squad_number = read_byte(squads[squad_index], SQUAD_NUMBER);
-    if (is_group_center_on)
-        center_camera(game_interface, squad_number, entity_id);
-    else
-        track_entity(game_interface, entity_id);
+    center_camera(game_interface, squad_number, entity_id);
     write_log("group %d double press: camera on squad %d of %d", group_index, squad_index + 1,
               squad_count);
 }
@@ -656,26 +630,20 @@ static void THISCALL hook_key_camera(void *game_interface) {
 }
 
 
-// STALE: the key camera hook (inverted wheel in every camera mode) is installed in any case.
-// `install_group_focus_hook` hooks the group selection while `is_group_focus_on` is set, and the
-// camera update for the squad follow when `is_group_center_on` is also set.
+// `install_group_focus_hook` hooks the key camera, which inverts the mouse wheel zoom in every
+// camera mode, then the group selection, and the camera update for the squad follow. The
+// camera update hook is skipped when the group selection hook fails.
 void install_group_focus_hook(InstallHookFunction install_hook) {
     original_key_camera = install_hook(KEY_CAMERA_ADDRESS, KEY_CAMERA_STOLEN_BYTES,
                                        (const void *)hook_key_camera);
     if (!original_key_camera)
         write_log("hook of the key camera failed: the mouse wheel keeps the game's zoom direction");
-    if (!is_group_focus_on)
-        return;
     original_select_group = install_hook(SELECT_GROUP_ADDRESS, SELECT_GROUP_STOLEN_BYTES,
                                          (const void *)hook_select_group);
     if (!original_select_group) {
         write_log("hook of the group selection failed: group keys keep the game behavior");
         return;
     }
-
-    // Without centering, the game's own tracking moves the camera with the unit.
-    if (!is_group_center_on)
-        return;
     original_camera_update = install_hook(CAMERA_UPDATE_ADDRESS, CAMERA_UPDATE_STOLEN_BYTES,
                                           (const void *)hook_camera_update);
     if (!original_camera_update)

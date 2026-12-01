@@ -25,17 +25,7 @@
 // - replay_side.js: the formatters, the table rows, the squad cards and the legend.
 // - replay.js: the state, the choice of the run, the playback and `initialize`.
 
-const DEFAULT_SCENARIO = "cross"; // The page shows this scenario when its address names none.
-// Factions of the faction tabs. The trace of the page holds the runs of the first faction, the
-// scenarios as written. Each other faction loads its runs, the same scenarios and seeds with its
-// own unit types, from its data file beside the page the first time that its tab is selected.
-const FACTIONS = [
-  { name: "crayven", label: "Crayven", file: null },
-  { name: "order", label: "Order of the New Dawn", file: "faction_order.json" },
-  { name: "phoenix", label: "Phoenix", file: "faction_phoenix.json" },
-];
-// The page address puts a faction other than the first before the run, as in "order:ridge-coord".
-const FACTION_SEPARATOR = ":";
+const DEFAULT_SCENARIO = "headon"; // The page shows this scenario when its address names none.
 
 // These values control the playback time.
 const MILLISECONDS_PER_SECOND = 1000;
@@ -55,8 +45,6 @@ const PLAY_ICON_HTML = BUTTON_ICON_START + PLAY_TRIANGLE_SVG + BUTTON_ICON_END;
 
 let mode = DEFAULT_MODE; // This is the mode of the shown run.
 let run = null; // This is the run of the trace that the page shows.
-let factionName = FACTIONS[0].name; // This is the faction of the runs in `TRACE.runs`.
-const factionRuns = { [FACTIONS[0].name]: TRACE.runs }; // These are the loaded runs, by faction.
 let timeSeconds = 0; // This is the moment that the map shows.
 let isPlaying = false;
 let lastStepMilliseconds = 0; // The last playback step ran at this `performance.now()` time.
@@ -123,36 +111,22 @@ function selectRun(hash) {
   draw();
 }
 
-// ------------------------------------------------------------------------------------------------
-// `showAddress` shows the faction and the run that the page address `hash` names, after it loads
-// the runs of that faction when they are not loaded yet.
-// Edge case: When the data file cannot load, for example on a page opened as a local file, the
-//   description says so and the page keeps its runs.
-// ------------------------------------------------------------------------------------------------
-async function showAddress(hash) {
-  // Split the faction from the run. An address without a known faction names the first faction.
-  const separatorIndex = hash.indexOf(FACTION_SEPARATOR);
-  const namedFaction = separatorIndex < 0 ? "" : hash.slice(0, separatorIndex);
-  const runHash = separatorIndex < 0 ? hash : hash.slice(separatorIndex + 1);
-  const faction = FACTIONS.find((entry) => entry.name === namedFaction) || FACTIONS[0];
+const buildHash = (name, modeName) => modeName === DEFAULT_MODE ? name : name + "-" + modeName;
 
-  // Load the runs of the faction once.
-  if (!(faction.name in factionRuns)) {
-    try {
-      const response = await fetch(faction.file);
-      factionRuns[faction.name] = (await response.json()).runs;
-    } catch (error) {
-      getElement("desc").textContent = "The runs of " + faction.label + " could not load.";
-      return;
-    }
+
+// STALE: the faction is fixed per page; it shows the run that `hash` names
+function showAddress(hash) {
+  selectRun(hash || DEFAULT_SCENARIO);
+}
+
+
+// WHY: one published file may hold at most 16 MB, so the runs of a page lie in data files beside it.
+// WHY: a republish keeps the file names, and a cached file of an older version would lack runs.
+async function loadRuns() {
+  for (const file of PAGE.data_files) {
+    const response = await fetch(file, { cache: "no-cache" });
+    TRACE.runs.push(...(await response.json()).runs);
   }
-
-  // Show the runs of the faction, and mark its tab.
-  factionName = faction.name;
-  TRACE.runs = factionRuns[faction.name];
-  for (const button of getElement("faction-tabs").querySelectorAll("button"))
-    button.setAttribute("aria-selected", String(button.dataset.faction === faction.name));
-  selectRun(runHash || DEFAULT_SCENARIO);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -203,35 +177,16 @@ function advancePlayback(nowMilliseconds) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// STALE: no faction tabs any more; each faction has its own page
 // `initialize` builds the faction and scenario tabs, connects every control, and shows the run
 // that the page address names.
 // ------------------------------------------------------------------------------------------------
 function initialize() {
   readColors();
 
+  // STALE: no faction tabs any more
   // Make the faction tabs, the scenario tabs and the mode buttons change the page address. The
   // `hashchange` handler below then shows the run.
-  const buildHash = (name, modeName, faction) => {
-    const runHash = modeName === DEFAULT_MODE ? name : name + "-" + modeName;
-    if (faction === FACTIONS[0].name)
-      return runHash;
-    return faction + FACTION_SEPARATOR + runHash;
-  };
-  const factionRow = document.createElement("div");
-  factionRow.className = "tab-row";
-  factionRow.setAttribute("role", "presentation");
-  for (const faction of FACTIONS) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.setAttribute("role", "tab");
-    button.dataset.faction = faction.name;
-    button.textContent = faction.label;
-    button.addEventListener("click", () => {
-      location.hash = buildHash(run.name, mode, faction.name);
-    });
-    factionRow.append(button);
-  }
-  getElement("faction-tabs").append(factionRow);
   const appendTabRow = (names) => {
     const row = document.createElement("div");
     row.className = "tab-row";
@@ -243,7 +198,7 @@ function initialize() {
       button.dataset.name = name;
       button.textContent = name;
       button.addEventListener("click", () => {
-        location.hash = buildHash(name, mode, factionName);
+        location.hash = buildHash(name, mode);
       });
       row.append(button);
     }
@@ -261,7 +216,7 @@ function initialize() {
     appendTabRow(seedNames);
   for (const button of getElement("modes").children) {
     button.addEventListener("click", () => {
-      location.hash = buildHash(run.name, button.dataset.mode, factionName);
+      location.hash = buildHash(run.name, button.dataset.mode);
     });
   }
 
@@ -341,8 +296,7 @@ function initialize() {
 
 // Wait for the web fonts before the first drawing, because the canvas text uses them and does not
 // redraw when they arrive.
-if (document.fonts && document.fonts.ready) {
-  document.fonts.ready.then(initialize);
-} else {
-  initialize();
-}
+const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+Promise.all([fontsReady, loadRuns()]).then(initialize, () => {
+  getElement("desc").textContent = "The runs of this page could not load.";
+});

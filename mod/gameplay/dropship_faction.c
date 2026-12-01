@@ -1,7 +1,7 @@
 // Dropship model fix for mission scripts. Some `Dropship` actions in the base game mission
 // scripts name the Crayven force for dropships that land Order units, and the game then shows
-// them with the Crayven model. With the `dropship_faction_fix` switch on, the mod hooks the
-// server dropship constructor and gives these known drops the Order faction instead.
+// them with the Crayven model. The mod hooks the server dropship constructor and gives these
+// known drops the Order faction instead. This fix has no setting.
 //
 // The script action `Dropship` reads a force name, a position (x, z) and a rotation (parser
 // 0x519100, case 8). Its perform function (0x51a110, case 8) turns the name into a faction with
@@ -150,11 +150,9 @@ static void *THISCALL hook_server_dropship_construct(void *dropship, const float
 }
 
 
-// `install_dropship_faction_fix` hooks the server dropship constructor while the
-// `dropship_faction_fix` switch is on. It works with or without the dropship call feature.
-void install_dropship_faction_fix(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!config->is_dropship_faction_fix_on)
-        return;
+// `install_dropship_faction_fix` hooks the server dropship constructor. It works with or without
+// the dropship call feature.
+void install_dropship_faction_fix(InstallHookFunction install_hook) {
     original_server_dropship_construct =
         install_hook(SERVER_DROPSHIP_CONSTRUCT_ADDRESS, SERVER_DROPSHIP_CONSTRUCT_STOLEN_BYTES,
                      (const void *)hook_server_dropship_construct);

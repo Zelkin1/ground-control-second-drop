@@ -2,8 +2,8 @@
 // the replacement textures in data/textures. The game file open (0x411830) first tries a path as
 // a loose file with `CreateFileA`, relative to the working folder data/, and only then the
 // archives. A replacement file therefore wins over the archive copy. In original mode, the
-// `CreateFileA` hook reports reads of `textures/...` as missing, and the game reads the archive
-// copy instead.
+// `CreateFileA` hook reports reads of `textures/...` as missing, except for the mod-only files,
+// and the game reads the archive copy instead.
 //
 // The hook replaces the gc.exe import table slot of `CreateFileA`, since the loader's
 // `install_hook` only patches function starts with a C function. On a key press, the game
@@ -20,8 +20,6 @@
 
 #include "mod.h"
 #include "game_object.h"
-
-#define THISCALL __attribute__((thiscall))
 
 #define KEY_DOWN_BIT 0x8000                    // bit set by `GetAsyncKeyState()` while held
 #define CREATE_FILE_IMPORT_ADDRESS 0x60d124    // import table slot of `CreateFileA`
@@ -44,6 +42,7 @@
 #define BOUND_TEXTURE_ADDRESS 0x6b08d8         // device texture that the texture bind set last
 #define LOOSE_TEXTURE_PATTERN "textures\\*.tga" // replacement files, relative to data/
 #define TEXTURE_FOLDER_NAME "textures"
+#define MOD_TEXTURE_PREFIX "gcsd_"              // name start of the mod-only files
 #define MAX_REPLACED_TEXTURES 256              // later replacement files are not reloaded
 #define TEXTURE_NAME_BUFFER_SIZE 64            // buffer size, with the terminating zero
 
@@ -71,15 +70,28 @@ static bool is_texture_path(const char *path) {
 }
 
 
+// `is_mod_texture` returns whether the file name in `path` starts with `MOD_TEXTURE_PREFIX`, in
+// any letter case. Such files exist only in the mod, such as the title screen logo, and have no
+// archive copy. Hidden in original mode, they would fail to load.
+static bool is_mod_texture(const char *path) {
+    const char *slash = strrchr(path, '/');
+    const char *backslash = strrchr(path, '\\');
+    const char *separator = slash > backslash ? slash : backslash;
+    const char *base_name = separator ? separator + 1 : path;
+    return _strnicmp(base_name, MOD_TEXTURE_PREFIX, strlen(MOD_TEXTURE_PREFIX)) == 0;
+}
+
+
 // `hook_create_file` replaces `CreateFileA` for gc.exe. In original mode, it fails each read of a
-// file in `textures`, and the game file open (0x411830) then reads the archive copy. Writes and
-// other files go to the real `CreateFileA`.
+// file in `textures`, except the mod-only files, and the game file open (0x411830) then reads the
+// archive copy. Writes and other files go to the real `CreateFileA`.
 static HANDLE WINAPI hook_create_file(LPCSTR path, DWORD access, DWORD share_mode,
                                       LPSECURITY_ATTRIBUTES security, DWORD disposition,
                                       DWORD flags, HANDLE template_file) {
     bool is_reading = access == GENERIC_READ && disposition == OPEN_EXISTING;
-    bool is_texture_read = path && is_reading && is_texture_path(path);
-    if (is_original_mode && is_texture_read) {
+    bool is_hidden_texture_read =
+        path && is_reading && is_texture_path(path) && !is_mod_texture(path);
+    if (is_original_mode && is_hidden_texture_read) {
         SetLastError(ERROR_FILE_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
     }
@@ -117,6 +129,13 @@ void stop_texture_switch(void) {
     if (is_import_hooked)
         write_import(game_create_file);
     is_import_hooked = false;
+}
+
+
+// `is_original_texture_mode` returns whether the game reads the original textures from its
+// archives instead of the replacement files.
+bool is_original_texture_mode(void) {
+    return is_original_mode;
 }
 
 

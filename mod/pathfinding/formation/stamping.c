@@ -12,8 +12,6 @@
 #define NO_PARKED_AREA (-1)
 #define WHOLE_PARKING_RING_METERS 2.0f          // ring spacing for whole-formation shifts
 #define WHOLE_PARKING_MAX_RINGS 25              // shifts reach up to 50 m
-#define FNV_OFFSET_BASIS 2166136261u            // 32-bit FNV-1a constants
-#define FNV_PRIME 16777619u
 
 // Undo log of the stamps on this thread: the index and old value of each stamped cell.
 static _Thread_local int stamped_cell_indices[MAX_STAMPED_CELLS];
@@ -251,12 +249,12 @@ int find_stopped_hull(const Squad *parked, V2 *hull, float *max_radius) {
 
 
 // `stamp_parked_disc()` stamps the disc around a parked body of `body_radius`, grown by the
-// stamp margin. With the infantry-stamp switch, an infantry squad gets a margin of one
-// infantry width and the cell center test instead. Its route then keeps one infantry width
-// from parked bodies, and no more.
+// stamp margin. With `--smoothroute`, an infantry squad gets a margin of one infantry width and
+// the cell center test instead. Its route then keeps one infantry width from parked bodies, and
+// no more.
 static void stamp_parked_disc(const Squad *moving_squad, V2 center, float body_radius,
                               int start_cell_index, int end_cell_index) {
-    bool is_tight = is_infantry_stamp_on && is_infantry_type(moving_squad->unit_type);
+    bool is_tight = is_smooth_route_on && is_infantry_type(moving_squad->unit_type);
     float margin = PARKED_STAMP_MARGIN_METERS;
     if (is_tight)
         margin = 2 * moving_squad->unit_type->radius;
@@ -333,7 +331,7 @@ static void stamp_rerouting_obstacles(const Squad *moving_squad, int start_cell_
 
 
 // `stamp_parked_units()` stamps a disc around each parked unit of the other idle squads. Units
-// in a carrier stay unstamped, and with `are_boarders_ignored`, so do squads that board the
+// in a carrier stay unstamped, and with `--squadscoordination`, so do squads that board the
 // moving squad.
 static void stamp_parked_units(const Squad *moving_squad, int start_cell_index,
                                int end_cell_index) {
@@ -342,7 +340,8 @@ static void stamp_parked_units(const Squad *moving_squad, int start_cell_index,
         const Squad *other_squad = &squads[other->squad_index];
         bool is_other_unit = other_squad != moving_squad && !other->is_carried;
         bool is_boarding_squad = is_squad_boarding(other_squad, moving_squad);
-        bool is_stamped_other = is_other_unit && !(are_boarders_ignored && is_boarding_squad);
+        bool is_ignored_boarder = is_squad_coordination_on && is_boarding_squad;
+        bool is_stamped_other = is_other_unit && !is_ignored_boarder;
         bool is_parked = other->is_stopped && !is_squad_busy(other_squad);
         if (is_stamped_other && is_parked)
             stamp_unit(other, moving_squad, start_cell_index, end_cell_index);
@@ -640,16 +639,4 @@ int take_nested_stamp_count(void) {
     int count = nested_stamp_count;
     nested_stamp_count = 0;
     return count;
-}
-
-
-// `hash_stamped_cells()` returns an FNV-1a hash of the stamped cells and their old values,
-// mixing whole words instead of bytes. `run_smoothing()` compares it to detect new stamps.
-uint32_t hash_stamped_cells(void) {
-    uint32_t hash = FNV_OFFSET_BASIS;
-    for (int stamp_index = 0; stamp_index < stamped_count; stamp_index++) {
-        hash = (hash ^ (uint32_t)stamped_cell_indices[stamp_index]) * FNV_PRIME;
-        hash = (hash ^ (uint32_t)stamped_values[stamp_index]) * FNV_PRIME;
-    }
-    return hash;
 }

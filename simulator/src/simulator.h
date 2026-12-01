@@ -38,14 +38,17 @@ extern const UnitType LIGHT_TANK;
 extern const UnitType HEAVY_TANK;
 extern const UnitType MARINE;
 extern const UnitType COMMAND_APC;
+extern const UnitType SCOUT_VEHICLE;
+extern const UnitType ARTILLERY_VEHICLE;
+extern const UnitType JAEGER;
 
 // `get_faction_unit_type` returns the unit type of `faction` that has the same role as the
 // Crayven type `unit_type`. A type that is not a Crayven type is returned unchanged.
 const UnitType *get_faction_unit_type(const UnitType *unit_type, int faction);
 
 // Number of scenarios, and number of those that run when no scenario is named.
-#define SCENARIO_COUNT 24
-#define RUN_ORDER_COUNT 21
+#define SCENARIO_COUNT 18
+#define RUN_ORDER_COUNT 15
 
 // Formation layouts of the scenario squads (`--layout`).
 enum { LAYOUT_SQUARE, LAYOUT_LINE, LAYOUT_COUNT };
@@ -162,9 +165,5 @@ void begin_trace_run(int scenario_index);
 void write_trace_frame(bool is_first);
 void report_squad(int scenario_index, int squad_index);
 void write_trace_grid(void);
-
-// `read_clock_seconds` reads the high-resolution clock, for compute time measurements. Only
-// differences between two readings are meaningful.
-double read_clock_seconds(void);
 
 #endif

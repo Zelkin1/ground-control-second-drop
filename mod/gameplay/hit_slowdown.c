@@ -1,7 +1,7 @@
-// Hit slowdown setting (`disablehitslow` in gcmod.ini): units that take damage keep their
-// speed. For each projectile that ends within a 4 m box around a unit, the game adds 1 s, up
-// to 4 s, to the unit's slow timer. While the timer runs, the game speed effects function
-// lowers the top speed (x0.5 Crayven, x0.9 Order, x0.75 Phoenix); a hook hides the timer.
+// Hit slowdown setting (`disablehitslow`): units that take damage keep their speed. For each
+// projectile that ends within a 4 m box around a unit, the game adds 1 s, up to 4 s, to the
+// unit's slow timer. While the timer runs, the game speed effects function lowers the top speed
+// (x0.5 Crayven, x0.9 Order, x0.75 Phoenix); a hook hides the timer.
 
 #include "mod.h"
 #include "game_entity.h"

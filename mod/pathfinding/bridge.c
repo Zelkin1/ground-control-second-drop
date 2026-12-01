@@ -1,4 +1,4 @@
-// Connects the game to the formation movement code, which the simulator shares (sim.h). The
+// Connects the game to the formation movement code of this folder (sim.h). The
 // game hooks call the `note_*` functions, and the bridge copies the game squads and their
 // ground units into `squads` and `units`. Once per game frame, `begin_frame()` starts and
 // updates the formations; `tick_formation_mover()` then moves each formation member in place
@@ -72,10 +72,8 @@
 #define PLAYER_SIDE 0
 #define COMPUTER_SIDE 1
 
-// The re-route search gets the expansions of a full game search, which fails after 500
-// expansions (`MAX_EXPANSIONS` in path_search.c), and ends on the destination itself.
-#define REROUTE_SEARCH_BUDGET 500
-#define REROUTE_SEARCH_TOLERANCE_METERS 0.0f
+// The route searches around parked squads end on the destination itself.
+#define ROUTE_SEARCH_TOLERANCE_METERS 0.0f
 #define REPEATED_ORDER_METERS 1.0f             // closer destinations repeat the current order
 
 #define MAX_UNIT_TYPES 128                     // most unit types that the bridge keeps
@@ -87,7 +85,7 @@ typedef void(THISCALL *MoverFunction)(void *mover);
 typedef void(THISCALL *TurnFunction)(void *mover, float steering);
 typedef void(THISCALL *StopMoverFunction)(void *mover, const void *point);
 
-// Links a game squad to the simulator squad with the same index in `squads`.
+// Links a game squad to the pathfinding squad with the same index in `squads`.
 typedef struct {
     void *squad_object;          // game squad, or NULL for a free slot
     bool was_updated;            // the game updated the squad since the frame began
@@ -120,6 +118,23 @@ static int unit_type_count;
 // Formation set-ups sent to the worker threads during the current frame.
 static ThreadedSetUp frame_set_ups[MAX_SQUADS];
 static int frame_set_up_count;
+
+// A game path search around parked squads that runs over several frames, for a new order or a
+// re-route. The search starts at the front unit of the squad, and its result replaces the route.
+typedef struct {
+    GcRequest request;
+    bool is_running;                           // `request` holds a search that has not ended
+    bool is_backward;                          // the search grows from `destination` to `from`
+    bool is_reroute;                           // false for the search of a new order
+    bool has_stepped_this_frame;
+    V2 from;                                   // front unit position when the search started
+    V2 destination;
+    int terrain_class;                         // of the front unit
+    float corner_gap;                          // of the front unit, from `get_corner_gap()`
+    float parking_positions[2 * MAX_MEMBERS];  // x, y pair of each member, for the set-up
+} RouteSearch;
+
+static RouteSearch route_searches[MAX_SQUADS];   // indexed by squad slot
 static double last_clock_seconds = -1;           // -1 until the first frame of a map
 static bool is_mod_on = true;
 static DWORD last_squad_update_ticks;            // `GetTickCount()` value, 0 before any update
@@ -143,7 +158,7 @@ void start_bridge(void) {
 }
 
 
-// `find_unit_type` returns the simulator unit type for a game type object. It reads the type
+// `find_unit_type` returns the pathfinding unit type for a game type object. It reads the type
 // from the game the first time and keeps it for later calls.
 static const UnitType *find_unit_type(const void *type_object) {
     for (int type_index = 0; type_index < unit_type_count; type_index++) {
@@ -200,7 +215,7 @@ static int find_squad_slot(const void *squad_object) {
 }
 
 
-// `add_squad_slot` gives a new game squad a free slot and resets the simulator squad of that
+// `add_squad_slot` gives a new game squad a free slot and resets the pathfinding squad of that
 // slot. It returns the slot, or -1 when all slots are in use.
 static int add_squad_slot(void *squad_object) {
     int slot_index = find_squad_slot(NULL);
@@ -215,7 +230,7 @@ static int add_squad_slot(void *squad_object) {
         .is_reverse_pending = false,
     };
 
-    // The simulator squad starts empty and idle; `lay_out_units()` adds its members.
+    // The pathfinding squad starts empty and idle; `lay_out_units()` adds its members.
     Squad *squad = &squads[slot_index];
     memset(squad, 0, sizeof *squad);
     squad->squad_index = slot_index;
@@ -236,13 +251,26 @@ static int find_unit_index(const void *entity) {
 }
 
 
-// `free_squad_slot` releases a slot and leaves its simulator squad idle and empty.
+// `cancel_route_search` ends the running route search of a squad slot, if any, and frees its
+// request.
+static void cancel_route_search(int slot_index) {
+    RouteSearch *search = &route_searches[slot_index];
+    if (!search->is_running)
+        return;
+    gc_free_request(&search->request);
+    search->is_running = false;
+}
+
+
+// `free_squad_slot` releases a slot and leaves its pathfinding squad idle and empty.
 static void free_squad_slot(int slot_index) {
     squad_slots[slot_index].squad_object = NULL;
     squad_slots[slot_index].is_forming = false;
     squad_slots[slot_index].has_new_route = false;
     squads[slot_index].state = SQUAD_IDLE;
     squads[slot_index].unit_count = 0;
+    squads[slot_index].set_up_phase = SET_UP_NONE;
+    cancel_route_search(slot_index);
 }
 
 
@@ -389,6 +417,8 @@ static void stop_forming(int slot_index, int game_state) {
         units[unit_index].is_reversing = false;
     squad_slots[slot_index].is_forming = false;
     squad->state = SQUAD_IDLE;
+    squad->set_up_phase = SET_UP_NONE;
+    cancel_route_search(slot_index);
     write_log("t %.1f squad %d: formation following ends (game state %d)", last_clock_seconds,
               slot_index, game_state);
 }
@@ -451,8 +481,8 @@ static void read_game_state(void) {
         }
     }
 
-    // The moving squads reroute around each squad that has just parked, as the simulator does
-    // at an arrival. The reroutes wait until every unit has its position of this frame.
+    // The moving squads reroute around each squad that has just parked, as around a squad that
+    // arrives. The reroutes wait until every unit has its position of this frame.
     if (!is_mod_on)
         return;
     for (int slot_index = 0; slot_index < squad_count; slot_index++) {
@@ -540,11 +570,10 @@ static const char *find_game_movement_reason(int slot_index, int parking_count) 
 }
 
 
-// `set_up_squad_route` gives a squad a route from its front unit through `route_points`, then
-// sets up the formation on it. With `is_threaded`, a worker thread smooths the route, and
-// `finish_frame_set_ups()` completes the set-up later in the frame.
-static void set_up_squad_route(Squad *squad, const V2 *route_points, int point_count,
-                               float *parking_positions, bool is_threaded) {
+// `fill_squad_route` gives a squad a route from its front unit through `route_points`. With
+// `--smoothroute`, it also moves `parking_positions` away from parked units.
+static void fill_squad_route(Squad *squad, const V2 *route_points, int point_count,
+                             float *parking_positions) {
     V2 destination = route_points[point_count - 1];
     int front_index = find_front_unit_index(squad, destination);
     squad->start_position = units[front_index].position;
@@ -553,12 +582,21 @@ static void set_up_squad_route(Squad *squad, const V2 *route_points, int point_c
     memcpy(&squad->route[1], route_points, (size_t)point_count * sizeof(V2));
     squad->route_count = point_count + 1;
 
-    // Switches that move parking positions away from parked units: all positions together, or
-    // each overlapping position on its own.
-    if (is_whole_parked_on)
+    // With `--smoothroute`, the parking positions move away from parked units: first all
+    // positions together, then each position that still overlaps a parked unit on its own.
+    if (is_smooth_route_on) {
         shift_parking_positions(squad, parking_positions);
-    if (is_free_parking_on)
         free_parking_positions(squad, parking_positions);
+    }
+}
+
+
+// `set_up_squad_route` gives a squad a route from its front unit through `route_points`, then
+// sets up the formation on it. With `is_threaded`, a worker thread smooths the route, and
+// `finish_frame_set_ups()` completes the set-up later in the frame.
+static void set_up_squad_route(Squad *squad, const V2 *route_points, int point_count,
+                               float *parking_positions, bool is_threaded) {
+    fill_squad_route(squad, route_points, point_count, parking_positions);
 
     // The worker thread reads copies of the parking positions and facing. The caller's
     // `parking_positions` array would be gone by the time the thread runs.
@@ -578,6 +616,29 @@ static void set_up_squad_route(Squad *squad, const V2 *route_points, int point_c
 }
 
 
+// `stop_members` stops the formation members of a squad where they are.
+static void stop_members(const Squad *squad) {
+    int end_index = squad->first_unit_index + squad->unit_count;
+    for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++)
+        units[unit_index].is_stopped = true;
+}
+
+
+// `cancel_pending_route_search` drops the pending route search of a squad that the game moves.
+// A squad that drives its old route keeps it; a squad that waited for its first route goes idle.
+static void cancel_pending_route_search(int slot_index) {
+    Squad *squad = &squads[slot_index];
+    if (squad->set_up_phase == SET_UP_NONE)
+        return;
+    squad->set_up_phase = SET_UP_NONE;
+    cancel_route_search(slot_index);
+    if (squad->state == SQUAD_SEARCHING) {
+        squad_slots[slot_index].is_forming = false;
+        squad->state = SQUAD_IDLE;
+    }
+}
+
+
 // `finish_frame_set_ups` waits for the worker threads and completes the formation set-ups that
 // `set_up_squad_route()` sent to them during this frame.
 static void finish_frame_set_ups(void) {
@@ -590,41 +651,151 @@ static void finish_frame_set_ups(void) {
 }
 
 
-// `search_route_around_parked` runs the game path search from the front unit of a squad to
-// `destination`, with parked units blocking the grid. It writes the route to `route_points`,
-// at most `MAX_WAYPOINTS - 1` points, and returns their count, or 0 when no path was found.
-static int search_route_around_parked(const Squad *squad, V2 destination, V2 *route_points) {
-    const Unit *front = &units[find_front_unit_index(squad, destination)];
-    GcRequest search;
-    gc_init_request(&search);
-    bool is_found = search_path(front, destination, REROUTE_SEARCH_TOLERANCE_METERS,
-                                REROUTE_SEARCH_BUDGET, &search);
-    int point_count = 0;
-    if (is_found)
-        point_count = gc_get_path(&search, path_points, MAX_WAYPOINTS - 1);
-    gc_free_request(&search);
-    for (int point_index = 0; point_index < point_count; point_index++)
-        route_points[point_index] = get_pair_point(path_points, point_index);
-    return point_count;
+// `set_up_order_route` lays out the formation of a squad on the route of a new order and starts
+// its move.
+static void set_up_order_route(int slot_index, const V2 *route_points, int point_count,
+                               float *parking_positions) {
+    SquadSlot *slot = &squad_slots[slot_index];
+    Squad *squad = &squads[slot_index];
+    slot->is_refilled = false;
+
+    // Only route smoothing runs on worker threads; without it, the set-up stays on this thread.
+    bool is_threaded = is_set_up_threads_on && is_smooth_route_on;
+    set_up_squad_route(squad, route_points, point_count, parking_positions, is_threaded);
+    squad->state = SQUAD_MOVING;
+    slot->is_forming = true;
 }
 
 
-// `take_route_around_parked` replaces the route that the game gave a squad with a route around
-// parked units, when the switch is on and a path exists. The game destination stays the end.
-static void take_route_around_parked(int slot_index) {
-    int count = new_route_counts[slot_index];
-    if (!is_avoid_parked_on || count == 0)
-        return;
-    V2 destination = new_routes[slot_index][count - 1];
+// `set_up_reroute` gives a moving squad the new route of a re-route at once.
+static void set_up_reroute(int slot_index, const V2 *route_points, int point_count,
+                           float *parking_positions) {
+    Squad *squad = &squads[slot_index];
+
+    // The new route is set up on this thread. TODO: confirm why no worker thread is used.
+    set_up_squad_route(squad, route_points, point_count, parking_positions, false);
+    squad->is_move_ahead_reroute = false;
+}
+
+
+// `finish_route_search` ends the route search of a squad and sets up the route it found. Without
+// a path around the parked squads, a new order keeps the game route, and a re-route keeps the
+// current route.
+static void finish_route_search(int slot_index, bool is_found) {
+    RouteSearch *search = &route_searches[slot_index];
+    Squad *squad = &squads[slot_index];
     V2 route_points[MAX_WAYPOINTS];
-    int point_count = search_route_around_parked(&squads[slot_index], destination, route_points);
-    if (point_count == 0)
+    int point_count = 0;
+    if (is_found)
+        point_count = gc_get_path(&search->request, path_points, MAX_WAYPOINTS - 1);
+    for (int point_index = 0; point_index < point_count; point_index++)
+        route_points[point_index] = get_pair_point(path_points, point_index);
+    cancel_route_search(slot_index);
+    squad->set_up_phase = SET_UP_NONE;
+
+    if (search->is_reroute && point_count == 0) {
+        squad->is_move_ahead_reroute = false;
+        write_log("t %.1f re-route: squad %d found no path, keeps its route", last_clock_seconds,
+                  slot_index);
         return;
+    }
+    if (search->is_reroute) {
+        set_up_reroute(slot_index, route_points, point_count, search->parking_positions);
+        return;
+    }
+    if (point_count == 0) {
+        set_up_order_route(slot_index, new_routes[slot_index], new_route_counts[slot_index],
+                           search->parking_positions);
+        return;
+    }
 
     // The order point stays the last route point, as in the game route.
-    route_points[point_count - 1] = destination;
-    memcpy(new_routes[slot_index], route_points, (size_t)point_count * sizeof(V2));
-    new_route_counts[slot_index] = point_count;
+    route_points[point_count - 1] = search->destination;
+    set_up_order_route(slot_index, route_points, point_count, search->parking_positions);
+}
+
+
+// `step_route_search` runs up to `SQUAD_SEARCH_EXPANSIONS` more expansions of the route search
+// of a squad, with the parked squads stamped into the grid, and finishes the search once it ends.
+static void step_route_search(int slot_index) {
+    RouteSearch *search = &route_searches[slot_index];
+    search->has_stepped_this_frame = true;
+    V2 from = search->from;
+    V2 to = search->destination;
+    stamp_parked_for_search(&squads[slot_index], from, to);
+    int result = gc_update_search(&search->request, SQUAD_SEARCH_EXPANSIONS);
+
+    // As in the game search, a search fails after 500 expansions in all (`MAX_EXPANSIONS` in
+    // path_search.c). A failed forward search then starts once more backward, from the
+    // destination, as `search_path()` does, and takes its first step in the next frame.
+    bool must_start_backward = result == GC_SEARCH_FAILED && !search->is_backward;
+    if (must_start_backward) {
+        gc_start_search(&search->request, GC_SEARCH_BACKWARD, from.x, from.y, to.x, to.y,
+                        search->terrain_class, search->corner_gap,
+                        ROUTE_SEARCH_TOLERANCE_METERS);
+        search->is_backward = true;
+    }
+    unstamp_parked();
+    if (result == GC_SEARCH_FOUND)
+        finish_route_search(slot_index, true);
+    else if (result == GC_SEARCH_FAILED && !must_start_backward)
+        finish_route_search(slot_index, false);
+}
+
+
+// `start_stepped_route_search` starts a route search around parked squads from the front unit
+// of a squad to `destination`, and takes its first step. Like the game squad search, it runs
+// `SQUAD_SEARCH_EXPANSIONS` expansions per frame until it ends.
+static void start_stepped_route_search(int slot_index, V2 destination,
+                                       const float *parking_positions, bool is_reroute) {
+    SquadSlot *slot = &squad_slots[slot_index];
+    Squad *squad = &squads[slot_index];
+    RouteSearch *search = &route_searches[slot_index];
+    cancel_route_search(slot_index);
+    const Unit *front = &units[find_front_unit_index(squad, destination)];
+    search->from = front->position;
+    search->terrain_class = front->unit_type->terrain_class;
+    search->corner_gap = get_corner_gap(front);
+    search->destination = destination;
+    search->is_reroute = is_reroute;
+    search->is_backward = false;
+
+    // The search keeps the parking positions for the set-up in a later frame. The caller's
+    // `parking_positions` array would be gone by then.
+    size_t parking_bytes = (size_t)squad->unit_count * 2 * sizeof(float);
+    memcpy(search->parking_positions, parking_positions, parking_bytes);
+
+    // A squad that drives in formation keeps its old route during the search, and another squad
+    // waits with its members stopped.
+    bool has_old_route = slot->is_forming && squad->state == SQUAD_MOVING;
+    if (!has_old_route) {
+        squad->state = SQUAD_SEARCHING;
+        stop_members(squad);
+    }
+    slot->is_forming = true;
+    squad->set_up_phase = SET_UP_WAITING;
+
+    // The parked squads are stamped only around each search call, here and in each step.
+    // Stamps left in the grid between frames would block the line of sight of the game's aiming.
+    gc_init_request(&search->request);
+    stamp_parked_for_search(squad, search->from, destination);
+    gc_start_search(&search->request, GC_SEARCH_FORWARD, search->from.x, search->from.y,
+                    destination.x, destination.y, search->terrain_class, search->corner_gap,
+                    ROUTE_SEARCH_TOLERANCE_METERS);
+    unstamp_parked();
+    search->is_running = true;
+    step_route_search(slot_index);
+}
+
+
+// `step_route_searches` gives each running route search that has not stepped in this frame
+// its step.
+static void step_route_searches(void) {
+    for (int slot_index = 0; slot_index < squad_count; slot_index++) {
+        const RouteSearch *search = &route_searches[slot_index];
+        if (search->is_running && !search->has_stepped_this_frame)
+            step_route_search(slot_index);
+    }
 }
 
 
@@ -645,6 +816,7 @@ static void start_formation(int slot_index) {
     const char *source = get_order_source(slot->squad_object);
     const char *game_movement_reason = find_game_movement_reason(slot_index, parking_count);
     if (game_movement_reason) {
+        cancel_pending_route_search(slot_index);
         int game_state = read_int(slot->squad_object, SQUAD_STATE);
         write_log("t %.1f order: squad %d (%s), game movement: %s (game state %d)",
                   last_clock_seconds, slot_index, source, game_movement_reason, game_state);
@@ -666,22 +838,25 @@ static void start_formation(int slot_index) {
     squad->facing = v2(read_float(slot->squad_object, SQUAD_FACING_X),
                        read_float(slot->squad_object, SQUAD_FACING_Y));
 
-    // Only route smoothing runs on worker threads; without it, the set-up stays on this thread.
-    take_route_around_parked(slot_index);
-    bool is_threaded = is_set_up_threads_on && is_smooth_on;
-    set_up_squad_route(squad, new_routes[slot_index], new_route_counts[slot_index],
-                       parking_positions, is_threaded);
-    squad->state = SQUAD_MOVING;
-    slot->is_forming = true;
-    slot->is_refilled = false;
+    // With `--smoothroute` on, a route around parked squads to the game destination replaces
+    // the game route. Its search spreads over frames, and the set-up follows when it ends.
+    int point_count = new_route_counts[slot_index];
+    if (is_smooth_route_on && point_count > 0) {
+        start_stepped_route_search(slot_index, new_routes[slot_index][point_count - 1],
+                                   parking_positions, false);
+        return;
+    }
+    set_up_order_route(slot_index, new_routes[slot_index], point_count, parking_positions);
 }
 
 
-// `start_route_search` gives a moving squad a new route around parked units to its current
-// destination. Unlike the simulator, which spreads this search over ticks, it searches at once.
-// The squad keeps its route when the parking positions do not match its members or no path
-// exists.
+// `start_route_search` starts a search for a new route around parked units to the current
+// destination of a moving squad, which spreads over frames. The squad keeps its route when the
+// parking positions do not match its members or no path exists.
 void start_route_search(Squad *squad) {
+    // A re-route would throw away the new route that a pending route search is finding.
+    if (squad->set_up_phase != SET_UP_NONE)
+        return;
     note_reroute_anchor(squad);
     int slot_index = squad->squad_index;
     float parking_positions[2 * MAX_MEMBERS];
@@ -689,19 +864,7 @@ void start_route_search(Squad *squad) {
                                                parking_positions, MAX_MEMBERS);
     if (parking_count != squad->unit_count)
         return;
-
-    V2 route_points[MAX_WAYPOINTS];
-    int point_count = search_route_around_parked(squad, squad->destination, route_points);
-    if (point_count == 0) {
-        squad->is_move_ahead_reroute = false;
-        write_log("t %.1f re-route: squad %d found no path, keeps its route", last_clock_seconds,
-                  slot_index);
-        return;
-    }
-
-    // The new route is set up on this thread. TODO: confirm why no worker thread is used.
-    set_up_squad_route(squad, route_points, point_count, parking_positions, false);
-    squad->is_move_ahead_reroute = false;
+    start_stepped_route_search(slot_index, squad->destination, parking_positions, true);
 }
 
 
@@ -721,12 +884,15 @@ static void check_stamp_leaks(void) {
 }
 
 
-// `begin_frame` updates the simulator state once per game frame, before any formation member
-// moves: it reads the game squads, starts the formations for new routes, and advances the
-// formations of the moving squads.
+// `begin_frame` updates the pathfinding state once per game frame, before any formation member
+// moves: it reads the game squads, starts the formations for new routes, continues the route
+// searches, and advances the formations of the moving squads.
 static void begin_frame(void) {
     tick_seconds = *(const float *)GAME_FRAME_SECONDS_ADDRESS;
     now_seconds += tick_seconds;
+    // Each route search takes at most one step per frame.
+    for (int slot_index = 0; slot_index < MAX_SQUADS; slot_index++)
+        route_searches[slot_index].has_stepped_this_frame = false;
     check_stamp_leaks();
     count_neural_frame();
     free_stale_slots();
@@ -738,15 +904,20 @@ static void begin_frame(void) {
         if (squad_slots[slot_index].has_new_route)
             start_formation(slot_index);
     }
+    step_route_searches();
     finish_frame_set_ups();
 
     // `was_updated` is cleared for every used slot; `note_squad_update()` sets it again for the
-    // squads that the game still updates during this frame.
+    // squads that the game still updates during this frame. A squad with a pending route search
+    // drives its old route, if it has one, with no arrival check and no re-route.
     coordinate_squads();
     for (int slot_index = 0; slot_index < squad_count; slot_index++) {
-        if (squad_slots[slot_index].is_forming) {
-            Squad *squad = &squads[slot_index];
+        Squad *squad = &squads[slot_index];
+        bool is_pending = squad->set_up_phase != SET_UP_NONE;
+        bool is_driving = !is_pending || squad->state == SQUAD_MOVING;
+        if (squad_slots[slot_index].is_forming && is_driving)
             advance_anchor(squad);
+        if (squad_slots[slot_index].is_forming && !is_pending) {
             update_settled(squad);
             avoid_parking_ahead(squad);
             avoid_moving_ahead(squad);
@@ -754,6 +925,10 @@ static void begin_frame(void) {
 
         squad_slots[slot_index].was_updated = false;
     }
+
+    // The threaded set-ups that the squad loop above began are completed in this frame, not one
+    // frame later.
+    finish_frame_set_ups();
 }
 
 
@@ -811,7 +986,14 @@ static bool is_repeated_order(int slot_index, V2 destination) {
     // the formation, which only a new set-up lays out again.
     if (!slot->is_forming || slot->is_refilled)
         return false;
-    V2 offset = sub(destination, squad->destination);
+
+    // During a pending route search, the squad still holds its old destination, and the new one
+    // is in the search. Computer squads repeat their orders in every frame; compared with the old
+    // destination, each repeat would restart the search, which would then never end.
+    V2 current_destination = squad->destination;
+    if (squad->set_up_phase == SET_UP_WAITING)
+        current_destination = route_searches[slot_index].destination;
+    V2 offset = sub(destination, current_destination);
     return length_squared(offset) < REPEATED_ORDER_METERS * REPEATED_ORDER_METERS;
 }
 
@@ -931,10 +1113,21 @@ bool tick_formation_mover(void *mover) {
     int unit_index = find_unit_index(entity);
     if (unit_index < 0)
         return false;
-    if (is_teleport_guard_on)
-        cancel_teleport(&units[unit_index], entity);
+    cancel_teleport(&units[unit_index], entity);
     if (!squad_slots[units[unit_index].squad_index].is_forming)
         return false;
+
+    // A squad that waits for its first route stands still, but its movers are not marked as
+    // stopped. Otherwise, the game would end the move and idle the squad, and the computer
+    // player would order it again in every frame.
+    const Squad *squad = &squads[units[unit_index].squad_index];
+    bool is_waiting = squad->set_up_phase != SET_UP_NONE && squad->state == SQUAD_SEARCHING;
+    if (is_waiting) {
+        write_float(mover, MOVER_VELOCITY_X, 0);
+        write_float(mover, MOVER_VELOCITY_Y, 0);
+        write_byte(mover, MOVER_STOPPED, 0);
+        return true;
+    }
     move_formation_member(mover, entity, unit_index);
     return true;
 }
@@ -1018,7 +1211,7 @@ void stop_bridge(void) {
 
 // `note_map_loaded` clears all squads and units after the game loads the grid of a new map, and
 // selects the clearance data of that map. It also resets the per-mission states of the dropship
-// call and the group focus.
+// call and the group focus, and after a core reload, restores the blocked-disc records.
 void note_map_loaded(const char *map_name) {
     for (int slot_index = 0; slot_index < MAX_SQUADS; slot_index++)
         free_squad_slot(slot_index);
@@ -1029,5 +1222,8 @@ void note_map_loaded(const char *map_name) {
     reset_dropship_calls();
     reset_group_focus();
     select_map_clearance(map_name);
+    // After a core reload, the loader calls `note_map_loaded` for the current map. The disc
+    // records kept from the old core then replace the ones that `select_map_clearance` cleared.
+    restore_blocked_discs();
     write_log("map %s loaded", map_name);
 }

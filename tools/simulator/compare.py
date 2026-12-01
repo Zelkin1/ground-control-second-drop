@@ -6,7 +6,7 @@ A setup is a label, an optional simulator build, and switches, in the form
 `LABEL=[PATH.exe,]ARGUMENT,ARGUMENT,...`. Arguments after `--` go to every setup.
 
 Usage: python -I tools/simulator/compare.py N SETUP... [-- ARGUMENT...]
-  e.g. python -I tools/simulator/compare.py 100 "off=--formation,off" "on=" -- --avoid coord
+  e.g. python -I tools/simulator/compare.py 100 "off=--smoothdriving,false" "on=" -- --avoid coord
 
 For each setup, it prints the totals line of each mode, as `average.py` does, and for each
 scenario and mode the sums over its squads of the averaged arrival time, stops, slow time, time

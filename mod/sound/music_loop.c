@@ -1,8 +1,9 @@
-// Music on repeat (`music_loop` in gcmod.ini). The game plays a random music track while a
+// Music on repeat (`music_loop` in gcsd_settings.ini, set on the "second drop" tab of the game
+// options, like `music_loop_pause`). The game plays a random music track while a
 // mission loads, then fades it out once the mission runs. This hook keeps the loading music
 // playing, unless the mission soundtrack is music itself. The game starts every music stream
 // with its loop flag set; the kept stream therefore repeats. With a `music_loop_pause` above 0
-// in gcmod.ini, the stream instead plays to its end and starts again after that pause.
+// in gcsd_settings.ini, the stream instead plays to its end and starts again after that pause.
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -11,8 +12,8 @@
 #include "mod.h"
 #include "game_object.h"
 
-// Calling conventions of the game functions (32-bit MSVC code).
-#define THISCALL __attribute__((thiscall))
+// Calling convention of the game's `stdcall` functions (32-bit MSVC code). `THISCALL` for the game
+// methods comes from game_object.h.
 #define STDCALL __attribute__((stdcall))
 
 // `SessionClient::StopLoadingMusic` in gc.exe, called at each session update. It starts the

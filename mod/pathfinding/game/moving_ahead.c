@@ -1,22 +1,20 @@
-// Coordination between moving squads ("move ahead"). Each squad predicts where the other
-// moving squads will drive, as capsules that slide along their routes at constant speed. When
-// it would have to wait for another squad, it tries a new route around it, alone or together
-// with that squad. When no route helps, it yields: it slows down to reach the meeting place
-// only after that squad has passed.
+// Coordination between moving squads ("move ahead"), with `--squadscoordination`. Each squad
+// predicts where the other moving squads will drive, as capsules that slide along their routes
+// at constant speed. When it would have to wait for another squad, it tries a new route around
+// it, alone or together with that squad. When no route helps, it yields: it slows down to reach
+// the meeting place only after that squad has passed.
 //
-// STALE: `--bendpredict` became `--yieldpredict`: a yielding squad is predicted at its yield cap
-// With `--bendpredict`, the capsules follow a speed profile instead of the constant speed: the
-// predicted speed drops in route bends and toward the route end, as the formation anchor does.
-// Without it, a squad that follows a slower squad through bends would be predicted never to
-// catch up, and could drive into that squad's column.
+// A squad that yields to a third squad is predicted at its yield speed cap until its predicted
+// wait ends, and at its top speed after that. Predicted at its top speed only, it would seem to
+// drive away from a squad behind it, which could then drive into its formation.
 //
 // Reroutes stamp blocking discs on the grid ("stamps") that the route search must avoid: along
 // the corridor that the avoided squad will drive through, or beside the route of the rerouting
 // squad to push that route aside. A trial search checks first that the new route would help,
 // then the real reroute starts.
 //
-// With `--pass`, a faster squad that follows a slower one on the same way passes it on the
-// side, and the slower squad does not slow down for it.
+// A faster squad that follows a slower one on the same way passes it on the side, and the
+// slower squad does not slow down for it.
 
 #include "sim.h"
 #include "formation.h"
@@ -49,11 +47,11 @@
 #define EARLY_SIDE_STAMP_RADII 3.0f         // early side stamps start this many radii ahead
 #define LATE_YIELD_SPEED_FRACTION 0.5f      // late crossing yields cap below this speed share
 #define YIELD_HOLD_SECONDS 2.0f             // a yield counts this long after it ends
-#define CLOSE_PASS_CELLS 0.5f               // side stamp shrink with the close-pass switch
+#define CLOSE_PASS_CELLS 0.5f               // side stamp shrink toward the old route
 #define CLOSE_PASS_SET_UP_CELLS 0.5f        // the same for the set-up stamp radius
-#define CLOSE_PASS_MIN_RADIUS_CELLS 2.0f    // smallest side stamp radius with that switch
-#define CLOSE_PASS_MARGIN_METERS 4.0f       // added to the missing sideways gap, same switch
-#define PASS_RETRY_SECONDS 2.0f             // pass trial interval while following, `--pass`
+#define CLOSE_PASS_MIN_RADIUS_CELLS 2.0f    // smallest side stamp radius after the shrink
+#define CLOSE_PASS_MARGIN_METERS 4.0f       // added to the missing sideways gap
+#define PASS_RETRY_SECONDS 2.0f             // pass trial interval while following
 #define PASS_LANE_STEP_METERS 2.0f          // lane check spacing, as in lanes.c
 #define MAX_PASS_SECONDS 10.0f              // longest pass, from the route change until clear
 
@@ -67,20 +65,17 @@ typedef struct {
     int count;
 } Polyline;
 
-// STALE: with `--yieldpredict`, a yielding squad drives at `hold_speed` for `hold_seconds` first
-// Predicted motion of a squad formation along a route, at constant speed, or with
-// `--bendpredict`, by the times in `profile`. Route distances are those of `route`.
+// Predicted motion of a squad formation along a route: at `hold_speed` for `hold_seconds`, then
+// at `speed`. Route distances are those of `route`.
 typedef struct {
-    float hold_speed;
-    float hold_seconds;
+    float hold_speed;                       // yield speed cap, or `speed` for a squad not yielding
+    float hold_seconds;                     // time left until the yield ends, from now
     Polyline route;
     float rear_start;                       // route distance of the rear edge now
     float front_start;                      // route distance of the front edge now
     float remaining_meters;                 // travel left until the formation stops
     float half_width;
-    // Top speed. With a profile, it still ranks faster and slower squads for passes and sets
-    // the time margin length.
-    float speed;
+    float speed;                            // top speed of the slowest member
     float lead_meters;                      // safety length added at both ends
     const Squad *parking_squad;             // squad that parks at the end of the motion
 } PredictedMotion;
@@ -93,7 +88,7 @@ typedef struct {
 } Capsule;
 
 // What happens when the yielding squad drives on, and waits whenever its next step would meet
-// the passing squad. Times are counted from now. In a `--pass` overtake, the faster squad that
+// the passing squad. Times are counted from now. In an overtake, the faster squad that
 // passes on the side is the yielding squad here, and the slower squad is the passing squad.
 typedef struct {
     float wait_seconds;                     // total waiting time
@@ -204,6 +199,9 @@ static V2 get_front_direction(const PredictedMotion *motion, float travel) {
 }
 
 
+// `get_travel_after` returns how far the formation drives in `seconds` from now: at the hold
+// speed until the yield ends, then at the predicted speed. Past the route end, the travel keeps
+// growing, and `predict_capsule` then sees the formation as arrived.
 static float get_travel_after(const PredictedMotion *motion, float seconds) {
     float held_seconds = fminf(seconds, motion->hold_seconds);
     float free_seconds = seconds - held_seconds;
@@ -211,14 +209,14 @@ static float get_travel_after(const PredictedMotion *motion, float seconds) {
 }
 
 
+// `get_speed_after` returns the predicted formation speed at `seconds` from now.
 static float get_speed_after(const PredictedMotion *motion, float seconds) {
     return seconds < motion->hold_seconds ? motion->hold_speed : motion->speed;
 }
 
 
-// STALE: with `--yieldpredict`, a yielding squad first drives at its hold speed
-// `predict_capsule` writes the formation capsule after `seconds` of driving, at constant speed
-// or by the speed profile. It returns false when the formation has already reached its route
+// `predict_capsule` writes the formation capsule after `seconds` of driving, first at the hold
+// speed of a yielding squad. It returns false when the formation has already reached its route
 // end by then.
 static bool predict_capsule(const PredictedMotion *motion, float seconds, Capsule *capsule) {
     float travel = get_travel_after(motion, seconds);
@@ -315,23 +313,21 @@ static Polyline get_trial_polyline(const TrialRoute *route) {
 }
 
 
-// STALE: with `--yieldpredict`, a yielding squad first drives at its yield cap (no profile now)
-// `predict_squad_motion` predicts that `squad` drives on along its route at the top speed of
-// its slowest member, or with `--bendpredict`, by its speed profile. The capsule is lengthened
-// at both ends by the travel of a short time margin. See `predict_motion_without_margin()`.
+// `predict_squad_motion` predicts that `squad` drives on along its route at its yield speed cap
+// until its yield ends, then at the top speed of its slowest member. The capsule is lengthened
+// at both ends by the travel of a short time margin (see `predict_motion_without_margin()`).
 static PredictedMotion predict_squad_motion(const Squad *squad) {
-    // Without a profile, the arrival times divide by the predicted speed. The speed floor keeps
-    // them finite for a squad with a zero top speed.
+    // The arrival times divide by the predicted speed. The speed floor keeps them finite for a
+    // squad with a zero top speed.
     FormationShape shape = measure_shape(squad);
     float v = fmaxf(MIN_PREDICTED_SPEED, shape.squad_top_speed);        // predicted speed
 
-    // WHY: a squad that yields to a third squad drives at its yield speed cap until its own
-    // predicted wait ends. Predicted at its top speed, a squad behind it would never expect to
-    // catch up and could drive into its formation, as the Order heavy squad behind the light
-    // squad in `corridor`. The probed squad's own cap is cleared before its prediction, so its
-    // yield does not feed back into the wait that sets it.
+    // A yielding squad keeps its yield speed cap until its predicted wait ends (see the file
+    // overview), as in the `corridor` scenario, where an Order heavy squad follows a light
+    // squad. `avoid_moving_ahead` clears the cap of the probed squad before it predicts that
+    // squad's motion; otherwise, its own yield would feed back into the wait that sets the cap.
     float hold_seconds = squad->yield_hold_end_seconds - now_seconds;
-    bool is_holding = is_yield_predict_on && squad->yield_speed_cap < v && hold_seconds > 0;
+    bool is_holding = squad->yield_speed_cap < v && hold_seconds > 0;
     PredictedMotion motion = {
         .hold_speed = is_holding ? fmaxf(0, squad->yield_speed_cap) : v,
         .hold_seconds = is_holding ? hold_seconds : 0,
@@ -424,7 +420,10 @@ static WaitPrediction predict_wait(const PredictedMotion *yielding_squad_motion,
         // Once the passing squad has reached its route end, its members stand on their parking
         // positions, and waiting would not clear the way.
         float step_speed = get_speed_after(yielding_squad_motion, t - STEP_SECONDS);
-        float next_travel = travel + step_speed * STEP_SECONDS;
+        // The formation stops at its route end. Without the limit, the last step would place
+        // the yielding capsule beyond its parking positions.
+        float step_end_travel = travel + step_speed * STEP_SECONDS;
+        float next_travel = fminf(step_end_travel, yielding_squad_motion->remaining_meters);
         Capsule yielding_squad_capsule = get_formation_capsule(yielding_squad_motion, next_travel);
         Capsule passing_squad_capsule;
         bool is_passing_squad_moving = predict_capsule(passing_squad_motion, t,
@@ -853,12 +852,9 @@ static float get_pass_side(const WaitPrediction *prediction) {
 }
 
 
-// `get_pass_shift` returns how far a route moves sideways to pass. With the close-pass switch,
-// it shifts only by the missing part of the needed gap, plus a margin. Without it, it shifts by
-// the whole gap.
+// `get_pass_shift` returns how far a route moves sideways to pass: by the missing part of the
+// needed gap, plus a margin, and at most by the whole gap.
 static float get_pass_shift(float needed_gap, float lateral_meters) {
-    if (!is_close_pass_on)
-        return needed_gap;
     float shift = needed_gap - fabsf(lateral_meters) + CLOSE_PASS_MARGIN_METERS;
     return clamp_float(shift, 0, needed_gap);
 }
@@ -912,18 +908,16 @@ static void add_side_stamps(Squad *squad, const PredictedMotion *motion,
     float radius = 2 * shift - get_corner_gap(find_front_member(squad));
     float set_up_radius = 2 * shift - (motion->half_width + LANE_MARGIN_METERS);
 
-    // With the close-pass switch, the disc edges move half a cell back toward the old route.
+    // The disc edges move half a cell back toward the old route, for a closer pass.
     // The radius stays at least two cells, with the center moved to keep the edges in place.
     // TODO: confirm why small discs are avoided.
-    if (is_close_pass_on) {
-        float shrink = CLOSE_PASS_CELLS * GC_CELL_METERS;
-        float set_up_shrink = CLOSE_PASS_SET_UP_CELLS * GC_CELL_METERS;
-        float edge = radius - center_offset - shrink;
-        float set_up_edge = set_up_radius - center_offset - set_up_shrink;
-        radius = fmaxf(center_offset + edge, CLOSE_PASS_MIN_RADIUS_CELLS * GC_CELL_METERS);
-        center_offset = radius - edge;
-        set_up_radius = center_offset + set_up_edge;
-    }
+    float shrink = CLOSE_PASS_CELLS * GC_CELL_METERS;
+    float set_up_shrink = CLOSE_PASS_SET_UP_CELLS * GC_CELL_METERS;
+    float edge = radius - center_offset - shrink;
+    float set_up_edge = set_up_radius - center_offset - set_up_shrink;
+    radius = fmaxf(center_offset + edge, CLOSE_PASS_MIN_RADIUS_CELLS * GC_CELL_METERS);
+    center_offset = radius - edge;
+    set_up_radius = center_offset + set_up_edge;
     add_side_stamp_row(squad, motion, prediction, -pass_side * center_offset, radius,
                        set_up_radius, is_early_start);
 }
@@ -1077,7 +1071,7 @@ static bool is_same_way_meeting(const WaitPrediction *prediction) {
 }
 
 
-// `is_passing_squad` returns true when a squad may pass a slower squad with `--pass`: a
+// `is_passing_squad` returns true when a squad may pass a slower squad: a
 // same-way meeting where the passing squad has the higher top speed and the passed squad front
 // is ahead.
 //
@@ -1104,18 +1098,28 @@ static bool is_passed_by(const PredictedMotion *passed_squad_motion,
 
 // `is_side_by_side_start` returns true when the probed squad already drives beside the nearby
 // squad: a same-way meeting whose first wait starts at the first prediction step, with the
-// nearby squad front farther to the side than the probed squad half width.
+// nearby squad front farther to the side than the probed squad half width, and the probed squad
+// front past the nearby squad rear.
 //
 //   nearby  (=========)>
 //   probed  (=========)>   ----> both drive this way
 //
 static bool is_side_by_side_start(const PredictedMotion *probed_squad_motion,
+                                  const PredictedMotion *nearby_squad_motion,
                                   const WaitPrediction *prediction) {
     bool is_met_at_start = prediction->first_wait_seconds <= STEP_SECONDS;
 
     // A squad that follows the nearby squad in the same lane is not beside it and still yields;
     // otherwise, it could bump into the nearby squad from behind.
     bool is_beside = fabsf(prediction->lateral_meters) > probed_squad_motion->half_width;
+
+    // A squad whose front has not passed the nearby squad rear also follows it, in its lane or
+    // not. The nearby squad length along its route stands in for the
+    // forward distance from its rear to its front.
+    float nearby_length = nearby_squad_motion->front_start - nearby_squad_motion->rear_start;
+    bool is_front_past_rear = prediction->ahead_meters < nearby_length;
+    if (!is_front_past_rear)
+        is_beside = false;
     return is_same_way_meeting(prediction) && is_met_at_start && is_beside;
 }
 
@@ -1151,9 +1155,9 @@ static bool find_pass_window(const PredictedMotion *passing_squad_motion,
 
 // `does_pass_keep_lanes` returns true when the formation fits without driving in a column at
 // every `PASS_LANE_STEP_METERS` along the trial `route`, from the front member up to the pass
-// end. With the lanes switch off, the squad never drives in a column.
+// end. With `--smoothdriving` off, the squad never drives in a column.
 static bool does_pass_keep_lanes(Squad *squad, const TrialRoute *route, float pass_travel) {
-    if (!are_lanes_on)
+    if (!is_smooth_driving_on)
         return true;
     const Unit *front = find_front_member(squad);
     Polyline trial = get_trial_polyline(route);
@@ -1273,9 +1277,21 @@ static bool try_pass(Squad *passing_squad, const PredictedMotion *passing_squad_
 }
 
 
-// STALE: the parameter and role are now `parked_squad` / "parked squad" (user).
+// `is_squad_behind` returns whether the nearby squad front is now behind the probed squad rear,
+// along the probed squad front direction.
+static bool is_squad_behind(const PredictedMotion *probed_squad_motion,
+                            const PredictedMotion *nearby_squad_motion) {
+    V2 probed_rear = get_polyline_point(&probed_squad_motion->route,
+                                        probed_squad_motion->rear_start);
+    V2 nearby_front = get_polyline_point(&nearby_squad_motion->route,
+                                         nearby_squad_motion->front_start);
+    V2 probed_direction = get_front_direction(probed_squad_motion, 0);
+    return dot(sub(nearby_front, probed_rear), probed_direction) < 0;
+}
+
+
 // `reroute_around_parking` starts a route search that avoids the parking positions of
-// `parking_squad`. The stamping then blocks them as if that squad had already parked.
+// `parked_squad`. The stamping then blocks them as if that squad had already parked.
 static void reroute_around_parking(Squad *rerouting_squad, const Squad *parked_squad) {
     rerouting_squad->is_avoiding_parking[parked_squad->squad_index] = true;
     rerouting_squad->is_rerouting = true;
@@ -1363,13 +1379,13 @@ static void predict_pair(PairPrediction *pair, const PredictedMotion *probed_squ
 }
 
 
-// STALE: the role in the parking reroute is now "parked squad" (user), here and below.
 // `avoid_moving_ahead` decides once per tick how `squad` deals with the nearby moving squads:
-// it reroutes around a parking squad ahead, tries a pass or a reroute around a squad it would
-// wait for, or yields with a speed cap. It needs the move-ahead and parking-reroute switches.
+// it reroutes around a parked squad ahead, tries a pass or a reroute around a squad it would
+// wait for, or yields with a speed cap. It needs `--squadscoordination`, and `--smoothroute`,
+// which holds the reroutes around parked squads.
 void avoid_moving_ahead(Squad *squad) {
     squad->yield_speed_cap = NO_LIMIT;
-    bool is_used = is_move_ahead_on && is_park_reroute_on && is_park_robust_on;
+    bool is_used = is_squad_coordination_on && is_smooth_route_on;
     if (!is_used || avoid_mode != AVOID_COORD || squad->state != SQUAD_MOVING) {
         squad->yield_to_index = NO_SQUAD;
         return;
@@ -1387,7 +1403,16 @@ void avoid_moving_ahead(Squad *squad) {
         const PredictedMotion *nearby_squad_motion = &pair->nearby_squad_motion;
         WaitPrediction prediction = pair->prediction;
 
-        // A parking squad that is already avoided triggers no further reroute.
+        // With `--ignorebehind`, a nearby squad whose front is behind the probed squad rear does
+        // not count when its parking blocks the probed squad. It could not get past the probed
+        // squad to its parking positions ahead in time.
+        bool is_parking_from_behind = is_ignore_behind_on && prediction.is_blocked_by_parking
+                                      && is_squad_behind(&probed_squad_motion,
+                                                         nearby_squad_motion);
+        if (is_parking_from_behind)
+            continue;
+
+        // A parked squad that is already avoided triggers no further reroute.
         bool is_parking_near = prediction.is_blocked_by_parking
                                && prediction.blocked_seconds <= PARKING_LOOK_SECONDS;
         if (is_parking_near && !squad->is_avoiding_parking[nearby_squad_index]) {
@@ -1395,16 +1420,16 @@ void avoid_moving_ahead(Squad *squad) {
             return;
         }
 
-        // With `--pass`, a slower squad neither yields to nor reroutes around a faster squad
-        // behind it, which may pass it.
-        if (is_pass_on && is_passed_by(&probed_squad_motion, nearby_squad_motion, &prediction))
+        // A slower squad neither yields to nor reroutes around a faster squad behind it, which
+        // may pass it.
+        if (is_passed_by(&probed_squad_motion, nearby_squad_motion, &prediction))
             continue;
 
-        // With `--sidebyside`, a squad that starts beside a nearby squad going the same way
-        // neither yields to it nor reroutes around it. Their capsules already overlap at the
-        // start; otherwise, each tick would predict a short wait with a hold speed of 0, and the
-        // squad would stand still until the nearby squad was far ahead.
-        if (is_side_by_side_on && is_side_by_side_start(&probed_squad_motion, &prediction))
+        // A squad that starts beside a nearby squad going the same way neither yields to it nor
+        // reroutes around it. Their capsules already overlap at the start; otherwise, each tick
+        // would predict a short wait with a hold speed of 0, and the squad would stand still
+        // until the nearby squad was far ahead.
+        if (is_side_by_side_start(&probed_squad_motion, nearby_squad_motion, &prediction))
             continue;
 
         // A running yield continues down to shorter waits than a new one needs, and also for
@@ -1419,8 +1444,8 @@ void avoid_moving_ahead(Squad *squad) {
         // At most one reroute attempt per tick, and one per nearby squad and order. A passing
         // squad instead tries a pass every `PASS_RETRY_SECONDS` while it follows the passed one.
         bool is_long_wait = prediction.wait_seconds >= MIN_WAIT_SECONDS;
-        bool is_passing = is_pass_on && is_passing_squad(&probed_squad_motion,
-                                                         nearby_squad_motion, &prediction);
+        bool is_passing = is_passing_squad(&probed_squad_motion, nearby_squad_motion,
+                                           &prediction);
         float pass_trial_age = now_seconds - squad->last_pass_trial_seconds;
         bool is_trial_due = !squad->is_avoiding_moving[nearby_squad_index];
         if (is_passing)
@@ -1443,10 +1468,13 @@ void avoid_moving_ahead(Squad *squad) {
         float hold_seconds = prediction.first_wait_seconds + prediction.first_wait_length_seconds;
         float hold_speed = prediction.first_wait_travel / hold_seconds;
 
-        // With the late-yield switch, a crossing caps the speed only once the yield speed has
-        // fallen below a share of the probed squad speed. The squad then keeps its speed longer.
+        // A crossing caps the speed only once the yield speed has fallen below a share of the
+        // probed squad speed. The squad then keeps its speed longer.
         float late_speed = LATE_YIELD_SPEED_FRACTION * probed_squad_motion.speed;
-        bool is_cap_early = is_late_yield_on && prediction.is_crossing && hold_speed > late_speed;
+        bool is_cap_early = prediction.is_crossing && hold_speed > late_speed;
+
+        // The end time of the lowest cap is recorded for the predictions of other squads
+        // (`predict_squad_motion`).
         if (!is_cap_early && hold_speed < squad->yield_speed_cap)
             squad->yield_hold_end_seconds = now_seconds + hold_seconds;
         if (!is_cap_early)

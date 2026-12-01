@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 // C copy of the game path search (`gc_start_search()`, `gc_update_search()`, and `gc_get_path()`
-// in game.h). The simulator uses it to plan squad routes. The copy is meant to give the same
-// results as the game, and `check_path_search()` compares the two.
+// in game.h), which plans squad routes. The copy is meant to give the same results as the game,
+// and `check_path_search()` compares the two.
 //
 // The search is an A* search over corner points of the terrain grid. It casts a ray from a node
 // toward the target and, when the ray hits a blocked cell, traces the obstacle outline to the

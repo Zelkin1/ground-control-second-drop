@@ -192,7 +192,7 @@ float measure_points_length(const V2 *points, int point_count) {
 // `is_band_clear()` tests whether a band of `half_width` on each side of the segment from
 // `from` to `to` is passable. It tests three lines only: the segment and its two parallels at
 // the band edges.
-static bool is_band_clear(V2 from, V2 to, float half_width, int terrain_class) {
+bool is_band_clear(V2 from, V2 to, float half_width, int terrain_class) {
     V2 line = sub(to, from);
     float length = len(line);
     if (length < ROUTE_EPSILON_METERS)

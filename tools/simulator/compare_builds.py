@@ -16,7 +16,7 @@ arguments, so a later check against the same build reads it instead of running t
 A build gives the same output for the same arguments, as long as `gc.exe` and the maps stay the same.
 
 Usage: python -I tools/simulator/compare_builds.py OLD_EXE NEW_EXE [--full] [-- extra arguments]
-  Extra arguments after `--` go to the NEW build only, for example `-- --fullsearch off` to show
+  Extra arguments after `--` go to the NEW build only, for example `-- --fullsearch false` to show
   that a new switch, turned off, keeps the old output.
 """
 import hashlib
@@ -34,12 +34,12 @@ NICE_LEVEL = 10  # `nice -n` value of every run; higher values mean lower priori
 FALLBACK_WORKER_COUNT = 4  # This many runs go in parallel when the core count is unknown.
 CACHE_DIR = PROJECT / "build" / "compare_cache"
 HASH_LENGTH = 16  # Hex digits of a hash in a cache file name.
-DEFAULT_ON = ["driving", "smooth", "widebends", "formation", "lanes", "detour",
-              "parkreroute", "parkrobust", "fullsearch", "setupthreads", "tightbends",
-              "factiontuning", "moveahead", "lateyield", "closepass", "fastswap", "infantrysquare"]
-DEFAULT_OFF = ["setupaccumulate"]
-# The baseline turns off the re-routes around parked squads and moving squads.
-BASELINE = ["--parkreroute", "off", "--moveahead", "off"]
+DEFAULT_ON = ["smoothroute", "smoothdriving", "fullsearch", "setupthreads", "orca",
+              "squadscoordination", "ignorebehind"]
+DEFAULT_OFF = []
+# The baseline turns off the coordination between moving squads. The re-routes around parked
+# squads are part of `--smoothroute`, and the baseline keeps them.
+BASELINE = ["--squadscoordination", "false"]
 QUICK_SEEDS = 5        # The quick set runs the defaults and the baseline on this many seeds.
 QUICK_FLIP_SEEDS = 1   # It runs each flipped switch on this many seeds.
 FULL_SEEDS = 40        # The full set runs the defaults and the baseline on this many seeds.
@@ -61,7 +61,7 @@ def build_argument_sets(seed_count, flip_seed_count):
     for seed in range(seed_count):
         argument_sets.append((f"defaults seed {seed}", ["--seed", str(seed)], None))
         argument_sets.append((f"baseline seed {seed}", ["--seed", str(seed), *BASELINE], None))
-    flips = [(name, "off") for name in DEFAULT_ON] + [(name, "on") for name in DEFAULT_OFF]
+    flips = [(name, "false") for name in DEFAULT_ON] + [(name, "true") for name in DEFAULT_OFF]
     for name, value in flips:
         for seed in range(flip_seed_count):
             arguments = ["--seed", str(seed), f"--{name}", value, *FLIP_TICK_ARGUMENTS]

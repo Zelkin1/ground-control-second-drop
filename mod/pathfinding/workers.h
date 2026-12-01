@@ -1,6 +1,6 @@
-// Pool of worker threads (workers.c) that runs jobs in parallel. sim.h includes this header,
-// and so does workers.c, which includes windows.h instead of sim.h; otherwise, the two would
-// need separate copies of the `WorkerJob` typedef.
+// Pool of worker threads (workers.c) that runs jobs in parallel, and the clock that measures
+// computation time. sim.h includes this header, and so does workers.c, which includes windows.h
+// instead of sim.h; otherwise, the two would need separate copies of the `WorkerJob` typedef.
 #ifndef WORKERS_H
 #define WORKERS_H
 
@@ -20,5 +20,10 @@ void submit_job(WorkerJob *job, void *argument);
 // `wait_for_jobs` runs queued jobs on the calling thread too, and returns once all jobs are
 // done.
 void wait_for_jobs(void);
+
+// `read_clock_seconds` returns the time of a high-resolution clock in seconds, from an
+// arbitrary start, and is meant for measuring computation time. Only differences between two
+// readings are meaningful.
+double read_clock_seconds(void);
 
 #endif

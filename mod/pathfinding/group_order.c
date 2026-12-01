@@ -1,4 +1,4 @@
-// Keeps the relative order of squads in a group order (`--keeporder`). When the player sends
+// Keeps the relative order of squads in a group order. When the player sends
 // several selected squads to one point, `Ingameinterface::CalculateSquadFormationPoints`
 // (0x4b1020) lays out one target position per squad, in rows of up to 4 across the order
 // facing. The game hands the positions to the squads in list order, whatever their places,
@@ -10,12 +10,11 @@
 // The offsets below are fields of game objects, and the addresses lie in the game executable;
 // both come from reverse engineering it.
 
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "mod.h"
 #include "game_object.h"
+#include "group_places.h"
 #include "sim.h"
 
 // Offsets in the game interface object, which holds the selected squads and the order.
@@ -45,23 +44,7 @@
 #define ENTITY_SHOWN_Y 0x4c
 
 #define MAX_GROUP_SQUADS 64                 // larger groups keep the game order
-#define ROW_TOLERANCE_METERS 0.5f           // positions closer along the facing share a row
 #define LOG_CHARS_PER_SQUAD 4               // space and two digits, plus room for the terminator
-
-// Place of a squad or target position relative to the order point, in the order frame. Right
-// is the facing turned by a quarter turn clockwise, with map x to the right and y up.
-//
-//            ^ facing
-//            |   * place (`along` ahead, `across` to the right)
-//            |
-//   ---------O--------> right
-//      order point
-//
-typedef struct {
-    float across;         // distance to the right of the order point
-    float along;          // distance ahead of the order point, along the facing
-    int list_index;       // index of the squad or position in its game list
-} GroupPlace;
 
 // Last logged assignment; an unchanged assignment is not logged again.
 static int logged_position_indexes[MAX_GROUP_SQUADS];
@@ -102,71 +85,6 @@ static bool find_squad_point(const void *squad, V2 *point) {
 }
 
 
-// `measure_place` returns the place of `point` relative to the order point `origin`, with a
-// normalized `facing`. `list_index` is stored with it.
-static GroupPlace measure_place(V2 point, V2 origin, V2 facing, int list_index) {
-    V2 right = get_right(facing);
-    V2 offset = sub(point, origin);
-    return (GroupPlace){
-        .across = dot(offset, right),
-        .along = dot(offset, facing),
-        .list_index = list_index,
-    };
-}
-
-
-// `compare_front_first` orders places for `qsort()`: the farthest ahead first, and from left to
-// right at the same distance ahead.
-static int compare_front_first(const void *first, const void *second) {
-    const GroupPlace *a = first;
-    const GroupPlace *b = second;
-    if (a->along != b->along)
-        return a->along > b->along ? -1 : 1;
-    if (a->across != b->across)
-        return a->across < b->across ? -1 : 1;
-    return 0;
-}
-
-
-// `compare_left_first` orders places for `qsort()` from left to right.
-static int compare_left_first(const void *first, const void *second) {
-    const GroupPlace *a = first;
-    const GroupPlace *b = second;
-    if (a->across != b->across)
-        return a->across < b->across ? -1 : 1;
-    return 0;
-}
-
-
-// `match_places` gives each squad a target position, written to `position_indexes` by squad
-// index. The positions form rows across the facing. Each row, from the front, goes to the same
-// number of squads farthest ahead, and within a row, squads and positions match left to right.
-static void match_places(GroupPlace *squad_places, GroupPlace *position_places, int count,
-                         int *position_indexes) {
-    qsort(squad_places, (size_t)count, sizeof(GroupPlace), compare_front_first);
-    qsort(position_places, (size_t)count, sizeof(GroupPlace), compare_front_first);
-
-    // A row ends at the first position that is more than `ROW_TOLERANCE_METERS` behind the
-    // first position of the row.
-    int row_start = 0;
-    while (row_start < count) {
-        int row_end = row_start + 1;
-        float row_along = position_places[row_start].along;
-        while (row_end < count &&
-               fabsf(position_places[row_end].along - row_along) < ROW_TOLERANCE_METERS)
-            row_end++;
-        size_t row_size = (size_t)(row_end - row_start);
-        qsort(&squad_places[row_start], row_size, sizeof(GroupPlace), compare_left_first);
-        qsort(&position_places[row_start], row_size, sizeof(GroupPlace), compare_left_first);
-        for (int place_index = row_start; place_index < row_end; place_index++) {
-            int squad_index = squad_places[place_index].list_index;
-            position_indexes[squad_index] = position_places[place_index].list_index;
-        }
-        row_start = row_end;
-    }
-}
-
-
 // `log_new_assignment` logs the position chosen for each squad, unless every squad keeps the
 // game position or the assignment equals the last logged one.
 static void log_new_assignment(const int *position_indexes, int count) {
@@ -195,10 +113,10 @@ static void log_new_assignment(const int *position_indexes, int count) {
 
 // `note_group_positions` runs after the game computes the target positions of a group order,
 // and reorders them to keep the squad order. It leaves the game positions unchanged when the
-// switch is off or the game data does not match one position per selected squad.
+// game data does not match one position per selected squad.
 void note_group_positions(void *game_interface) {
     int count = read_int(game_interface, INTERFACE_POSITION_COUNT);
-    if (!is_keep_order_on || count < 2 || count > MAX_GROUP_SQUADS)
+    if (count < 2 || count > MAX_GROUP_SQUADS)
         return;
 
     // The places are measured along the normalized facing of the order.

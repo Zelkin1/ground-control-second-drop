@@ -166,7 +166,7 @@ static bool has_logged_shown_button;
 // Set by the widget update when it shows the call button, and cleared by the next overlay
 // frame, which draws the badge inside `call_button_box` (in interface coordinates).
 static bool is_call_button_shown;
-static ScreenBox call_button_box;
+static InterfaceBox call_button_box;
 // Ring textures, loaded on first use. The landing ring textures are loaded again for each new
 // landing point choice, and the range ring texture at each hover start over a called dropship.
 static void *free_spot_texture;
@@ -176,7 +176,7 @@ static void *taken_spot_texture;
 // which the widget update computes each frame and the badge shows.
 static int used_call_count;
 static int remaining_call_count;
-// True when the dropship heal or reinforcement is on; the range rings are then drawn.
+// True when `dropship_reinforce` (reinforcement and heal) is on; the range rings are then drawn.
 static bool is_range_ring_on;
 // True when the order builder hook of dropship_guard.c is installed, with the dropship call on.
 // A right click on a called dropship then gives the guard order, and the cursor shows it.
@@ -218,7 +218,7 @@ static bool has_squads_aboard(const void *button) {
 static void note_call_button_box(const void *button) {
     int left = read_int(button, WIDGET_LEFT);
     int top = read_int(button, WIDGET_TOP);
-    call_button_box = (ScreenBox){
+    call_button_box = (InterfaceBox){
         .left = left,
         .top = top,
         .right = left + read_int(button, WIDGET_WIDTH),
@@ -653,6 +653,24 @@ static void draw_dropship_range_rings(const void *game_interface) {
 }
 
 
+// `log_landing_test` is a temporary log of the landing ring state, kept until a missing landing
+// ring shows up again. It writes at most one line per second of game clock.
+static void log_landing_test(bool is_view_cursor, int cursor_shape, bool is_drawn) {
+    static double last_log_clock;
+    double clock = get_game_clock();
+    // When the game clock is below the last log time, a line is written at once. Otherwise,
+    // the log would stay silent until the clock passed that time again.
+    if (clock - last_log_clock < 1 && clock >= last_log_clock)
+        return;
+    last_log_clock = clock;
+    V2 point = get_cursor_ground_point();
+    write_log("TEST landing: view %d, shape %d (ground %d), drawn %d, point (%.1f, %.1f), "
+              "free texture %p, taken texture %p", is_view_cursor, cursor_shape,
+              CURSOR_SHAPE_GROUND, is_drawn, point.x, point.y, free_spot_texture,
+              taken_spot_texture);
+}
+
+
 // `hook_cursor_update` turns the cursor into an aiming cursor while the player picks a landing
 // point, shows the invalid shape where the dropship cannot land, and draws the landing ring.
 // Otherwise, it draws the dropship range rings and the force-fire range rings, and shows the
@@ -675,7 +693,7 @@ static void THISCALL hook_cursor_update(void *cursor, uint32_t argument_1, uint3
     bool is_ground_shape = read_int(cursor, CURSOR_SHAPE) == CURSOR_SHAPE_GROUND;
 
     // Outside the landing point choice, the range rings are drawn only while the cursor is over
-    // the game view. The dropship range rings also need the dropship heal or reinforcement.
+    // the game view. The dropship range rings also need `dropship_reinforce`.
     bool is_ring_cursor = !is_waiting && is_normal_mode && is_view_cursor;
     if (is_ring_cursor && is_range_ring_on)
         draw_dropship_range_rings(game_interface);
@@ -690,6 +708,8 @@ static void THISCALL hook_cursor_update(void *cursor, uint32_t argument_1, uint3
 
     // Mark the landing point only when the cursor is over the game view and the game chose
     // the ground shape; the game keeps any other shape it chose.
+    if (is_waiting && (!is_view_cursor || !is_ground_shape))
+        log_landing_test(is_view_cursor, read_int(cursor, CURSOR_SHAPE), false);
     if (!is_waiting || !is_view_cursor || !is_ground_shape)
         return;
     V2 point = get_cursor_ground_point();
@@ -697,6 +717,7 @@ static void THISCALL hook_cursor_update(void *cursor, uint32_t argument_1, uint3
     if (!can_land)
         write_int(cursor, CURSOR_SHAPE, CURSOR_SHAPE_INVALID);
     draw_landing_marker(point, can_land);
+    log_landing_test(is_view_cursor, read_int(cursor, CURSOR_SHAPE), true);
 }
 
 
@@ -713,23 +734,16 @@ static void *THISCALL hook_collision_object_construct(void *object, float x, flo
 }
 
 
-// `draw_dropship_call_frame` draws a badge with the calls left on the call button, if the
-// widget update has shown the button since the last overlay frame.
-void draw_dropship_call_frame(void *context) {
+// `queue_dropship_call_badge` queues a badge with the calls left on the call button, if the
+// widget update has shown the button since the last overlay frame. The badge takes the button
+// box as it is: the 2D items of the game use interface coordinates too.
+void queue_dropship_call_badge(void) {
     if (!is_call_button_shown)
         return;
     is_call_button_shown = false;
-
-    // The button box is in interface coordinates; the badge needs screen coordinates.
-    ScreenBox box = {
-        .left = scale_x_to_screen(call_button_box.left),
-        .top = scale_y_to_screen(call_button_box.top),
-        .right = scale_x_to_screen(call_button_box.right),
-        .bottom = scale_y_to_screen(call_button_box.bottom),
-    };
     char count_text[COUNT_TEXT_SIZE];
     snprintf(count_text, sizeof count_text, "%d", remaining_call_count);
-    draw_badge_text(context, count_text, &box);
+    queue_badge_text(count_text, &call_button_box);
 }
 
 
@@ -740,8 +754,8 @@ void reset_dropship_calls(void) {
 }
 
 
-// `install_dropship_call_hooks` installs the cursor hook, then the dropship call and
-// reinforcement hooks, the dropship heal, and the guard order, as the config sets. A failed
+// `install_dropship_call_hooks` installs the cursor hook, then, when `dropship_reinforce` is on,
+// the dropship call and reinforcement hooks, the dropship heal, and the guard order. A failed
 // optional hook only removes one effect, which the log names; a failed required hook stops the
 // installation.
 void install_dropship_call_hooks(InstallHookFunction install_hook, const ModConfig *config) {
@@ -754,22 +768,21 @@ void install_dropship_call_hooks(InstallHookFunction install_hook, const ModConf
     if (!original_cursor_update)
         write_log("hook of the cursor update failed: no aiming cursor for the landing point and "
                   "no force-fire range rings");
-    if (!config->is_dropship_call_on)
+    if (!config->is_dropship_reinforce_on)
         return;
     reset_dropship_calls();
-    is_range_ring_on = config->is_dropship_heal_on || config->is_dropship_reinforce_on;
+    is_range_ring_on = true;
 
     // The reinforcement hook comes first: if it fails, the server hooks start with the
     // reinforcement turned off.
-    bool is_reinforcement_on = config->is_dropship_reinforce_on;
-    if (is_reinforcement_on && !install_reinforcement_hook(install_hook)) {
+    bool is_reinforcement_on = install_reinforcement_hook(install_hook);
+    if (!is_reinforcement_on)
         write_log("hook of the client member lists failed: no dropship reinforcement");
-        is_reinforcement_on = false;
-    }
 
-    // Server and client hooks of the called dropship; only the server update is required.
-    if (!install_dropship_server_hooks(install_hook, is_reinforcement_on,
-                                       config->is_dropship_heal_on))
+    // Server and client hooks of the called dropship; only the server update is required. The
+    // heal is always on, whatever `is_reinforcement_on` says: it needs no client member list
+    // hook, and a failed hook turns off only the reinforcement.
+    if (!install_dropship_server_hooks(install_hook, is_reinforcement_on))
         return;
     const void *collision_hook = (const void *)hook_collision_object_construct;
     original_collision_object_construct = install_hook(COLLISION_OBJECT_CONSTRUCT_ADDRESS,
@@ -783,6 +796,9 @@ void install_dropship_call_hooks(InstallHookFunction install_hook, const ModConf
     if (!install_building_model_hook(install_hook))
         write_log("hook of the client model creation failed: the building under a called "
                   "dropship shows its model");
+    if (!install_dropship_wreck_hook(install_hook))
+        write_log("hook of the client entity death failed: destroyed called dropships leave the "
+                  "Crayven dropship wreck");
     is_guard_click_on = install_dropship_guard_hooks(install_hook);
 
     // Interface hooks; the call needs both normal mode handlers.

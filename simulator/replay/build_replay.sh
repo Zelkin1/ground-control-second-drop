@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# This script builds the replay page OUT_DIR/replay.html from new simulator traces. The page
-# shows each scenario at seed 0, except those of `LEFT_OUT_SCENARIOS`, in these variants:
+# This script builds one replay page per faction from new simulator traces, each in its own
+# folder OUT_DIR/FACTION. Each page shows each scenario at seed 0, except those of
+# `LEFT_OUT_SCENARIOS`, in these variants:
 #   - "original": the original game mode, shown as "Base game". Its runs add
 #     `BASE_GAME_SWITCHES`, which turn off the changes that also act in the original game mode, so
 #     that it stays the base game.
@@ -13,9 +14,9 @@
 # same variants, with the description of the scenario itself. The first pair is the worst
 # run, and the others are runs that still need work. Each scenario of `LINE_SCENARIOS` adds a tab
 # with its run at seed 0 in line formation (`--layout line`). make_replay.py, beside this script,
-# merges the traces. The page shows the scenarios as written, with the Crayven units. Each faction
-# of `EXTRA_FACTIONS` gets the same runs with `--faction`, merged into OUT_DIR/faction_NAME.json,
-# which the page loads from beside itself when its faction tab is selected.
+# merges the traces of each page. The page OUT_DIR/crayven shows the scenarios as written, with
+# the Crayven units. Each faction of `EXTRA_FACTIONS` gets a page with the same runs, made with
+# `--faction`.
 #
 # Usage: bash simulator/replay/build_replay.sh OUT_DIR SEED SCENARIO [SEED SCENARIO]...
 # Set PYTHON to the Python that runs make_replay.py. It is `python` by default. The script runs
@@ -28,11 +29,12 @@ PYTHON=${PYTHON:-python}
 SIM=build/sim.exe
 # "new" adds these switches.
 NEW_FEATURE_SWITCHES=()
-BASE_GAME_SWITCHES=(--fullsearch off) # "original" adds these, to show the base game.
+BASE_GAME_SWITCHES=(--fullsearch false) # "original" adds these, to show the base game.
 LINE_SCENARIOS=(headon) # Each gets a tab in line formation.
-EXTRA_FACTIONS=(order phoenix) # Each gets a data file with the same runs for its faction tab.
-# The page and the data files leave out these scenarios, separated by commas: with them, the page
-# would pass the 16 MB limit of one published file.
+BASE_FACTION=crayven # The faction of the scenarios as written, without `--faction`.
+EXTRA_FACTIONS=(order phoenix) # Each gets its own page folder OUT_DIR/FACTION.
+# The pages and their data files leave out these scenarios, separated by commas: with them, a
+# page could pass the 16 MB limit of one published file.
 LEFT_OUT_SCENARIOS=closequarters,boarding,marineorders
 NEW_MODE=new # The "new" variant shows under this mode.
 TRACE_ARGUMENT_COUNT=4 # Each trace in the merge list comes with its path, suffix, note and mode.
@@ -84,14 +86,15 @@ write_faction_traces() {
     done
 }
 
-# Merge the traces of the scenarios as written into the page, and those of each other faction
-# into its data file.
+# Merge the traces of the scenarios as written into the page OUT_DIR/crayven, and those of each
+# other faction into its page OUT_DIR/FACTION.
 write_faction_traces "$OUT_DIR/"
 "$PYTHON" -I simulator/replay/make_replay.py --leave-out "$LEFT_OUT_SCENARIOS" \
-    "$OUT_DIR/t_original.json" "$OUT_DIR/replay.html" "${extra_arguments[@]}"
+    --faction "$BASE_FACTION" "$OUT_DIR/t_original.json" "$OUT_DIR/$BASE_FACTION" \
+    "${extra_arguments[@]}"
 for faction in "${EXTRA_FACTIONS[@]}"; do
     write_faction_traces "$OUT_DIR/${faction}_" --faction "$faction"
     "$PYTHON" -I simulator/replay/make_replay.py --leave-out "$LEFT_OUT_SCENARIOS" \
-        "$OUT_DIR/${faction}_t_original.json" "$OUT_DIR/faction_${faction}.json" \
+        --faction "$faction" "$OUT_DIR/${faction}_t_original.json" "$OUT_DIR/$faction" \
         "${extra_arguments[@]}"
 done

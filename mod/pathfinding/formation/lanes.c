@@ -459,11 +459,11 @@ void set_up_lanes(Squad *squad, float max_radius) {
                       max_outer_x);
     limit_range_changes(count, spacing, min_outer_x, max_outer_x);
 
-    // Lane maps; the smoothing runs only with the `is_smooth_on` switch.
+    // Lane maps; the smoothing runs only with the `is_smooth_route_on` switch.
     LaneCrossSection raw_cross_sections[LANE_MAX_CROSS_SECTIONS];
     fit_raw_cross_sections(count, &spread, min_outer_x, max_outer_x, left_free, right_free,
                            raw_cross_sections);
-    if (is_smooth_on)
+    if (is_smooth_route_on)
         smooth_lane_offsets(raw_cross_sections, count, min_outer_x, max_outer_x, spread.min_x,
                             spread.max_x, spacing);
     LaneCrossSection *squad_cross_sections = get_squad_cross_sections(squad);
@@ -555,11 +555,11 @@ bool is_formation_wide_enough(const Squad *squad, V2 point, V2 forward) {
 
 // `get_lane_point()` returns the map point of the `unit` lane at `distance` along the route.
 // A squad in column follows the column middle instead of its slot lane. With the
-// `are_lanes_on` switch off, every unit follows the route itself.
+// `is_smooth_driving_on` switch off, every unit follows the route itself.
 V2 get_lane_point(const Squad *squad, const Unit *unit, float distance) {
     V2 unused;
     V2 route_point = get_extended_route_point(squad, distance, &unused);
-    if (!are_lanes_on)
+    if (!is_smooth_driving_on)
         return route_point;
 
     LaneCrossSection cs = get_lane_cross_section(squad, distance);

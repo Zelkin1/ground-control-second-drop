@@ -1,6 +1,6 @@
-// Entry point of the reloadable core (gcmod_core.dll): `start_core` reads gcmod.ini and installs
-// the hooks of each feature, and the functions in `CORE_API` receive the game events that the
-// loader forwards. The core logs through the loader, which owns gcmod.log.
+// Entry point of the reloadable core (gcsd_core.dll): `start_core` reads gcsd_settings.ini and
+// installs the hooks of each feature, and the functions in `CORE_API` receive the game events that
+// the loader forwards. The core logs through the loader, which owns gcsd.log.
 #include <stdarg.h>
 #include <stdio.h>
 #include <windows.h>
@@ -15,22 +15,23 @@
 
 static const CoreHost *host;
 static SYSTEMTIME core_load_time;
-// Defaults for the settings that gcmod.ini leaves out. The loader loads a fresh copy of the DLL
-// each time, so each load starts again from these values.
+// Starting values of the settings. `start_mod_options` then applies the Mod options page
+// defaults, and `read_config` the lines of gcsd_settings.ini. The loader loads a fresh copy of the
+// DLL each time, so each load starts again from these values.
 static ModConfig mod_config = {
     .reverse_key = VK_MENU,
     .is_log_on = true,
-    .middle_rotate_sensitivity = 1,
+    .ui_scale_factor = DEFAULT_UI_SCALE,      // mod choice; its slider resets to it (ui_scale.c)
+    .menu_scale_factor = DEFAULT_MENU_SCALE,  // mod choice; its slider resets to it (ui_scale.c)
     .music_loop_pause_seconds = 10,
     .is_hit_slowdown_disabled = true,
-    .is_screenshot_on = true,
     .ai_voice_volume = 0.9f,           // the default of the game's voice slider
 };
 static bool is_hud_visible = true;
 static bool was_hud_key_down;
 
 
-// `write_log` formats a line and passes it to the loader, which writes it to gcmod.log.
+// `write_log` formats a line and passes it to the loader, which writes it to gcsd.log.
 void write_log(const char *format, ...) {
     // A line logged before `start_core` would otherwise use a NULL `host`.
     if (!host || !mod_config.is_log_on)
@@ -67,26 +68,31 @@ static int get_function_key_number(int virtual_key) {
 }
 
 
-// `note_frame_shown` runs the per-frame work of each feature, and draws the HUD text during a
-// mission: mod state, frame rate, clock, time of the last core load, and the keys of the mod.
+// `note_frame_shown` runs the per-frame work of each feature, and queues the HUD text for the
+// next frame during a mission: mod state, frame rate, clock, time of the last core load, and the
+// keys of the mod.
 static void note_frame_shown(void *context) {
+    // The 2D item draw clears the text it shows. Text that it did not show is dropped here;
+    // otherwise, rows and the badge of an older frame could stay in the queue.
+    clear_overlay_text();
     int frame_rate = count_frame();
     note_ui_scale_frame();
     bool is_on;
     bool is_mission = is_mission_running(&is_on);
     note_crush_frame(is_mission && is_on);
     note_squad_boarding_frame(is_mission && is_on);
-    draw_dropship_call_frame(context);
+    queue_dropship_call_badge();
 
     // Screenshots work in the menus too, but the HUD text and the HUD and texture switch keys
     // apply only in a mission. The texture switch key is read before the visibility check;
     // otherwise, it would do nothing while the HUD text is hidden.
-    note_screenshot_frame(context, mod_config.is_screenshot_on);
+    note_screenshot_frame(context);
     if (!is_mission)
         return;
     update_hud_visibility();
     note_texture_switch_frame();
-    if (!is_hud_visible)
+    // The next frame is saved as a screenshot while one is pending, and must not show the text.
+    if (!is_hud_visible || is_screenshot_pending())
         return;
 
     SYSTEMTIME now;
@@ -97,8 +103,7 @@ static void note_frame_shown(void *context) {
              is_on ? "on" : "off", frame_rate, now.wHour, now.wMinute, now.wSecond,
              core_load_time.wHour, core_load_time.wMinute, core_load_time.wSecond);
 
-    // One line per key, in key order. The screenshot key comes last; with the screenshot
-    // setting off, its line is dropped from the end.
+    // One line per key, in key order.
     char hud_key_text[KEY_TEXT_SIZE];
     char texture_key_text[KEY_TEXT_SIZE];
     char screenshot_key_text[KEY_TEXT_SIZE];
@@ -110,15 +115,13 @@ static void note_frame_shown(void *context) {
              get_function_key_number(SCREENSHOT_KEY));
     const char *lines[] = {status_text, hud_key_text, texture_key_text, screenshot_key_text};
     int line_count = sizeof lines / sizeof lines[0];
-    if (!mod_config.is_screenshot_on)
-        line_count--;
-    draw_hud_text(context, lines, line_count);
+    queue_hud_text(lines, line_count);
 }
 
 
-// `stop_core` undoes what the core changed in the game before the loader unloads it. Worker
-// threads stop first; they would crash if they ran core code after the unload.
-// TODO: confirm whether the order of the other steps matters.
+// `stop_core` undoes what the core changed in the game before the loader unloads it, and keeps
+// the blocked-disc records for the next core. Worker threads stop first; they would crash if
+// they ran core code after the unload. TODO: confirm whether the order of the other steps matters.
 static void stop_core(void) {
     stop_workers();
     stop_bridge();
@@ -127,8 +130,15 @@ static void stop_core(void) {
     stop_large_textures();
     // The gc.exe import slot of `CreateFileA` points into the core until this step restores it.
     stop_texture_switch();
-    // The fonts are GDI objects outside the core heap; destroying that heap would not free them.
-    release_overlay_fonts();
+    keep_blocked_discs();
+}
+
+
+// `note_map_loaded_in_core` applies the accepted Mod options that wait for a mission start, then
+// passes the map load to `note_map_loaded`.
+static void note_map_loaded_in_core(const char *map_name) {
+    apply_mission_start_options();
+    note_map_loaded(map_name);
 }
 
 
@@ -136,7 +146,7 @@ static const CoreApi CORE_API = {
     .note_squad_update = note_squad_update,
     .note_route = note_route,
     .tick_formation_mover = tick_formation_mover,
-    .note_map_loaded = note_map_loaded,
+    .note_map_loaded = note_map_loaded_in_core,
     .note_squad_destroyed = note_squad_destroyed,
     .note_frame_shown = note_frame_shown,
     .stop_core = stop_core,
@@ -152,27 +162,37 @@ __declspec(dllexport) const CoreApi *start_core(const CoreHost *core_host) {
     // The load time shows in the HUD text as the time of the last core update.
     host = core_host;
     GetLocalTime(&core_load_time);
+    // The Mod page defaults come first; the settings file then overwrites the ones that it sets.
+    start_mod_options(&mod_config);
     read_config(&mod_config);
     start_bridge();
 
     // The loader records each hook installed through `install_hook` and removes it at unload.
-    // It hooks only the base mover tick (0x50e5b0). Order and Phoenix ground vehicles are hover
-    // movers with their own tick (0x513f50); without the hover tick hook, the mod would not
-    // drive them.
+    // The loader itself hooks only the base mover tick (0x50e5b0). Order and Phoenix ground
+    // vehicles are hover movers with their own tick (0x513f50); without the hover tick hook, the
+    // mod would not drive them.
     install_hover_tick_hook(host->install_hook);
     install_ground_click_hook(host->install_hook);
     install_reverse_order_hook(host->install_hook, &mod_config);
     install_crush_hook(host->install_hook);
     install_hit_slowdown_hook(host->install_hook, &mod_config);
+    install_search_budget_hook(host->install_hook);
+    install_apc_exit_hooks(host->install_hook);
     install_dropship_call_hooks(host->install_hook, &mod_config);
     install_dropship_heal_hook(host->install_hook, &mod_config);
-    install_dropship_faction_fix(host->install_hook, &mod_config);
-    install_middle_rotate_hook(host->install_hook, &mod_config);
+    install_dropship_faction_fix(host->install_hook);
+    install_middle_rotate_hook(host->install_hook);
     install_group_focus_hook(host->install_hook);
     install_music_loop_hook(host->install_hook, &mod_config);
     install_ai_voice_hooks(host->install_hook, &mod_config);
     install_resolution_hook(host->install_hook, &mod_config);
     install_ui_scale_hook(host->install_hook, &mod_config);
+    install_options_page_hooks(host->install_hook);
+    install_title_screen_hooks(host->install_hook);
+    // The game loads its fonts at start, and the font load hook (0x431ac0) must be in place by
+    // then. The mod would have no large copy of a font that the game loaded before the hook.
+    install_hd_font_hooks(host->install_hook);
+    install_overlay_hook(host->install_hook);
     install_large_textures();
     install_texture_switch();
     return &CORE_API;

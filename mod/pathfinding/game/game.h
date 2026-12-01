@@ -3,7 +3,7 @@
 
 // Access to the game's terrain grid and to the game functions for path search, ray casts, and
 // formation layout. These functions use `gc.exe` code and data at fixed addresses. They work
-// inside the game, and in the simulator after `gc_load()` has mapped `gc.exe` into its process.
+// inside the game, and in another process after `gc_load()` has mapped `gc.exe` into it.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -44,8 +44,8 @@ typedef struct GcRequest {
 } GcRequest;
 
 // Maps `gc.exe` at its base address and runs its setup, so that the other functions can call
-// game code. Only the simulator needs this, and it defines `gc_load()` itself. Returns false when
-// the file cannot be read or mapped.
+// game code. Only programs other than the game need this, and they define `gc_load()`
+// themselves. Returns false when the file cannot be read or mapped.
 bool gc_load(const char *exe_path);
 
 // Returns true when the cell lies outside the 1024 x 1024 grid.

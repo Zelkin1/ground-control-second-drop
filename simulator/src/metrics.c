@@ -372,8 +372,8 @@ static void write_trace_squad_shape(Squad *squad, int squad_index) {
     }
     fprintf(trace_file, "]");
 
-    // Lanes exist only in formation mode, with lanes on, for a squad with an order.
-    bool has_lanes = is_formation_mode() && are_lanes_on && has_order[squad_index];
+    // Lanes exist only in formation mode, with `--smoothdriving` on, for a squad with an order.
+    bool has_lanes = is_formation_mode() && is_smooth_driving_on && has_order[squad_index];
     if (!has_lanes)
         return;
 

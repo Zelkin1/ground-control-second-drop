@@ -1,8 +1,7 @@
-// Healing near called dropships (gcmod.ini `dropship_heal`). VABs, the command APCs whose
-// entity file has the `healer` key, no longer heal. Instead, each called dropship whose building
-// stands heals the damaged units of allied squads around it once per second, and the clients
-// draw a heal ray to each healed unit. A client hook also clears the hurt smoke of healed
-// aircraft.
+// Healing near called dropships (part of the `dropship_reinforce` setting). Command APCs, whose
+// entity file has the `healer` key, no longer heal. Instead, each standing called dropship heals
+// the damaged units of allied squads around it once per second, and the clients draw a heal ray
+// to each healed unit. A client hook also clears the hurt smoke of healed aircraft.
 //
 // Addresses are locations in the game executable, and offsets are byte positions inside game
 // objects. A `*_STOLEN_BYTES` value is the length of the whole instructions that a hook
@@ -88,10 +87,10 @@ typedef struct {
     double damage_clock;    // last time the squad lost hit points
 } SquadDamage;
 
-// Heal rays of one dropship in a round: the healer objects of its building, found in the
-// container or created, and how many of them this round has used.
+// Heal rays of one dropship in a round: the healer objects owned by its landed dropship, found
+// in the container or created, and how many of them this round has used.
 typedef struct {
-    void *building;
+    void *landed_dropship;  // owner of the rays; NULL while it is not found
     void *rays[MAX_HEAL_RAYS];
     int ray_count;
     int used_ray_count;
@@ -99,27 +98,28 @@ typedef struct {
 
 static SpecialObjectUpdateFunction original_healer_update;
 static SetPowerFunction original_set_power;
-// The log notes only the first VAB heal that the mod skips.
-static bool has_logged_vab_skip;
+// The log notes only the first Command APC heal that the mod skips.
+static bool has_logged_command_apc_skip;
 // Game clock at the start of the current heal round.
 static double heal_round_clock;
 // One damage record per server squad slot, at the same index.
 static SquadDamage squad_damages[SQUAD_SLOT_COUNT];
 
 
-// `hook_healer_update` skips the game healer update for VABs, which then heal no unit. A healer
-// whose entity has a mover is a VAB; the deployable repair station is a building and keeps
-// healing.
+// `hook_healer_update` skips the game healer update for Command APCs, which then heal no unit.
+// A healer whose entity has a mover is a Command APC; the deployable repair station is a
+// building and keeps healing.
 static bool THISCALL hook_healer_update(void *healer) {
     const void *entity = read_pointer(healer, HEALER_ENTITY);
     // For a dead entity, the game update still runs: it releases the entity and returns 0, and
-    // the container then deletes the healer. Without it, the healer would outlive its VAB.
-    bool is_living_vab = read_pointer(entity, ENTITY_MOVER) && read_byte(entity, ENTITY_ALIVE);
-    if (!is_living_vab)
+    // the container then deletes the healer. Without it, the healer would outlive its Command APC.
+    bool has_mover = read_pointer(entity, ENTITY_MOVER) != NULL;
+    bool is_living_command_apc = has_mover && read_byte(entity, ENTITY_ALIVE);
+    if (!is_living_command_apc)
         return original_healer_update(healer);
-    if (!has_logged_vab_skip) {
-        write_log("dropship heal: a VAB heals no unit");
-        has_logged_vab_skip = true;
+    if (!has_logged_command_apc_skip) {
+        write_log("dropship heal: a Command APC heals no unit");
+        has_logged_command_apc_skip = true;
     }
     return true;
 }
@@ -163,10 +163,10 @@ static bool is_on_spot(const void *entity, V2 center) {
 }
 
 
-// `find_building` returns the living building on the spot at `center`, or null if there is
-// none. It searches the session lists of entities without a mover; a dropship called under an
-// older core has no heal ray that would lead to its building.
-static void *find_building(const void *session, V2 center) {
+// `find_landed_dropship` returns the living landed dropship on the spot at `center`, or null if
+// there is none. It searches the session lists of entities without a mover, which hold the
+// buildings; a dropship called under an older core has no heal ray that would lead to it.
+static void *find_landed_dropship(const void *session, V2 center) {
     const int list_offsets[] = {UNARMED_FIXED_ENTITY_LIST, ARMED_FIXED_ENTITY_LIST};
     const int list_count = sizeof list_offsets / sizeof list_offsets[0];
     for (int list_index = 0; list_index < list_count; list_index++) {
@@ -183,15 +183,15 @@ static void *find_building(const void *session, V2 center) {
 }
 
 
-// `create_heal_ray` creates a game healer object for `building`, which the client draws as a
-// heal ray, and adds it to the special object container, which sends it to the clients. Its
-// collision object is inert (flags 0x20, no owner).
-static void *create_heal_ray(void *building) {
+// `create_heal_ray` creates a game healer object owned by `landed_dropship`, which the client
+// draws as a heal ray, and adds it to the special object container, which sends it to the
+// clients. Its collision object is inert (flags 0x20, no owner).
+static void *create_heal_ray(void *landed_dropship) {
     void *ray = ((GameNewFunction)GAME_NEW_ADDRESS)(HEALER_SIZE);
     HealerConstructFunction construct_healer = (HealerConstructFunction)HEALER_CONSTRUCT_ADDRESS;
-    construct_healer(ray, building, GAME_HEAL_RANGE_METERS, 0);
+    construct_healer(ray, landed_dropship, GAME_HEAL_RANGE_METERS, 0);
     // With this timer, the game update never heals with the ray, but it still deletes the ray
-    // once the building dies.
+    // once the dropship is destroyed.
     write_float(ray, HEALER_TIMER, FLT_MAX);
     void *container = (void *)SPECIAL_OBJECT_CONTAINER_ADDRESS;
     ((AddSpecialObjectFunction)ADD_SPECIAL_OBJECT_ADDRESS)(container, ray);
@@ -199,11 +199,11 @@ static void *create_heal_ray(void *building) {
 }
 
 
-// `find_heal_rays` collects the heal rays of the dropship building at `center` from the special
+// `find_heal_rays` collects the heal rays of the called dropship at `center` from the special
 // object container, up to `MAX_HEAL_RAYS`. The rays live only in the container; a search there
 // in each round finds them after a core reload too.
 static void find_heal_rays(V2 center, HealRays *rays) {
-    rays->building = NULL;
+    rays->landed_dropship = NULL;
     rays->ray_count = 0;
     rays->used_ray_count = 0;
     const void *container = (const void *)SPECIAL_OBJECT_CONTAINER_ADDRESS;
@@ -213,11 +213,12 @@ static void find_heal_rays(V2 center, HealRays *rays) {
         node = read_pointer(node, NODE_NEXT);
         if (read_pointer(special_object, 0) != (const void *)HEALER_VTABLE_ADDRESS)
             continue;
-        // A healer whose entity has a mover belongs to a VAB on the spot, not to the building.
+        // A healer whose entity has a mover belongs to a Command APC on the spot, not to the
+        // landed dropship, which is a building.
         void *entity = read_pointer(special_object, HEALER_ENTITY);
         if (!is_on_spot(entity, center) || read_pointer(entity, ENTITY_MOVER))
             continue;
-        rays->building = entity;
+        rays->landed_dropship = entity;
         rays->rays[rays->ray_count] = special_object;
         rays->ray_count++;
     }
@@ -226,16 +227,16 @@ static void find_heal_rays(V2 center, HealRays *rays) {
 
 // `show_heal_ray` points the next unused heal ray of the dropship at `member` and sends it to
 // the clients. When all rays are in use, it creates one; beyond `MAX_HEAL_RAYS` healed units in
-// a round, or without a building, the unit gets no ray.
+// a round, or when no landed dropship is found, the unit gets no ray.
 static void show_heal_ray(void *session, HealRays *rays, V2 center, const void *member) {
     if (rays->used_ray_count == MAX_HEAL_RAYS)
         return;
     if (rays->used_ray_count == rays->ray_count) {
-        if (!rays->building)
-            rays->building = find_building(session, center);
-        if (!rays->building)
+        if (!rays->landed_dropship)
+            rays->landed_dropship = find_landed_dropship(session, center);
+        if (!rays->landed_dropship)
             return;
-        rays->rays[rays->ray_count] = create_heal_ray(rays->building);
+        rays->rays[rays->ray_count] = create_heal_ray(rays->landed_dropship);
         rays->ray_count++;
     }
     void *ray = rays->rays[rays->used_ray_count];
@@ -346,13 +347,15 @@ void heal_near_dropship(void *session, const float *center, uint8_t team) {
 }
 
 
+// `install_dropship_heal_hook` hooks the healer update and the client hit points. A hook that
+// fails loses only its own change.
 void install_dropship_heal_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!config->is_dropship_heal_on)
+    if (!config->is_dropship_reinforce_on)
         return;
     original_healer_update = install_hook(HEALER_UPDATE_ADDRESS, HEALER_UPDATE_STOLEN_BYTES,
                                           (const void *)hook_healer_update);
     if (!original_healer_update)
-        write_log("hook of the healer update failed: VABs still heal");
+        write_log("hook of the healer update failed: Command APCs still heal");
     original_set_power = install_hook(SET_POWER_ADDRESS, SET_POWER_STOLEN_BYTES,
                                       (const void *)hook_set_power);
     if (!original_set_power)

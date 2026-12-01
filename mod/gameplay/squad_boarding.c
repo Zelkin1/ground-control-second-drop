@@ -1,4 +1,5 @@
-// Squad boarding (`squadboarding` in gcmod.ini): once one member of a squad rides in a carrier,
+// Squad boarding (`squadboarding` in gcsd_settings.ini, set on the "second drop" tab of the game
+// options): once one member of a squad rides in a carrier,
 // the other members that drive to the same carrier board it at once, instead of each driving up
 // to it first.
 

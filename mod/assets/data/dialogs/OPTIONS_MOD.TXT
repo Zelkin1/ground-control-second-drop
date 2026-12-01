@@ -1,0 +1,12 @@
+BUTTON MOUSEOVER_SOUND MOUSEOVER1 CLICK_SOUND ButtonPress3 MOUSE_CLICK options_general 68 54 Mngm_General_Folder.tga 0.4 68 54 Mngm_General_Folder_Eff.tga
+BUTTON MOUSEOVER_SOUND MOUSEOVER1 CLICK_SOUND ButtonPress3 MOUSE_CLICK options_video 183 54 Mngm_Video_Folder.tga 0.4 183 54 Mngm_Video_Folder_Eff.tga
+BUTTON MOUSEOVER_SOUND MOUSEOVER1 CLICK_SOUND ButtonPress3 MOUSE_CLICK options_control 298 54 Mngm_Controls_Folder.tga 0.4 298 54 Mngm_Controls_Folder_Eff.tga
+
+
+LIST 260 90 240 280 Mngm_Listitem_Marker.tga
+SCROLLBAR 552 88 243 Mngm_Slider3.tga
+SCROLLUP MOUSEOVER_SOUND MOUSEOVER2 CLICK_SOUND BUTTONPRESS1 563 331 Mngm_Slider_Arrow_U_Rest.tga Mngm_Slider_Arrow_U_Eff.tga
+SCROLLDOWN MOUSEOVER_SOUND MOUSEOVER2 CLICK_SOUND BUTTONPRESS1 563 354 Mngm_Slider_Arrow_Dwn_Rest.tga Mngm_Slider_Arrow_Dwn_Eff.tga
+
+
+BUTTON MOUSEOVER_SOUND MOUSEOVER1 CLICK_SOUND Buttonpress3 MOUSE_CLICK options_mod_reset 458 388 Mngm_Reset.tga 0.4 458 388 Mngm_Reset_Eff.tga

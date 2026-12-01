@@ -1,4 +1,4 @@
-// The loader's start, its log file gcmod.log, and the game folder path. The core writes to the
+// The loader's start, its log file gcsd.log, and the game folder path. The core writes to the
 // same log through `CoreHost.write_log_line`.
 #include <stdarg.h>
 #include <stdio.h>
@@ -7,13 +7,13 @@
 
 #include "mod.h"
 
-#define LOG_FILE_NAME "gcmod.log"  // Written in the game folder.
+#define LOG_FILE_NAME "gcsd.log"   // Written in the game folder.
 #define LOG_LINE_LIMIT 1000        // Line count at which `rewrite_log()` shortens the log file.
 #define LOG_KEPT_LINES 900         // Number of newest lines that the shortened log file keeps.
 #define LOG_LINE_BYTES 1024        // Buffer size of one line; longer lines are cut.
 #define MOD_VERSION "0.4.0"        // Written as the first log line.
 
-static FILE *log_file;  // NULL when gcmod.log could not be opened; nothing is logged then.
+static FILE *log_file;  // NULL when gcsd.log could not be opened; nothing is logged then.
 static char log_path[MAX_PATH];
 static int log_line_count;  // Lines in the log file, including the "removed" note.
 
@@ -49,7 +49,7 @@ const char *get_game_folder_path(void) {
 }
 
 
-// `rewrite_log` empties gcmod.log and writes back only the `LOG_KEPT_LINES` newest lines, from
+// `rewrite_log` empties gcsd.log and writes back only the `LOG_KEPT_LINES` newest lines, from
 // oldest to newest. This keeps the log file small during long game sessions.
 static void rewrite_log(void) {
     log_file = freopen(log_path, "w", log_file);
@@ -69,7 +69,7 @@ static void rewrite_log(void) {
 }
 
 
-// `write_log` formats one line like `printf` and appends it to gcmod.log, adding the newline.
+// `write_log` formats one line like `printf` and appends it to gcsd.log, adding the newline.
 // It flushes each line; otherwise, a game crash would lose the lines still in the buffer.
 void write_log(const char *format, ...) {
     if (!log_file)
@@ -93,7 +93,7 @@ void write_log(const char *format, ...) {
 }
 
 
-// `write_log_line` appends `line` to gcmod.log as it is. The core logs through it, and `%`
+// `write_log_line` appends `line` to gcsd.log as it is. The core logs through it, and `%`
 // signs in `line` are not read as format codes.
 void write_log_line(const char *line) {
     write_log("%s", line);
@@ -101,12 +101,12 @@ void write_log_line(const char *line) {
 
 
 // `start_mod` starts the loader from `DllMain`, before gc.exe runs its own code: it opens a new
-// gcmod.log, prepares the core reloads, and installs the game hooks.
+// gcsd.log, prepares the core reloads, and installs the game hooks.
 void start_mod(void) {
     find_game_folder();
     snprintf(log_path, sizeof log_path, "%s%s", game_folder_path, LOG_FILE_NAME);
     log_file = fopen(log_path, "w");
-    write_log("gcmod %s loaded", MOD_VERSION);
+    write_log("gcsd %s loaded", MOD_VERSION);
 
     // The core is loaded later, by the first `update_core()` call from a game hook. Windows
     // advises against loading DLLs inside `DllMain`, which runs under the loader lock.

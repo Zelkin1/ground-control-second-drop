@@ -1,4 +1,4 @@
-// Backward moves (`--reverse`): hooks on the game's move order and move queue tell the
+// Backward moves: hooks on the game's move order and move queue tell the
 // pathfinding bridge which orders were given with the reverse key held; those squads drive
 // backward. A queued order keeps the key state from the moment it was queued.
 
@@ -27,7 +27,7 @@ typedef uint8_t(THISCALL *QueueMoveFunction)(void *squad_object, const void *poi
 
 static OrderMoveFunction original_order_move;
 static QueueMoveFunction original_queue_move;
-static int reverse_key;                             // virtual key code from gcmod.ini
+static int reverse_key;                             // virtual key code from gcsd_settings.ini
 
 // Addresses of the queued items that were queued with the reverse key held, oldest first.
 static const void *reverse_items[MAX_REVERSE_ITEMS];
@@ -100,10 +100,9 @@ static uint8_t THISCALL hook_queue_move(void *squad_object, const void *point,
 }
 
 
-// `install_reverse_order_hook` hooks the game move order and move queue when `--reverse` is on.
+// `install_reverse_order_hook` hooks the game move order and move queue, and reads the reverse
+// key from `config`.
 void install_reverse_order_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!is_reverse_on)
-        return;
     reverse_key = config->reverse_key;
     reverse_item_count = 0;
     original_order_move = install_hook(ORDER_MOVE_ADDRESS, ORDER_MOVE_STOLEN_BYTES,

@@ -611,7 +611,7 @@ static float steer_unit(int unit_index, bool is_forming) {
 
 
 // `cancel_teleport` moves `unit` back to `old_position`, where it stood before this tick, when
-// the tick moved it farther than `TELEPORT_STEP_METERS` (`--teleportguard`).
+// the tick moved it farther than `TELEPORT_STEP_METERS` (the mod teleport guard).
 static void cancel_teleport(Unit *unit, V2 old_position) {
     V2 step = sub(unit->position, old_position);
     if (length_squared(step) > TELEPORT_STEP_METERS * TELEPORT_STEP_METERS)
@@ -650,6 +650,5 @@ void tick_mover(int unit_index) {
     apply_friction(unit);
     V2 old_position = unit->position;
     integrate(unit_index);
-    if (is_teleport_guard_on)
-        cancel_teleport(unit, old_position);
+    cancel_teleport(unit, old_position);
 }

@@ -2,7 +2,7 @@
 scenarios, over the same seeds, in the coord mode.
 
 The first setup is the mod with its defaults. Each weights file adds a setup with
-`--neuralpathing on --neuralweights FILE`. All runs of all setups share one pool of parallel runs
+`--neuralpathing true --neuralweights FILE`. All runs of all setups share one pool of parallel runs
 at below-normal priority, as `tools/simulator/compare.py` does. For each setup, it prints the
 totals of `average.py` and the two metrics that the training puts first: the mean share of time at
 top speed over the squads (`top`, percent of the travel time) and the mean extra spread of the
@@ -60,7 +60,7 @@ def main():
     seed_count = int(arguments[0])
     setups = [("mod", ["--avoid", "coord", *common])]
     for weights_path in arguments[1:]:
-        neural = ["--neuralpathing", "on", "--neuralweights", weights_path]
+        neural = ["--neuralpathing", "true", "--neuralweights", weights_path]
         setups.append((Path(weights_path).stem, ["--avoid", "coord", *neural, *common]))
 
     # Run every seed of every setup in one pool.

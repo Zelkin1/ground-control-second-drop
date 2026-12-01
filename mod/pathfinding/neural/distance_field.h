@@ -1,6 +1,6 @@
-// Distance fields of the neural pathing (distance_field.c), which the network inputs, the
-// neural driving, and the simulator use. They have their own header because they are not part
-// of the network API in neural.h.
+// Distance fields of the neural pathing (distance_field.c), which the network inputs and the
+// neural driving use. They have their own header because they are not part of the network API
+// in neural.h.
 #ifndef DISTANCE_FIELD_H
 #define DISTANCE_FIELD_H
 

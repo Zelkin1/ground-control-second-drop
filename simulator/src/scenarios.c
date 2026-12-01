@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "group_places.h"
 #include "sim.h"
 #include "simulator.h"
 
@@ -37,10 +38,10 @@
 #define OVERTAKE_ADVANCE_METERS 400.0f        // heavy destination, east of the heavy start
 #define GROUP_MOVE_SQUAD_COUNT 4
 #define GROUP_MOVE_ADVANCE_METERS 400.0f
-#define LIGHT_DIAGONAL_NORTH_METERS 400.0f
+#define DIAGONAL_NORTH_METERS 400.0f
+#define MIXED_GROUP_SQUAD_COUNT 8
 #define GROUP_FORMATION_TYPE 5
 #define SQUAD_WIDTH_ROUNDING 0.9f
-#define REORDER_SECONDS 6.0f                  // time of the second orders
 #define CLOSE_RETURN_SECONDS 16.0f            // time of the orders back to the start
 #define BOARDING_SQUAD_GAP_METERS 18.0f       // gap between the two marine squad centers
 #define BOARDING_APC_BEHIND_METERS 60.0f      // APC start, west of the marines
@@ -93,61 +94,49 @@ static const V2 NORTH = {
 };
 
 enum {
-    SCENARIO_CROSS,
     SCENARIO_HEADON,
-    SCENARIO_PARKED,
     SCENARIO_HEADON_VALLEYS,
     SCENARIO_RIDGE,
     SCENARIO_CORRIDOR,
     SCENARIO_HEAVIES,
     SCENARIO_WINDING,
     SCENARIO_SIX_SQUADS,
-    SCENARIO_HEADON_LIGHT,
-    SCENARIO_HEADON_HEAVY,
     SCENARIO_SINGLE_UNITS,
-    SCENARIO_REORDER,
     SCENARIO_CLOSE_QUARTERS,
     SCENARIO_BOARDING,
     SCENARIO_MARINE_ORDERS,
-    SCENARIO_PARKED_END,
     SCENARIO_OVERTAKE,
-    SCENARIO_STRAIGHT_LINE,
-    SCENARIO_LIGHT_LINE,
     SCENARIO_LIGHT_DIAGONAL,
     SCENARIO_STRESS,
     SCENARIO_REVERSE,
     SCENARIO_TRAINING,
+    SCENARIO_MIXED_GROUP,
+    SCENARIO_MIXED_GROUP_DIAGONAL,
 };
 
 // Fixed key per scenario that seeds its jitter. It does not depend on the enum position;
 // otherwise, adding or reordering scenarios would change the start positions of the others.
-// Key 6 is unused: it belonged to an `infantry` scenario that `closequarters` now covers
-// (NOTES.md, scenario table).
+// Keys 0, 2, 6, 10, 11, 13, 17, 22, and 23 are unused. Key 6 belonged to an `infantry`
+// scenario that `closequarters` now covers (NOTES.md, scenario table).
 static const unsigned SCENARIO_JITTER_KEY[SCENARIO_COUNT] = {
-    [SCENARIO_CROSS] = 0,
     [SCENARIO_HEADON] = 1,
-    [SCENARIO_PARKED] = 2,
     [SCENARIO_HEADON_VALLEYS] = 3,
     [SCENARIO_RIDGE] = 4,
     [SCENARIO_CORRIDOR] = 5,
     [SCENARIO_HEAVIES] = 7,
     [SCENARIO_WINDING] = 8,
     [SCENARIO_SIX_SQUADS] = 9,
-    [SCENARIO_HEADON_LIGHT] = 10,
-    [SCENARIO_HEADON_HEAVY] = 11,
     [SCENARIO_SINGLE_UNITS] = 12,
-    [SCENARIO_REORDER] = 13,
     [SCENARIO_CLOSE_QUARTERS] = 14,
     [SCENARIO_BOARDING] = 15,
     [SCENARIO_MARINE_ORDERS] = 16,
-    [SCENARIO_PARKED_END] = 17,
     [SCENARIO_OVERTAKE] = 21,
-    [SCENARIO_STRAIGHT_LINE] = 22,
-    [SCENARIO_LIGHT_LINE] = 23,
     [SCENARIO_LIGHT_DIAGONAL] = 24,
     [SCENARIO_STRESS] = 18,
     [SCENARIO_REVERSE] = 19,
     [SCENARIO_TRAINING] = 20,
+    [SCENARIO_MIXED_GROUP] = 25,
+    [SCENARIO_MIXED_GROUP_DIAGONAL] = 26,
 };
 
 // Scenarios that run when none is named, in this order. The stress, reverse, and training
@@ -155,93 +144,71 @@ static const unsigned SCENARIO_JITTER_KEY[SCENARIO_COUNT] = {
 // compared totals over all scenarios would change. `training` holds the random training runs
 // of the neural network (NOTES.md). TODO: confirm why `reverse` is left out.
 const int SCENARIO_RUN_ORDER[RUN_ORDER_COUNT] = {
-    SCENARIO_CROSS,
     SCENARIO_HEADON,
-    SCENARIO_HEADON_LIGHT,
-    SCENARIO_HEADON_HEAVY,
     SCENARIO_HEADON_VALLEYS,
     SCENARIO_HEAVIES,
-    SCENARIO_PARKED,
     SCENARIO_RIDGE,
     SCENARIO_CORRIDOR,
     SCENARIO_OVERTAKE,
-    SCENARIO_STRAIGHT_LINE,
-    SCENARIO_LIGHT_LINE,
     SCENARIO_LIGHT_DIAGONAL,
+    SCENARIO_MIXED_GROUP,
+    SCENARIO_MIXED_GROUP_DIAGONAL,
     SCENARIO_WINDING,
     SCENARIO_SIX_SQUADS,
     SCENARIO_SINGLE_UNITS,
-    SCENARIO_REORDER,
     SCENARIO_CLOSE_QUARTERS,
     SCENARIO_BOARDING,
     SCENARIO_MARINE_ORDERS,
-    SCENARIO_PARKED_END,
 };
 
 // Scenario names on the command line and in the results.
 const char *SCENARIO_NAME[SCENARIO_COUNT] = {
-    [SCENARIO_CROSS] = "cross",
     [SCENARIO_HEADON] = "headon",
-    [SCENARIO_PARKED] = "parked",
     [SCENARIO_HEADON_VALLEYS] = "headonvalleys",
     [SCENARIO_RIDGE] = "ridge",
     [SCENARIO_CORRIDOR] = "corridor",
     [SCENARIO_HEAVIES] = "heavies",
     [SCENARIO_WINDING] = "winding",
     [SCENARIO_SIX_SQUADS] = "sixsquads",
-    [SCENARIO_HEADON_LIGHT] = "headonlight",
-    [SCENARIO_HEADON_HEAVY] = "headonheavy",
     [SCENARIO_SINGLE_UNITS] = "singleunits",
-    [SCENARIO_REORDER] = "reorder",
     [SCENARIO_CLOSE_QUARTERS] = "closequarters",
     [SCENARIO_BOARDING] = "boarding",
     [SCENARIO_MARINE_ORDERS] = "marineorders",
-    [SCENARIO_PARKED_END] = "parkedend",
     [SCENARIO_OVERTAKE] = "overtake",
-    [SCENARIO_STRAIGHT_LINE] = "straightline",
-    [SCENARIO_LIGHT_LINE] = "lightline",
     [SCENARIO_LIGHT_DIAGONAL] = "lightdiagonal",
     [SCENARIO_STRESS] = "stress",
     [SCENARIO_REVERSE] = "reverse",
     [SCENARIO_TRAINING] = "training",
+    [SCENARIO_MIXED_GROUP] = "mixedgroup",
+    [SCENARIO_MIXED_GROUP_DIAGONAL] = "mixedgroupdiagonal",
 };
 
 // Game map of each scenario. The training scenario picks a random map itself.
 static const char *SCENARIO_MAP[SCENARIO_COUNT] = {
-    [SCENARIO_CROSS] = "FZ1",
     [SCENARIO_HEADON] = "FZ7",
-    [SCENARIO_PARKED] = "FZ1",
     [SCENARIO_HEADON_VALLEYS] = "MISSION10",
     [SCENARIO_RIDGE] = "W_MISSION4",
     [SCENARIO_CORRIDOR] = "MISSION10",
     [SCENARIO_HEAVIES] = "FZ7",
     [SCENARIO_WINDING] = "MISSION6",
     [SCENARIO_SIX_SQUADS] = "FZ1",
-    [SCENARIO_HEADON_LIGHT] = "FZ7",
-    [SCENARIO_HEADON_HEAVY] = "FZ7",
     [SCENARIO_SINGLE_UNITS] = "FZ7",
-    [SCENARIO_REORDER] = "FZ1",
     [SCENARIO_CLOSE_QUARTERS] = "FZ1",
     [SCENARIO_BOARDING] = "FZ1",
     [SCENARIO_MARINE_ORDERS] = "FZ1",
-    [SCENARIO_PARKED_END] = "FZ1",
     [SCENARIO_OVERTAKE] = "FZ1",
-    [SCENARIO_STRAIGHT_LINE] = "FZ1",
-    [SCENARIO_LIGHT_LINE] = "FZ1",
     [SCENARIO_LIGHT_DIAGONAL] = "FZ1",
     [SCENARIO_STRESS] = "FZ1",
     [SCENARIO_REVERSE] = "FZ1",
     [SCENARIO_TRAINING] = NULL,
+    [SCENARIO_MIXED_GROUP] = "FZ1",
+    [SCENARIO_MIXED_GROUP_DIAGONAL] = "FZ1",
 };
 
 // Description of each scenario, written into the trace file with each run.
 const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT] = {
-    [SCENARIO_CROSS] = ("FZ1, open field: two medium-tank squads cross at right angles and reach "
-                        "the crossing together."),
     [SCENARIO_HEADON] = ("FZ7, on a plateau bounded by cliffs: a light-tank squad and a "
                          "medium-tank squad meet head-on as they swap ends."),
-    [SCENARIO_PARKED] = ("FZ1, open field: a medium-tank squad drives through a parked squad "
-                         "that stands in its way."),
     [SCENARIO_HEADON_VALLEYS] = ("MISSION10: two medium-tank squads meet head-on in the winding "
                                  "valleys between hill ridges."),
     [SCENARIO_RIDGE] = ("W_MISSION4: medium and heavy tanks drive next to each other around a "
@@ -256,18 +223,10 @@ const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT] = {
     [SCENARIO_SIX_SQUADS] = ("FZ1, open field: six light, medium and heavy squads stand in a "
                              "row facing east and form a new row along their way, 250 m "
                              "ahead, facing south."),
-    [SCENARIO_HEADON_LIGHT] = ("FZ7, on a plateau bounded by cliffs: two light-tank squads meet "
-                               "head-on as they swap ends."),
-    [SCENARIO_HEADON_HEAVY] = ("FZ7, on a plateau bounded by cliffs: two heavy-tank squads meet "
-                               "head-on as they swap ends."),
     [SCENARIO_SINGLE_UNITS] = ("FZ7, on a plateau bounded by cliffs: a medium-tank squad drives "
                                "north, and three command APCs, each a squad of one unit, meet it "
                                "head-on, cross its route and follow it. South of the plateau, a "
                                "fourth APC turns around and drives alone."),
-    [SCENARIO_REORDER] = ("FZ1, open field: a light, a medium and a heavy squad drive east, and "
-                          "6 s after the start each gets a new order: the light squad turns left "
-                          "at right angles, the medium squad turns back to the left at 135 "
-                          "degrees, and the heavy squad turns around."),
     [SCENARIO_CLOSE_QUARTERS] = ("FZ1, open field: two marine squads meet head-on, and a medium "
                                  "and a light tank squad meet head-on across their way, all four "
                                  "at the same point and the same time; 16 s after the start, "
@@ -280,22 +239,10 @@ const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT] = {
                                 "close to a parked light-tank squad, and get five move orders "
                                 "8 s apart, each in another direction, that lead past the "
                                 "tanks."),
-    [SCENARIO_PARKED_END] = ("FZ1, open field: a medium-tank squad gets an order to the spot "
-                             "where a parked medium-tank squad stands, so its final formation "
-                             "overlaps the parked squad."),
     [SCENARIO_OVERTAKE] = ("FZ1, open field: a heavy, a medium and a light squad drive east in a "
                            "column, the slowest first, 45 m apart. Their destinations lie on the "
                            "same line, 60 m apart, the faster squads farther ahead, so the faster "
                            "squads must get past the slower ones."),
-    [SCENARIO_STRAIGHT_LINE] = ("FZ1, open field: two medium and two light squads stand side by "
-                                "side facing east, medium, light, medium, light from south to "
-                                "north, as close as the game places squads for a group move "
-                                "order. Each drives 400 m east in a straight line, to a row laid "
-                                "out the same way."),
-    [SCENARIO_LIGHT_LINE] = ("FZ1, open field: four light squads stand side by side facing east, "
-                             "as close as the game places squads for a group move order. Each "
-                             "drives 400 m east in a straight line, to a row laid out the same "
-                             "way."),
     [SCENARIO_LIGHT_DIAGONAL] = ("FZ1, open field: four light squads stand side by side facing "
                                  "east, as close as the game places squads for a group move "
                                  "order. Their target lies 400 m east and 400 m north, so each "
@@ -312,6 +259,19 @@ const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT] = {
                           "forward, since infantry never reverses."),
     [SCENARIO_TRAINING] = ("Training orders for neural pathing: a random map, and random squads "
                            "whose orders cross near one point, some of them parked there."),
+    [SCENARIO_MIXED_GROUP] = ("FZ1, open field: eight squads of mixed unit types stand in two "
+                              "rows of four facing east, as close as the game places squads for "
+                              "a group move order. Front row, from north to south: scouts, light "
+                              "tanks, medium tanks and a command APC; back row: artillery, "
+                              "medium tanks, Jaegers and artillery. One group order sends them "
+                              "400 m east, to two rows laid out the same way, and each squad "
+                              "gets the target that matches its place in the group."),
+    [SCENARIO_MIXED_GROUP_DIAGONAL] = ("FZ1, open field: the eight mixed squads of mixedgroup "
+                                       "stand in the same two rows facing east. Their group "
+                                       "order target lies 400 m east and 400 m north, so they "
+                                       "drive diagonally, to two rows laid out facing "
+                                       "north-east, and each squad gets the target that matches "
+                                       "its place in the group."),
 };
 
 // Scenario orders, indexed by squad. Each squad has at most one first order, given at
@@ -603,15 +563,6 @@ static void lay_out_group(V2 center, V2 facing, const UnitType *const *unit_type
 }
 
 
-// `set_up_cross` sets up the `cross` scenario: two squads cross at right angles.
-static void set_up_cross(void) {
-    add_default_squad(&MEDIUM_TANK, v2(2850, 2700), EAST);
-    add_default_squad(&MEDIUM_TANK, v2(3100, 2450), NORTH);
-    set_order(0, v2(3350, 2700));
-    set_order(1, v2(3100, 2950));
-}
-
-
 // `set_up_plateau_head_on` sets up a head-on scenario on the FZ7 plateau: a squad of
 // `south_type` and a squad of `north_type` swap ends.
 static void set_up_plateau_head_on(const UnitType *south_type, const UnitType *north_type) {
@@ -621,24 +572,6 @@ static void set_up_plateau_head_on(const UnitType *south_type, const UnitType *n
     add_default_squad(north_type, north, get_direction_between(north, south));
     set_order(0, north);
     set_order(1, south);
-}
-
-
-// `set_up_parked` sets up the `parked` scenario: squad 1 drives east through parked squad 0.
-static void set_up_parked(void) {
-    add_default_squad(&MEDIUM_TANK, v2(3100, 2700), NORTH);
-    add_default_squad(&MEDIUM_TANK, v2(2850, 2700), EAST);
-    set_order(1, v2(3350, 2700));
-}
-
-
-// `set_up_parked_end` sets up the `parkedend` scenario: squad 1 gets an order to the spot
-// where squad 0 is parked.
-static void set_up_parked_end(void) {
-    add_default_squad(&MEDIUM_TANK, v2(3100, 2700), NORTH);
-    add_default_squad(&MEDIUM_TANK, v2(2850, 2700), EAST);
-    // The destination is a few meters off the parked squad center. TODO: confirm why.
-    set_order(1, v2(3092, 2694));
 }
 
 
@@ -701,7 +634,7 @@ static void set_up_overtake(void) {
         &HEAVY_TANK, &MEDIUM_TANK, &LIGHT_TANK,
     };
 
-    // On FZ1, the line y = 2750 is open ground: the medium squad of `reorder` drives along it.
+    // On FZ1, the line y = 2750 is open ground.
     V2 heavy_start = v2(2750, 2750);
     V2 heavy_end = add(heavy_start, mul(EAST, OVERTAKE_ADVANCE_METERS));
     for (int squad_index = 0; squad_index < OVERTAKE_SQUAD_COUNT; squad_index++) {
@@ -730,20 +663,57 @@ static void set_up_group_move(const UnitType *const *unit_types, V2 start_center
 }
 
 
-static void set_up_straight_line(void) {
-    static const UnitType *const straight_line_types[GROUP_MOVE_SQUAD_COUNT] = {
-        &MEDIUM_TANK, &LIGHT_TANK, &MEDIUM_TANK, &LIGHT_TANK,
-    };
-    V2 start_center = v2(2800, 2700);
-    set_up_group_move(straight_line_types, start_center, mul(EAST, GROUP_MOVE_ADVANCE_METERS));
-}
-
-
 static void set_up_light_group_move(V2 start_center, V2 end_offset) {
     static const UnitType *const light_types[GROUP_MOVE_SQUAD_COUNT] = {
         &LIGHT_TANK, &LIGHT_TANK, &LIGHT_TANK, &LIGHT_TANK,
     };
     set_up_group_move(light_types, start_center, end_offset);
+}
+
+
+// `set_up_mixed_group` sets up the `mixedgroup` and `mixedgroupdiagonal` scenarios: eight squads
+// of mixed types stand in the group layout of the game, facing east, and one group order sends
+// them `end_offset` away, to the same layout facing their travel direction.
+static void set_up_mixed_group(V2 end_offset) {
+    // Squad types in the order of the start layout: the front row, then the back row, each from
+    // south to north.
+    static const UnitType *const mixed_types[MIXED_GROUP_SQUAD_COUNT] = {
+        &COMMAND_APC, &MEDIUM_TANK, &LIGHT_TANK, &SCOUT_VEHICLE,
+        &ARTILLERY_VEHICLE, &JAEGER, &MEDIUM_TANK, &ARTILLERY_VEHICLE,
+    };
+
+    // On FZ1, the 120 m wide bands from (2800, 2600) to 400 m east, and to 400 m east and 400 m
+    // north, are free terrain (checked on the map file).
+    V2 start_center = v2(2800, 2600);
+    V2 end_center = add(start_center, end_offset);
+    V2 end_facing = get_direction_between(start_center, end_center);
+    float start_positions[2 * MIXED_GROUP_SQUAD_COUNT];
+    float end_positions[2 * MIXED_GROUP_SQUAD_COUNT];
+    lay_out_group(start_center, EAST, mixed_types, MIXED_GROUP_SQUAD_COUNT, start_positions);
+    lay_out_group(end_center, end_facing, mixed_types, MIXED_GROUP_SQUAD_COUNT, end_positions);
+    for (int squad_index = 0; squad_index < MIXED_GROUP_SQUAD_COUNT; squad_index++) {
+        V2 start = get_pair_point(start_positions, squad_index);
+        add_default_squad(mixed_types[squad_index], start, EAST);
+    }
+
+    // As in the group order matching of the mod (`note_group_positions` in group_order.c), each
+    // squad gets the target position that matches the place of its first member in the group.
+    GroupPlace squad_places[MIXED_GROUP_SQUAD_COUNT];
+    GroupPlace position_places[MIXED_GROUP_SQUAD_COUNT];
+    for (int squad_index = 0; squad_index < MIXED_GROUP_SQUAD_COUNT; squad_index++) {
+        V2 first_position = units[squads[squad_index].first_unit_index].position;
+        V2 end_position = get_pair_point(end_positions, squad_index);
+        squad_places[squad_index] = measure_place(first_position, end_center, end_facing,
+                                                  squad_index);
+        position_places[squad_index] = measure_place(end_position, end_center, end_facing,
+                                                     squad_index);
+    }
+    int position_indexes[MIXED_GROUP_SQUAD_COUNT];
+    match_places(squad_places, position_places, MIXED_GROUP_SQUAD_COUNT, position_indexes);
+    for (int squad_index = 0; squad_index < MIXED_GROUP_SQUAD_COUNT; squad_index++) {
+        V2 end = get_pair_point(end_positions, position_indexes[squad_index]);
+        set_order(squad_index, end);
+    }
 }
 
 
@@ -850,21 +820,6 @@ static void set_up_single_units(void) {
     V2 lone_end = v2(2850, 2715);
     add_default_squad(&COMMAND_APC, lone_start, EAST);
     set_order(4, lone_end);
-}
-
-
-// `set_up_reorder` sets up the `reorder` scenario: three squads drive east, and at
-// `REORDER_SECONDS` each gets a new order that turns it by a different angle.
-static void set_up_reorder(void) {
-    add_default_squad(&LIGHT_TANK, v2(3000, 2650), EAST);
-    add_default_squad(&MEDIUM_TANK, v2(2650, 2750), EAST);
-    add_default_squad(&HEAVY_TANK, v2(2650, 2500), EAST);
-    set_order(0, v2(3400, 2650));
-    set_order(1, v2(3300, 2750));
-    set_order(2, v2(3300, 2500));
-    set_second_order(0, REORDER_SECONDS, v2(3110, 3000));
-    set_second_order(1, REORDER_SECONDS, v2(2530, 2950));
-    set_second_order(2, REORDER_SECONDS, v2(2560, 2500));
 }
 
 
@@ -1050,14 +1005,8 @@ void set_up_scenario(int scenario_index, unsigned seed) {
 
     // Squads are numbered in the order each setup adds them; orders refer to these numbers.
     switch (scenario_index) {
-    case SCENARIO_CROSS:
-        set_up_cross();
-        break;
     case SCENARIO_HEADON:
         set_up_plateau_head_on(&LIGHT_TANK, &MEDIUM_TANK);
-        break;
-    case SCENARIO_PARKED:
-        set_up_parked();
         break;
     case SCENARIO_HEADON_VALLEYS:
         set_up_head_on_valleys();
@@ -1077,17 +1026,8 @@ void set_up_scenario(int scenario_index, unsigned seed) {
     case SCENARIO_SIX_SQUADS:
         set_up_six_squads();
         break;
-    case SCENARIO_HEADON_LIGHT:
-        set_up_plateau_head_on(&LIGHT_TANK, &LIGHT_TANK);
-        break;
-    case SCENARIO_HEADON_HEAVY:
-        set_up_plateau_head_on(&HEAVY_TANK, &HEAVY_TANK);
-        break;
     case SCENARIO_SINGLE_UNITS:
         set_up_single_units();
-        break;
-    case SCENARIO_REORDER:
-        set_up_reorder();
         break;
     case SCENARIO_CLOSE_QUARTERS:
         set_up_close_quarters();
@@ -1098,24 +1038,25 @@ void set_up_scenario(int scenario_index, unsigned seed) {
     case SCENARIO_MARINE_ORDERS:
         set_up_marine_orders();
         break;
-    case SCENARIO_PARKED_END:
-        set_up_parked_end();
-        break;
     case SCENARIO_OVERTAKE:
         set_up_overtake();
         break;
-    case SCENARIO_STRAIGHT_LINE:
-        set_up_straight_line();
-        break;
-    case SCENARIO_LIGHT_LINE:
-        set_up_light_group_move(v2(2800, 2700), mul(EAST, GROUP_MOVE_ADVANCE_METERS));
-        break;
     case SCENARIO_LIGHT_DIAGONAL: {
-        // WHY: on FZ1, a 140 m wide band along the diagonal from (2800, 2600) is free terrain
-        // (checked on the map file); from (2800, 2700), the target row lies on blocking terrain.
+        // On FZ1, a 140 m wide band along the diagonal from (2800, 2600) is free terrain
+        // (checked on the map file). From (2800, 2700), the target row would lie on blocking
+        // terrain.
         V2 east_offset = mul(EAST, GROUP_MOVE_ADVANCE_METERS);
-        V2 north_offset = mul(NORTH, LIGHT_DIAGONAL_NORTH_METERS);
+        V2 north_offset = mul(NORTH, DIAGONAL_NORTH_METERS);
         set_up_light_group_move(v2(2800, 2600), add(east_offset, north_offset));
+        break;
+    }
+    case SCENARIO_MIXED_GROUP:
+        set_up_mixed_group(mul(EAST, GROUP_MOVE_ADVANCE_METERS));
+        break;
+    case SCENARIO_MIXED_GROUP_DIAGONAL: {
+        V2 east_offset = mul(EAST, GROUP_MOVE_ADVANCE_METERS);
+        V2 north_offset = mul(NORTH, DIAGONAL_NORTH_METERS);
+        set_up_mixed_group(add(east_offset, north_offset));
         break;
     }
     case SCENARIO_STRESS:

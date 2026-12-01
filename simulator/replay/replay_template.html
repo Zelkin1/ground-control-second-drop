@@ -17,7 +17,6 @@
   <header>
     <div>
       <h1>Squad Traffic Replay</h1>
-      <nav class="tabs" id="faction-tabs" role="tablist" aria-label="Faction"></nav>
     </div>
     <p class="sub">Ground Control unit movement, replayed from the offline simulator: the path
       search and formation code of the game itself, its unit logic rebuilt from the decompile,
@@ -73,9 +72,8 @@
         avoids the others with ORCA avoidance and stops on its final parking position. Each squad
         predicts the paths of the other moving squads: it re-routes around them, and two squads
         that meet head-on each move to their own side, or one squad slows down early so that it
-        does not have to wait. The first "seed" tab is
-        the worst of 100 runs with moved starts, and the others are runs that still need work.
-        Simulated.</p>
+        does not have to wait. The "seed" tabs: the worst of 50 runs with moved starts in Mod,
+        then two runs that still need work. Simulated.</p>
     </section>
 
     <aside class="side" id="side" aria-label="Squads"></aside>

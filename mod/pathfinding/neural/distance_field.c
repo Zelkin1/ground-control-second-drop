@@ -433,7 +433,7 @@ const DistanceField *find_squad_field(const Squad *squad) {
 
 
 // `prepare_distance_fields` fills the added costs of vehicles and infantry for the current
-// map. Call it before several threads compute fields at once, as `--parallelplanning` does on
+// map. Call it before several threads compute fields at once, as `--neuralparallel` does on
 // worker threads. Otherwise, the threads could fill the shared added costs at the same time.
 void prepare_distance_fields(void) {
     get_added_costs(VEHICLE_TERRAIN_CLASS);

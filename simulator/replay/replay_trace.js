@@ -19,6 +19,7 @@
 // - `grid` holds the cells of the map around the area that the run uses, as `drawCells`
 //   (replay_map.js) describes.
 const TRACE = /*TRACE_JSON*/null;
+const PAGE = /*PAGE_JSON*/null;
 
 // These match the `data-mode` of the buttons. "original" (the original game mode) and "coord" are
 // `MODE_NAME` values in simulator/src/sim.c, and "new" adds the switches of

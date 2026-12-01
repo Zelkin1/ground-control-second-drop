@@ -1,6 +1,7 @@
-// Screenshots (`screenshot` in gcmod.ini). F12 saves the frame that is about to be shown as a
-// BMP file in the `screenshots` folder of the game, then a HUD line shows the file path for a
-// few seconds. The frame is copied before the mod HUD is drawn on it.
+// Screenshots, without a setting. F12 saves the next frame after the key press as a BMP file in
+// the `screenshots` folder of the game, then a HUD line shows the file path for a few seconds.
+// The mod queues its HUD text in each frame for the next one, and queues none in the frame of
+// the key press. The saved frame therefore has no mod HUD text.
 #include <stdbool.h>
 #include <stdio.h>
 #include <windows.h>
@@ -32,6 +33,7 @@ typedef struct {
 } FrameCopy;
 
 static bool was_key_down;
+static bool is_save_pending;                 // key pressed in the last frame, frame not saved yet
 static char message[MESSAGE_SIZE];
 // Tick count of `GetTickCount64()` at which the message disappears.
 static ULONGLONG message_end_milliseconds;
@@ -213,8 +215,8 @@ static void save_screenshot(void *context) {
 }
 
 
-// `draw_message` draws the "saved" message on the HUD until its display time has passed.
-static void draw_message(void *context) {
+// `queue_message` queues the "saved" message for the HUD until its display time has passed.
+static void queue_message(void) {
     if (GetTickCount64() >= message_end_milliseconds)
         return;
 
@@ -223,16 +225,26 @@ static void draw_message(void *context) {
     for (int row_index = 0; row_index < MESSAGE_ROW_INDEX; row_index++)
         lines[row_index] = "";
     lines[MESSAGE_ROW_INDEX] = message;
-    draw_hud_text(context, lines, MESSAGE_ROW_INDEX + 1);
+    queue_hud_text(lines, MESSAGE_ROW_INDEX + 1);
 }
 
 
-// `note_screenshot_frame` runs once per shown frame, in menus too, and saves a screenshot when
-// `is_on` is set and the key was just pressed. The core calls it before it draws the HUD text;
-// the picture therefore has no mod HUD.
-void note_screenshot_frame(void *context, bool is_on) {
-    bool is_pressed = is_screenshot_key_pressed();
-    if (is_on && is_pressed)
+// `note_screenshot_frame` runs once per shown frame, in menus too. It saves the frame that
+// follows a press of the screenshot key. While the save is pending, it queues no message, and
+// the core queues no HUD text; the saved frame would show that text otherwise.
+void note_screenshot_frame(void *context) {
+    if (is_save_pending) {
         save_screenshot(context);
-    draw_message(context);
+        is_save_pending = false;
+    } else if (is_screenshot_key_pressed()) {
+        is_save_pending = true;
+    }
+    if (!is_save_pending)
+        queue_message();
+}
+
+
+// `is_screenshot_pending` tells whether the next shown frame is saved as a screenshot.
+bool is_screenshot_pending(void) {
+    return is_save_pending;
 }

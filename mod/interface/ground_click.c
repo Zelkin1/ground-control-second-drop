@@ -13,8 +13,6 @@
 #include "game_object.h"
 #include "sim.h"
 
-#define THISCALL __attribute__((thiscall))
-
 // Handles the mouse over the 3D view.
 #define VIEW_MOUSE_ADDRESS 0x4d09f0
 #define VIEW_MOUSE_STOLEN_BYTES 7
@@ -185,11 +183,9 @@ static void THISCALL hook_pick_nearest(void *game_interface, float radius) {
 }
 
 
-// `install_ground_click_hook` installs both hooks when the `clickdeselect` switch is on. The pick
-// hook acts only during the clicks that the view mouse hook marks.
+// `install_ground_click_hook` installs both hooks. The pick hook acts only during the clicks
+// that the view mouse hook marks.
 void install_ground_click_hook(InstallHookFunction install_hook) {
-    if (!is_click_deselect_on)
-        return;
     original_view_mouse = install_hook(VIEW_MOUSE_ADDRESS, VIEW_MOUSE_STOLEN_BYTES,
                                        (const void *)hook_view_mouse);
     if (!original_view_mouse)

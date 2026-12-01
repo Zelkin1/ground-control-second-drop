@@ -10,6 +10,8 @@
 // are (x, y) pairs: `x` points to the right of the forward direction (see `get_right()`), and
 // `y` points forward.
 
+#include <limits.h>
+
 #include "sim.h"
 
 #define LENGTH_SQUARED_EPSILON 1e-6f        // no direction below this squared length
@@ -30,8 +32,8 @@ static inline int count_spacings(float meters, float spacing) {
 #define ROUTE_EPSILON_METERS 1e-3f          // shorter route segments count as zero length
 #define FREE_DISTANCE_STEP_METERS 0.5f      // probe step of `measure_free_distance()`
 
-// Driving parameters that can differ by faction. `get_tuning()` returns the shared defaults
-// while the faction-tuning switch is off.
+// Driving parameters that can differ by faction. `get_tuning()` returns the set for a unit's
+// faction.
 typedef struct {
     float brake_look_seconds;               // look-ahead time of the blocked-heading brake
     float far_bend_look_seconds;            // look-ahead time of the bend speed limit
@@ -107,8 +109,7 @@ void take_shorter_centered_route(Squad *squad, const float *parking_positions, V
 void add_lead_in_points(Squad *squad, V2 motion_direction, float turn_radius, float max_radius,
                         int terrain_class);
 
-// Smooths the squad route in one call: `begin_smoothing()` followed by an unlimited
-// `run_smoothing()`. `half_width` is the half width of the formation, and
+// Smooths the squad route in one call: `begin_smoothing()` followed by `run_smoothing()`. `half_width` is the half width of the formation, and
 // `full_speed_min_radius` the smallest turn radius that the members can take at top speed.
 void smooth_route(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                   int terrain_class);
@@ -117,13 +118,10 @@ void smooth_route(Squad *squad, float max_radius, float half_width, float full_s
 // state is kept per thread, so each thread can smooth one route at a time.
 void begin_smoothing(Squad *squad, float max_radius, float half_width, float full_speed_min_radius,
                      int terrain_class);
-// Continues the smoothing until it ends or `max_clearance_tests` more clearance tests have run.
-// Returns true when the smoothing has finished. The squad route is then replaced by the smooth
-// curve, unless that curve has a hairpin bend.
-bool run_smoothing(int max_clearance_tests);
 
-// Returns the number of clearance tests the calling thread has run so far.
-int get_clearance_test_count(void);
+// Runs the smoothing that `begin_smoothing()` prepared to its end. The squad route is then
+// replaced by the smooth curve, unless that curve has a hairpin bend.
+void run_smoothing(void);
 
 // Lane layout across the route at one route distance. All `x` values are offsets to the right
 // of the route.
@@ -156,7 +154,7 @@ bool do_lanes_fit(const Squad *squad, float from_distance, float to_distance);
 bool is_formation_wide_enough(const Squad *squad, V2 point, V2 forward);
 
 // Returns the point of the lane of `unit` at route `distance`, or the middle lane while the
-// squad drives in a column. Without the lanes switch, it returns the route point.
+// squad drives in a column. Without `--smoothdriving`, it returns the route point.
 V2 get_lane_point(const Squad *squad, const Unit *unit, float distance);
 
 #define END_BLEND_METERS 25.0f              // route end section where slots blend into parking
@@ -209,6 +207,11 @@ float project_onto_route(const Squad *squad, V2 point, float from_distance, floa
 void note_reroute_anchor(Squad *squad);
 
 bool try_start_route_at(Squad *squad, V2 point, int terrain_class);
+
+// Returns whether a band of `half_width` on each side of the segment from `from` to `to` is
+// passable for `terrain_class`. Only the segment and its two parallels at the band edges are
+// tested, and narrow obstacles between these lines could be missed.
+bool is_band_clear(V2 from, V2 to, float half_width, int terrain_class);
 
 #define FORM_SPEED_TIME_CONSTANT_SECONDS 0.1f   // time to reach a target speed
 #define PARKING_SPEED 2.0f                      // slower units can stop on their parking spot

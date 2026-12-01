@@ -93,6 +93,39 @@ const UnitType COMMAND_APC = {
     .terrain_class = 1,
     .units_per_squad = 1,
 };
+const UnitType SCOUT_VEHICLE = {
+    .name = "cc_scoutvehicle",
+    .radius = 3.29f,
+    .top_speed = 32,
+    .acceleration = 75,
+    .friction = 65,
+    .turn_rate = 2.2f,
+    .close_range = 15,
+    .terrain_class = 1,
+    .units_per_squad = 3,
+};
+const UnitType ARTILLERY_VEHICLE = {
+    .name = "cc_artilleryvehicle",
+    .radius = 5.9f,
+    .top_speed = 15,
+    .acceleration = 90,
+    .friction = 85,
+    .turn_rate = 1.5f,
+    .close_range = 5,
+    .terrain_class = 1,
+    .units_per_squad = 1,
+};
+const UnitType JAEGER = {
+    .name = "cc_jaeger",
+    .radius = 1.3f,
+    .top_speed = 13,
+    .acceleration = 150,
+    .friction = 100,
+    .turn_rate = 2.2f,
+    .close_range = 5,
+    .terrain_class = 2,
+    .units_per_squad = 4,
+};
 
 // Order of the New Dawn types, reached only through `get_faction_unit_type()`.
 static const UnitType ORDER_MEDIUM_TANK = {
@@ -154,6 +187,42 @@ static const UnitType ORDER_COMMAND_APC = {
     .close_range = 10,
     .terrain_class = 1,
     .units_per_squad = 1,
+};
+static const UnitType ORDER_SCOUT_VEHICLE = {
+    .name = "wc_scoutvehicle",
+    .faction = FACTION_ORDER,
+    .radius = 3.0f,
+    .top_speed = 37,
+    .acceleration = 125,
+    .friction = 105,
+    .turn_rate = 2.6f,
+    .close_range = 100,
+    .terrain_class = 1,
+    .units_per_squad = 3,
+};
+static const UnitType ORDER_ARTILLERY_VEHICLE = {
+    .name = "wc_artilleryvehicle",
+    .faction = FACTION_ORDER,
+    .radius = 4.5f,
+    .top_speed = 21,
+    .acceleration = 27,
+    .friction = 15,
+    .turn_rate = 2.2f,
+    .close_range = 5,
+    .terrain_class = 1,
+    .units_per_squad = 1,
+};
+static const UnitType ORDER_TEMPLAR = {
+    .name = "wc_templar",
+    .faction = FACTION_ORDER,
+    .radius = 1.3f,
+    .top_speed = 13,
+    .acceleration = 110,
+    .friction = 100,
+    .turn_rate = 4.0f,
+    .close_range = 5,
+    .terrain_class = 2,
+    .units_per_squad = 4,
 };
 
 // Phoenix types, reached only through `get_faction_unit_type()`.
@@ -217,9 +286,46 @@ static const UnitType PHOENIX_COMMAND_APC = {
     .terrain_class = 1,
     .units_per_squad = 1,
 };
+static const UnitType PHOENIX_SCOUT_TANK = {
+    .name = "px_scouttank",
+    .faction = FACTION_PHOENIX,
+    .radius = 3.29f,
+    .top_speed = 34,
+    .acceleration = 75,
+    .friction = 70,
+    .turn_rate = 1.7f,
+    .close_range = 15,
+    .terrain_class = 1,
+    .units_per_squad = 3,
+};
+static const UnitType PHOENIX_ARTILLERY_VEHICLE = {
+    .name = "px_artilleryvehicle",
+    .faction = FACTION_PHOENIX,
+    .radius = 6.5f,
+    .top_speed = 18,
+    .acceleration = 90,
+    .friction = 88.5f,
+    .turn_rate = 0.9f,
+    .close_range = 5,
+    .terrain_class = 1,
+    .units_per_squad = 1,
+};
+static const UnitType PHOENIX_SNIPER = {
+    .name = "px_sniper",
+    .faction = FACTION_PHOENIX,
+    .radius = 1.0f,
+    .top_speed = 13,
+    .acceleration = 110,
+    .friction = 100,
+    .turn_rate = 3.2f,
+    .close_range = 5,
+    .terrain_class = 2,
+    .units_per_squad = 3,
+};
 
-// One row per role (medium tank, light tank, heavy tank, infantry, command APC), indexed by
-// faction. The Crayven column is the lookup key.
+// One row per role (medium tank, light tank, heavy tank, infantry, command APC, scout vehicle,
+// artillery vehicle, and fast infantry: Jaeger, Templar, sniper), indexed by faction. The
+// Crayven column is the lookup key.
 static const UnitType *const ROLE_UNIT_TYPES[][FACTION_COUNT] = {
     {
         [FACTION_CRAYVEN] = &MEDIUM_TANK,
@@ -245,6 +351,21 @@ static const UnitType *const ROLE_UNIT_TYPES[][FACTION_COUNT] = {
         [FACTION_CRAYVEN] = &COMMAND_APC,
         [FACTION_ORDER] = &ORDER_COMMAND_APC,
         [FACTION_PHOENIX] = &PHOENIX_COMMAND_APC,
+    },
+    {
+        [FACTION_CRAYVEN] = &SCOUT_VEHICLE,
+        [FACTION_ORDER] = &ORDER_SCOUT_VEHICLE,
+        [FACTION_PHOENIX] = &PHOENIX_SCOUT_TANK,
+    },
+    {
+        [FACTION_CRAYVEN] = &ARTILLERY_VEHICLE,
+        [FACTION_ORDER] = &ORDER_ARTILLERY_VEHICLE,
+        [FACTION_PHOENIX] = &PHOENIX_ARTILLERY_VEHICLE,
+    },
+    {
+        [FACTION_CRAYVEN] = &JAEGER,
+        [FACTION_ORDER] = &ORDER_TEMPLAR,
+        [FACTION_PHOENIX] = &PHOENIX_SNIPER,
     },
 };
 

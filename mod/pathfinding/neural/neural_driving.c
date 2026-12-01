@@ -117,12 +117,10 @@ static bool is_at_parking_stop(const Unit *unit) {
     if (squads[unit->squad_index].state != SQUAD_MOVING)
         return true;
 
-    // `--neuralgamereach` stops as the base game does on its last waypoint: within `reach_last`
-    // at any speed. Otherwise, the unit must also be close and slow, as in the mod.
+    // The unit stops as the base game does on its last waypoint: within `reach_last` at any
+    // speed.
     float parking_distance = len(sub(unit->parking_position, unit->position));
-    if (is_neural_game_reach_on)
-        return parking_distance <= unit->reach_last;
-    return parking_distance < END_STOP_REACH_METERS && len(unit->velocity) < PARKING_SPEED;
+    return parking_distance <= unit->reach_last;
 }
 
 

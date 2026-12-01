@@ -2,7 +2,7 @@
 proximal policy optimization (PPO), from scratch or from saved weights.
 
 In each iteration, the script writes the current weights, runs the simulator on new training
-orders with `--neuralpathing on --neuralsample on`, and reads the rollouts back. With these
+orders with `--neuralpathing true --neuralsample true`, and reads the rollouts back. With these
 switches, the mod's C code drives every squad member, with sampling noise. The simulator
 computes the rewards (rollout.c). Generalized advantage estimation (GAE) turns them into
 advantages with the value network, and a few epochs of clipped policy updates follow.
@@ -53,7 +53,7 @@ def collect_rollouts(iteration_index, weights_path):
     paths = [rollout_folder / f"run_{index}.bin" for index in range(SEEDS_PER_ITERATION)]
     argument_lists = [
         ["training", "--seed", str(first_seed + index), "--avoid", "coord",
-         "--neuralpathing", "on", "--neuralweights", str(weights_path), "--neuralsample", "on",
+         "--neuralpathing", "true", "--neuralweights", str(weights_path), "--neuralsample", "true",
          "--maxseconds", str(RUN_MAX_SECONDS), "--rollout", str(path)]
         for index, path in enumerate(paths)
     ]

@@ -342,11 +342,10 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
         if (other_index == unit_index || units[other_index].is_carried)
             continue;
 
-        // Units boarding this unit, and enemy infantry that this unit can crush, are driven
-        // through instead of avoided.
-        if (are_boarders_ignored && is_boarding(&units[other_index], unit_index))
+        // The unit drives through units that board it (with `--squadscoordination`), and
+        // through enemy infantry that it can crush (with `--crush`), instead of avoiding them.
+        if (is_squad_coordination_on && is_boarding(&units[other_index], unit_index))
             continue;
-
         if (is_crush_on && can_crush(unit, &units[other_index]))
             continue;
 
@@ -360,7 +359,9 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
         float v_other = len(other->velocity);
         bool is_same_squad = other->squad_index == unit->squad_index;
         bool is_foot_pair = is_infantry_type(unit->unit_type) && is_infantry_type(other->unit_type);
-        if (are_infantry_mates_ignored && is_same_squad && is_foot_pair)
+
+        // Infantry members of one squad add no ORCA lines for each other. TODO: confirm why.
+        if (is_same_squad && is_foot_pair)
             continue;
         float range = r + (speed + v_other) * horizon;
         if (is_same_squad)
@@ -380,17 +381,17 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
         if (is_still)
             velocity = v2(0, 0);
 
-        // With `--orcaskip`, a nearby unit adds no ORCA line when this unit, at its preferred
-        // velocity, stays at least `r` away from it over the horizon. The lines are built from
-        // current velocities; without the check, they would limit a unit that is just starting,
-        // or still at full speed short of its parking position, although its preferred path is
-        // clear. Toward a still unit, the check ends where this unit would stop to park.
+        // A nearby unit adds no ORCA line when this unit, at its preferred velocity, stays at
+        // least `r` away from it over the horizon. The lines are built from current velocities;
+        // without the check, they would limit a unit that is just starting, or still at full
+        // speed short of its parking position, although its preferred path is clear. Toward a
+        // still unit, the check ends where this unit would stop to park.
         V2 preferred_relative = sub(preferred, velocity);
         float check_seconds = horizon;
         if (is_still)
             check_seconds = get_stop_seconds(unit, preferred, horizon);
         bool is_safe = !can_reach_within(relative_position, preferred_relative, r, check_seconds);
-        if (is_orca_skip_on && is_safe)
+        if (is_safe)
             continue;
 
         // The ORCA line itself comes from the current velocities.

@@ -89,7 +89,7 @@ All described in [movement.md](movement.md#orders-and-the-squad):
 ## Teams and alliances
 
 * The team is the byte `+0x18`, from 0 to 9. The alliance test (**0x4e6840**, thiscall: pointer to a team byte, pointer to another team byte) returns nonzero for allies. A team is its own ally. In the game modes 0 and 2 (global `0x67faa4`), {0, 2, 4}, {1, 3, 4} and {4, 5, 6} are also allied; in mode 1, only the same team or team 8; in other modes, none. `Squad::LogAlliedAndEnemyStats` (0x5099a0) uses it.
-* Whether the yellow allies in the game have an allied team byte: TODO: confirm in game.
+* Whether the yellow allies in the game have an allied team byte: TODO: confirm.
 
 ## Computer squads (`AiSquad`)
 

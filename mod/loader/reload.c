@@ -1,4 +1,4 @@
-// Loading the core (gcmod_core.dll) and loading it again whenever its file changes, while the
+// Loading the core (gcsd_core.dll) and loading it again whenever its file changes, while the
 // game runs. The loader runs a copy of the file in the temporary folder; the original file then
 // stays unlocked, and a new build can replace it. Before each reload, the loader stops the old
 // core, removes its hooks, and frees its memory.
@@ -8,9 +8,9 @@
 
 #include "mod.h"
 
-#define CORE_FILE_NAME "gcmod_core.dll"                // In the game folder.
-#define LOADED_CORE_FILE_NAME "gcmod_core_loaded.dll"  // The copy in the temporary folder.
-#define MAP_NAME_BYTES 64                              // Longer map names are cut.
+#define CORE_FILE_NAME "gcsd_core.dll"                // In the game folder.
+#define LOADED_CORE_FILE_NAME "gcsd_core_loaded.dll"  // The copy in the temporary folder.
+#define MAP_NAME_BYTES 64                             // Longer map names are cut.
 
 // The most hooks that one core may install; `install_core_hook()` refuses and logs any hook
 // beyond it. With every feature on, the core installs 35 hooks; the limit leaves room for more.

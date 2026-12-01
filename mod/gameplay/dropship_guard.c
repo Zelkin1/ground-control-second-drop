@@ -1,9 +1,9 @@
 // Guard order on called dropships, part of the dropship call. A right click on a called
 // dropship would give a move to the blocked ground under the ship, which the game drops. The
-// order builder hook here turns that click into the game's guard order on the building under
-// the ship, and the squad move hook keeps the guard points of small squads off the blocked
-// ground. docs/game/squads.md, section "Guard order", and docs/game/interface.md describe the
-// game functions.
+// order builder hook here turns that click into the game's guard order on the dropship, and the
+// squad move hook keeps the guard points of small squads off the blocked ground.
+// docs/game/squads.md, section "Guard order", and docs/game/interface.md describe the game
+// functions.
 //
 // Addresses are locations in gc.exe, and offsets are byte positions inside game objects. A
 // `*_STOLEN_BYTES` value is the length of the whole instructions that a hook overwrites at the
@@ -67,25 +67,25 @@ static const void *find_client_entity(int entity_id) {
 }
 
 
-// `is_called_dropship_under_cursor` tells whether the cursor entity of `game_interface` is the
-// building under a called dropship.
+// `is_called_dropship_under_cursor` tells whether the cursor of `game_interface` points at a
+// called dropship: whether the cursor entity is a landed dropship.
 bool is_called_dropship_under_cursor(const void *game_interface) {
     const void *entity = find_client_entity(read_u16(game_interface, INTERFACE_CURSOR_ENTITY));
     if (!entity)
         return false;
     const void *type = read_pointer(entity, CLIENT_ENTITY_TYPE);
     const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
-    return is_called_dropship_building(type, position);
+    return is_landed_dropship(type, position);
 }
 
 
-// `hook_order_builder` passes the building under a called dropship to the order builder, for a
-// click in the 3D view that gives no entity while the cursor is over that building. For a
+// `hook_order_builder` passes the landed dropship under the cursor to the order builder, for a
+// click in the 3D view that gives no entity while the cursor is over a called dropship. For a
 // friendly entity, the order builder then makes the game's guard order (type 0x19).
 //
 // The view mouse handler passes the cursor entity only for a non-ally or a type with a mover
-// type, which is 0 for buildings. Without the hook, the click would give a move to the ground
-// under the ship, which the game drops on the blocked cells there.
+// type, which is 0 for buildings such as the landed dropship. Without the hook, the click would
+// give a move to the ground under the ship, which the game drops on the blocked cells there.
 static void THISCALL hook_order_builder(void *game_interface, uint32_t entity_id, void *order) {
     uintptr_t caller = (uintptr_t)__builtin_return_address(0);
     bool is_view_click = caller >= VIEW_MOUSE_HANDLER_START && caller < VIEW_MOUSE_HANDLER_END;
@@ -131,7 +131,7 @@ static uint32_t THISCALL hook_squad_move(void *squad, const float *point, int is
     if (!guarded)
         return original_squad_move(squad, point, is_queue_cleared, facing_x, facing_y, flag);
     const float *center = get_field_address(guarded, ENTITY_X);
-    if (!is_called_dropship_building(read_pointer(guarded, ENTITY_TYPE), center))
+    if (!is_landed_dropship(read_pointer(guarded, ENTITY_TYPE), center))
         return original_squad_move(squad, point, is_queue_cleared, facing_x, facing_y, flag);
 
     // `point` is read-only; the pushed point is a copy.

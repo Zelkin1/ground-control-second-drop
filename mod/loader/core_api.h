@@ -1,4 +1,4 @@
-// The interface between the loader (wsock32.dll) and the core (gcmod_core.dll). The loader
+// The interface between the loader (wsock32.dll) and the core (gcsd_core.dll). The loader
 // stays loaded while the game runs, and mod/loader/reload.c loads the core again whenever its
 // file changes. The loader passes a `CoreHost` to the core's `start_core` export and gets back a
 // `CoreApi`, which its game hooks call.
@@ -6,7 +6,7 @@
 // A running loader can be older than the core it loads, since only the core can be replaced
 // while the game runs. A field added in the middle of `CoreApi` would make an older loader call
 // the wrong functions of a newer core; add new fields at the end, as `note_group_positions` was.
-// Loaders before gcmod 0.3.0 pass a `CoreHost` without `install_hook`: core 0.3.0 and later
+// Loaders before gcsd 0.3.0 pass a `CoreHost` without `install_hook`: core 0.3.0 and later
 // need loader 0.3.0 or later, while loader 0.3.0 runs older cores.
 #ifndef CORE_API_H
 #define CORE_API_H
@@ -23,7 +23,7 @@ typedef void *(*InstallHookFunction)(uintptr_t address, int stolen_length, const
 
 // The services that the loader gives to the core. They stay valid while the core is loaded.
 typedef struct {
-    void (*write_log_line)(const char *line);  // Appends one line to gcmod.log.
+    void (*write_log_line)(const char *line);  // Appends one line to gcsd.log.
 
     // The folder of gc.exe, ending with a backslash, or an empty string when it is unknown.
     const char *game_folder_path;

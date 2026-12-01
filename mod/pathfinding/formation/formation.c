@@ -18,8 +18,7 @@
 #define MIN_FORMATION_REACH_METERS 2.0f     // smallest distance at which a target is reached
 #define COORDINATES_BEHIND_METERS 80.0f     // route window behind the anchor for coordinates
 #define COORDINATES_AHEAD_METERS 40.0f      // route window ahead of the anchor for coordinates
-#define SWAP_INTERVAL_SECONDS 0.5f          // time between slot swap checks
-#define FAST_SWAP_INTERVAL_SECONDS 0.25f    // the same, with the fast-swap switch
+#define SWAP_INTERVAL_SECONDS 0.25f         // time between slot swap checks
 #define SWAP_SIDE_WEIGHT 4.0f               // cost weight of sideways over forward offsets
 #define SWAP_MIN_SAVING_FRACTION 0.1f       // smallest cost saving that justifies a swap
 #define SWAP_MIN_SAVING_SQUARED 10.0f       // the same as an absolute value, in square meters
@@ -36,6 +35,8 @@
 #define IGNORE_LAG_SECONDS 5.0f             // how long lag is then ignored
 #define REORDER_MIN_SPEED 2.0f              // slower squads start a new order from rest
 #define LEAD_IN_RADIUS_FRACTION 0.7f        // lead-in arc radius per current turn radius
+#define TAIL_PROGRESS_AHEAD_METERS 30.0f    // member search window ahead of the anchor on a tail
+#define TAIL_ANCHOR_WINDOW_METERS 10.0f     // anchor search window beyond the tail length
 
 // `blend` mixes two vectors linearly: `weight` 0 gives `from`, and 1 gives `to`.
 static V2 blend(V2 from, V2 to, float weight) {
@@ -69,12 +70,12 @@ static V2 get_formation_frame(const Squad *squad, float distance, V2 *forward) {
 }
 
 
-// `get_anchor_to_slot_distance` adds a speed-dependent headway to the fixed column spacing in
-// lanes mode. The gaps between members then grow with speed, like a following distance in
+// `get_anchor_to_slot_distance` adds a speed-dependent headway to the fixed column spacing with
+// `--smoothdriving`. The gaps between members then grow with speed, like a following distance in
 // traffic. TODO: confirm the reason.
 float get_anchor_to_slot_distance(const Squad *squad, const Unit *unit) {
     float headway = 0;
-    if (are_lanes_on)
+    if (is_smooth_driving_on)
         headway = unit->column_position * COLUMN_HEADWAY_SECONDS * squad->anchor_speed;
     return unit->anchor_to_slot_distance + headway;
 }
@@ -90,16 +91,16 @@ float get_slot_distance(const Squad *squad, const Unit *unit) {
 
 
 // `get_slot` returns the slot of `unit` without the start offset. The shape slot keeps the
-// parking shape around the anchor. In lanes mode, the lane slot follows the route instead, and
-// it blends into the shape slot over the end section.
+// parking shape around the anchor. With `--smoothdriving`, the lane slot follows the route
+// instead, and it blends into the shape slot over the end section.
 static V2 get_slot(const Squad *squad, const Unit *unit, V2 *forward) {
     V2 anchor_point = get_formation_frame(squad, squad->anchor_distance, forward);
     V2 shape_offset = get_map_offset(unit->slot_position, *forward);
     V2 shape_slot = add(anchor_point, shape_offset);
 
-    // Without lanes, a shape slot behind blocked terrain could be unreachable. The member
-    // then follows the route at its column distance instead.
-    if (!are_lanes_on) {
+    // Without `--smoothdriving`, a shape slot behind blocked terrain could be unreachable. The
+    // member then follows the route at its column distance instead.
+    if (!is_smooth_driving_on) {
         if (!is_line_clear(anchor_point, shape_slot, unit->unit_type->terrain_class)) {
             V2 unused;
             float column_distance = squad->anchor_distance - unit->anchor_to_slot_distance;
@@ -118,11 +119,18 @@ static V2 get_slot(const Squad *squad, const Unit *unit, V2 *forward) {
 }
 
 
+// `get_anchor_travel` returns the route distance that the anchor has driven since the set-up.
+// On a kept re-route tail, the anchor starts at the old anchor position, not at the route start.
+static float get_anchor_travel(const Squad *squad) {
+    return squad->anchor_distance - squad->anchor_start_distance;
+}
+
+
 // `get_target_slot` adds the start offset, which fades out over the first meters of anchor
 // travel. Without it, the slots would jump away from the members when the move starts.
 V2 get_target_slot(const Squad *squad, const Unit *unit, V2 *forward) {
     V2 slot = get_slot(squad, unit, forward);
-    float start_weight = fmaxf(0, 1 - squad->anchor_distance / START_BLEND_METERS);
+    float start_weight = fmaxf(0, 1 - get_anchor_travel(squad) / START_BLEND_METERS);
     return add(slot, mul(unit->start_offset, start_weight));
 }
 
@@ -247,7 +255,7 @@ static void find_best_permutation(float costs[][MAX_MEMBERS], int member_count, 
 void set_up_formation(Squad *squad, const float *parking_positions, V2 facing) {
     bool is_smoothing = begin_formation_set_up(squad, parking_positions, facing);
     if (is_smoothing)
-        run_smoothing(INT_MAX);
+        run_smoothing();
     finish_formation_set_up(squad, parking_positions, facing);
 }
 
@@ -304,11 +312,11 @@ static V2 measure_motion(const Squad *squad, float *turn_radius) {
 
 
 // `get_reorder_speed` returns the speed at which a squad that is already moving starts its new
-// order, or 0 when it starts from rest. With the smooth-reorder switch, a new order then does
+// order, or 0 when it starts from rest. With `--smoothdriving`, a new order then does
 // not stop the squad first. The speed is capped at the top speed of the slowest member.
 static float get_reorder_speed(const Squad *squad) {
     // A reroute keeps the current anchor speed instead; see `reset_squad_motion()`.
-    if (!is_smooth_reorder_on || squad->is_rerouting)
+    if (!is_smooth_driving_on || squad->is_rerouting)
         return 0;
     float turn_radius;
     float speed = len(measure_motion(squad, &turn_radius));
@@ -324,9 +332,9 @@ static float get_reorder_speed(const Squad *squad) {
 
 
 // `decide_reverse` returns true when the squad drives its route backward: the order asks for
-// it, the reverse switch is on, and no member is infantry.
+// it, and no member is infantry.
 static bool decide_reverse(const Squad *squad) {
-    if (!is_reverse_on || !squad->is_reverse_order)
+    if (!squad->is_reverse_order)
         return false;
     const Unit *members = &units[squad->first_unit_index];
     for (int member_index = 0; member_index < squad->unit_count; member_index++) {
@@ -337,20 +345,100 @@ static bool decide_reverse(const Squad *squad) {
 }
 
 
+// `is_member_cut_off` returns true when `member` lies behind the anchor on the old route, and
+// a band as wide as the member cannot reach the stored re-route anchor in a straight line.
+static bool is_member_cut_off(const Squad *squad, const Unit *member) {
+    if (member->route_progress >= squad->anchor_distance)
+        return false;
+    float radius = member->unit_type->radius;
+    int terrain_class = member->unit_type->terrain_class;
+    return !is_band_clear(member->position, squad->reroute_anchor, radius, terrain_class);
+}
+
+
+// `keep_reroute_tail` stores the re-route tail: the old route part from the rearmost member
+// to the anchor. The set-up puts it in front of the new route, and the members behind the
+// anchor then follow the old route up to the anchor, which starts the new route.
+//
+//   rearmost member   old route points    anchor
+//          o-------------*---------*--------A=======> new route
+//          |<-------- re-route tail ------>|
+//
+static void keep_reroute_tail(Squad *squad) {
+    float rear_progress = squad->anchor_distance;
+    bool is_any_cut_off = false;
+    int end_index = squad->first_unit_index + squad->unit_count;
+    for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
+        const Unit *member = &units[unit_index];
+        rear_progress = fminf(rear_progress, member->route_progress);
+        is_any_cut_off = is_any_cut_off || is_member_cut_off(squad, member);
+    }
+    // A squad whose members all have a clear way to the anchor keeps no tail. In 50-seed
+    // tests, such tails made the closequarters scenario slower.
+    if (!is_any_cut_off)
+        return;
+
+    // Route points past `MAX_REROUTE_TAIL_POINTS` are dropped, and one place stays free for the
+    // anchor.
+    V2 unused;
+    V2 *tail = squad->reroute_tail;
+    int count = 0;
+    tail[count] = get_route_point(squad, rear_progress, &unused);
+    count++;
+    for (int point_index = 0; point_index < squad->route_count; point_index++) {
+        float d = squad->route_distance[point_index];           // route distance of the point
+        bool is_inside = d > rear_progress && d < squad->anchor_distance;
+        if (is_inside && count < MAX_REROUTE_TAIL_POINTS - 1) {
+            tail[count] = squad->route[point_index];
+            count++;
+        }
+    }
+    tail[count] = squad->reroute_anchor;
+    count++;
+    squad->reroute_tail_count = count;
+    squad->reroute_tail_meters = squad->anchor_distance - rear_progress;
+}
+
+
+// `note_reroute_anchor` stores the anchor position of a moving squad when its re-route search
+// starts, and for vehicle squads also the re-route tail behind it. With `--smoothroute` on, the
+// set-up then tries to start the new route at the anchor.
 void note_reroute_anchor(Squad *squad) {
     squad->has_reroute_anchor = false;
+    squad->reroute_tail_count = 0;
     bool is_moving_reroute = squad->is_rerouting && squad->state == SQUAD_MOVING;
-    if (!is_reroute_anchor_on || !is_moving_reroute)
+    if (!is_smooth_route_on || !is_moving_reroute)
         return;
     V2 unused;
     squad->reroute_anchor = get_route_point(squad, squad->anchor_distance, &unused);
     squad->has_reroute_anchor = true;
+
+    // Infantry squads keep no tail. In 50-seed tests, tails made the marine squads bump twice
+    // as often, and some of them never arrived.
+    if (!is_infantry_type(squad->unit_type))
+        keep_reroute_tail(squad);
+}
+
+
+// `prepend_reroute_tail` puts the kept re-route tail in front of the new route, without its
+// last point: the new route already starts at the anchor. A route that would then pass
+// `MAX_WAYPOINTS` points keeps no tail.
+static void prepend_reroute_tail(Squad *squad) {
+    int tail_count = squad->reroute_tail_count - 1;
+    int total_count = squad->route_count + tail_count;
+    if (tail_count <= 0 || total_count > MAX_WAYPOINTS)
+        return;
+    size_t route_bytes = (size_t)squad->route_count * sizeof(V2);
+    memmove(&squad->route[tail_count], &squad->route[0], route_bytes);
+    memcpy(&squad->route[0], squad->reroute_tail, (size_t)tail_count * sizeof(V2));
+    squad->route_count = total_count;
+    squad->has_reroute_tail = true;
 }
 
 
 // `prepare_formation_route` adapts the found route to the formation before smoothing: it
-// decides whether the squad reverses, starts the route at the squad center, shortens it, and
-// adds a lead-in arc when the squad is moving.
+// decides whether the squad reverses, starts the route at the squad center or at the re-route
+// anchor and tail, shortens it, and adds a lead-in arc when the squad is moving.
 static void prepare_formation_route(Squad *squad, const float *parking_positions, V2 facing) {
     Unit *members = &units[squad->first_unit_index];
     int terrain_class = members[0].unit_type->terrain_class;
@@ -363,6 +451,7 @@ static void prepare_formation_route(Squad *squad, const float *parking_positions
     // WHY: with one member far behind, the mean member position lies far behind the others,
     // and the members ahead would turn back to their slots at the restarted anchor.
     bool has_anchor_start = false;
+    squad->has_reroute_tail = false;
     if (squad->has_reroute_anchor && squad->route_count > 1)
         has_anchor_start = try_start_route_at(squad, squad->reroute_anchor, terrain_class);
     squad->has_reroute_anchor = false;
@@ -379,6 +468,8 @@ static void prepare_formation_route(Squad *squad, const float *parking_positions
     if (!has_anchor_start)
         take_shorter_centered_route(squad, parking_positions, facing, center, max_radius,
                                     terrain_class, corner_gap);
+    if (has_anchor_start)
+        prepend_reroute_tail(squad);
 
     // The lead-in arc is a bit tighter than the current turn radius, and the members slow down
     // in it through the bend speed limit in steering.c. With the full turn radius, the turns
@@ -420,7 +511,7 @@ static void begin_formation_smoothing(Squad *squad, const float *parking_positio
 // not smoothed.
 bool begin_formation_set_up(Squad *squad, const float *parking_positions, V2 facing) {
     prepare_formation_route(squad, parking_positions, facing);
-    if (!is_smooth_on || squad->is_reversing)
+    if (!is_smooth_route_on || squad->is_reversing)
         return false;
     begin_formation_smoothing(squad, parking_positions, facing);
     return true;
@@ -439,7 +530,7 @@ static void smooth_in_thread(void *argument) {
     gc_use_grid(set_up->grid);
     set_stamp_box(set_up->stamp_box);
     begin_formation_smoothing(squad, squad->set_up_parking_positions, squad->set_up_facing);
-    run_smoothing(INT_MAX);
+    run_smoothing();
     set_stamp_box(own_stamp_box);
     gc_use_grid(NULL);
 }
@@ -488,6 +579,7 @@ static void measure_route_distances(Squad *squad) {
 // timers.
 static void reset_squad_motion(Squad *squad, V2 facing, float full_speed_min_radius) {
     squad->anchor_distance = 0;
+    squad->anchor_start_distance = 0;
 
     // A reroute keeps the anchor speed. Otherwise, the squad would brake at each new route.
     if (!squad->is_rerouting)
@@ -626,28 +718,58 @@ static void apply_reverse(const Squad *squad, V2 facing) {
 }
 
 
-// `finish_formation_set_up` completes the set-up on the final route: it resets the anchor,
-// assigns the member slots, and lays out the lanes.
+// `start_anchor_on_tail` puts the anchor back at the old anchor position: on the nearest route
+// point within the tail length plus a margin. Without the window end, a later route part that
+// passes near the anchor could be picked. TODO: confirm the margin size.
+static void start_anchor_on_tail(Squad *squad) {
+    float window_end = squad->reroute_tail_meters + TAIL_ANCHOR_WINDOW_METERS;
+    float start_distance = project_onto_route(squad, squad->reroute_anchor, 0, window_end);
+    squad->anchor_distance = start_distance;
+    squad->anchor_start_distance = start_distance;
+}
+
+
+// `project_members_onto_tail` sets the route progress of each member to its nearest route
+// point up to `TAIL_PROGRESS_AHEAD_METERS` past the anchor. Otherwise, all members would start
+// at progress 0 at the tail start, where only the rearmost member stands.
+static void project_members_onto_tail(const Squad *squad) {
+    float window_end = squad->anchor_distance + TAIL_PROGRESS_AHEAD_METERS;
+    Unit *members = &units[squad->first_unit_index];
+    for (int member_index = 0; member_index < squad->unit_count; member_index++) {
+        Unit *member = &members[member_index];
+        member->route_progress = project_onto_route(squad, member->position, 0, window_end);
+    }
+}
+
+
+// `finish_formation_set_up` completes the set-up on the final route: it resets the anchor
+// (to the old anchor position on a re-route tail), assigns the member slots, and lays out the
+// lanes.
 void finish_formation_set_up(Squad *squad, const float *parking_positions, V2 facing) {
     // The members are measured again, since this step can run later than the route preparation
-    // (threaded and accumulated set-ups). Reusing the earlier measurement could change results.
+    // (threaded set-ups). Reusing the earlier measurement could change results.
     float max_radius;
     float full_speed_min_radius;
     V2 center;
     measure_members(squad, &max_radius, &full_speed_min_radius, &center);
     measure_route_distances(squad);
     reset_squad_motion(squad, facing, full_speed_min_radius);
+    if (squad->has_reroute_tail)
+        start_anchor_on_tail(squad);
 
     V2 parking_offsets[MAX_MEMBERS];
     int permutation[MAX_MEMBERS];
     match_parking_positions(squad, parking_positions, facing, parking_offsets, permutation);
     assign_slots(squad, parking_positions, parking_offsets, permutation, max_radius, facing);
+    if (squad->has_reroute_tail)
+        project_members_onto_tail(squad);
+    squad->has_reroute_tail = false;
     apply_reverse(squad, facing);
     squad->is_in_column = false;
     squad->is_reforming = false;
 
     // The start offsets come last, because they depend on the slots and lanes.
-    if (are_lanes_on)
+    if (is_smooth_driving_on)
         set_up_lanes(squad, max_radius);
     set_start_offsets(squad);
 }
@@ -842,27 +964,27 @@ static bool is_swap_due(Squad *squad, bool is_end_section) {
     // No swaps while the start offsets fade out, since the slots are not in formation yet.
     // In the end section, only one final swap is checked, whatever the timer.
     squad->swap_seconds -= tick_seconds;
-    bool is_too_early = squad->anchor_distance < START_BLEND_METERS || squad->swap_seconds > 0;
+    bool is_too_early = get_anchor_travel(squad) < START_BLEND_METERS || squad->swap_seconds > 0;
     if (is_end_section)
         is_too_early = squad->has_final_swap;
     if (is_too_early)
         return false;
-    squad->swap_seconds = is_fast_swap_on ? FAST_SWAP_INTERVAL_SECONDS : SWAP_INTERVAL_SECONDS;
+    squad->swap_seconds = SWAP_INTERVAL_SECONDS;
     return true;
 }
 
 
 // `swap_slots` checks whether members should trade slots, on the swap timer, or at once when
-// the squad has just left a column. The end-section swap needs the driving switch.
+// the squad has just left a column. Swaps need `--smoothdriving`.
 static void swap_slots(Squad *squad, bool has_left_column) {
     int member_count = squad->unit_count;
     bool is_swappable = member_count >= 2 && member_count <= MAX_SWAP_MEMBERS;
-    if (!is_formation_keeping_on || !is_swappable)
+    if (!is_smooth_driving_on || !is_swappable)
         return;
 
     // Leaving a column in the end section triggers no swap.
     float remaining = squad->route_length - squad->anchor_distance;
-    bool is_end_section = is_driving_on && remaining <= END_BLEND_METERS;
+    bool is_end_section = remaining <= END_BLEND_METERS;
     bool is_due = !is_end_section;
     if (!has_left_column)
         is_due = is_swap_due(squad, is_end_section);
@@ -945,9 +1067,9 @@ static void update_column_formation(Squad *squad, float column_depth, float y_mi
     float anchor_distance = squad->anchor_distance;
     float column_rear = anchor_distance - column_depth - END_MARGIN_METERS;
 
-    // With the infantry-square switch, infantry squads keep their shape everywhere.
-    bool is_square_kept = is_infantry_square_on && is_infantry_type(squad->unit_type);
-    if (!are_lanes_on || is_square_kept)
+    // Infantry squads keep their shape everywhere and never form a column.
+    bool is_square_kept = is_infantry_type(squad->unit_type);
+    if (!is_smooth_driving_on || is_square_kept)
         return;
 
     // Leaving the column needs free lanes over the whole column and further ahead than
@@ -1002,7 +1124,7 @@ void advance_anchor(Squad *squad) {
     if (squad->is_reforming && (is_lag_small || squad->is_in_column))
         squad->is_reforming = false;
     float waited_lag = 0;
-    if (is_formation_keeping_on && is_keeping_formation)
+    if (is_smooth_driving_on && is_keeping_formation)
         waited_lag = lag;
 
     // `v_stop` is the speed from which the anchor can still stop at the route end, from

@@ -1,4 +1,4 @@
-// Map loading, and the terrain clearance tests of the simulator and the mod. A clearance field
+// Map loading, and the terrain clearance tests of the pathfinding. A clearance field
 // holds, for each grid cell, the distance in cells to the nearest cell that blocks a terrain
 // class. With it, `is_circle_clear` accepts most circles after one lookup, without testing
 // every cell under the circle.
@@ -28,12 +28,24 @@
 // area outside the grid counts as blocking, and the sweeps need no bounds checks.
 #define FIELD_ROW_CELLS (GC_GRID_SIZE + 2)
 
-// Number of maps whose fields stay in memory. A scenario run loads its map each time, and
+// Number of maps whose fields stay in memory. The same map can be selected many times, and
 // building both fields again would repeat two sweeps over the whole grid.
 #define MAX_CACHED_MAPS 8
 
 // Each sweep reads the 4 neighbors that it has already visited.
 #define SWEEP_NEIGHBOR_COUNT 4
+
+// Number of blocked discs that the table can record at the same time for unblocking. The value
+// is a choice: more called dropships at the same time in one mission are unlikely.
+#define MAX_BLOCKED_DISCS 32
+
+// Largest cell box side of a recorded disc, chosen above the 11 cells of 6.25 m that a disc of
+// 30 m radius covers at most along x or y.
+#define MAX_DISC_BOX_CELLS 16
+
+// Largest distance between a recorded disc center and the center given to unblock it. The
+// dropship center is the blocked center, up to float rounding of the stored position.
+#define SAME_DISC_METERS 1.0f
 
 const char *maps_dir = "build/sdf/Missions";
 char map_name[MAP_NAME_SIZE];
@@ -47,6 +59,23 @@ typedef struct {
 static MapClearance map_clearances[MAX_CACHED_MAPS];
 static int cached_map_count;
 static MapClearance *current_clearance;
+
+// Disc that `block_map_disc` turned into cliff cells, recorded with the cell values it replaced.
+// `unblock_map_disc` puts them back.
+typedef struct {
+    bool is_used;
+    V2 center;
+    float radius;
+    int min_x;          // cell box around the disc, bounds included
+    int min_y;
+    int max_x;
+    int max_y;
+    // Old cell values in the box, stored row by row from (`min_x`, `min_y`), with rows
+    // `MAX_DISC_BOX_CELLS` long. Only cells whose centers lie in the disc are set.
+    uint8_t cells[MAX_DISC_BOX_CELLS * MAX_DISC_BOX_CELLS];
+} BlockedDisc;
+
+static BlockedDisc blocked_discs[MAX_BLOCKED_DISCS];
 
 static int min_int(int first, int second) {
     return first < second ? first : second;
@@ -178,6 +207,10 @@ float get_clearance_meters(int cell_x, int cell_y, int terrain_class) {
 void select_map_clearance(const char *name) {
     snprintf(map_name, sizeof map_name, "%s", name);
     current_clearance = get_or_build_map_clearance();
+
+    // Discs recorded on the previous map are dropped. Putting their old cell values back would
+    // change cells of the new grid.
+    memset(blocked_discs, 0, sizeof blocked_discs);
 }
 
 
@@ -206,17 +239,110 @@ static void lower_class_clearance(uint8_t *field, int terrain_class, int min_x, 
 }
 
 
+// `raise_class_clearance` updates a field after the cells of a box stopped blocking. It resets
+// the box grown by `MAX_CLEARANCE_CELLS` and rebuilds it, since the sweeps can only lower
+// distances. Farther cells keep their distances: no field value is high enough to reach the box.
+static void raise_class_clearance(uint8_t *field, int terrain_class, int min_x, int min_y,
+                                  int max_x, int max_y) {
+    // Worker threads of the formation set-up can read a field while the frame thread updates
+    // it. A rebuild in place would show them the reset maximum (no obstacle) for a moment.
+    static uint8_t scratch[FIELD_ROW_CELLS * FIELD_ROW_CELLS];
+    int grown_min_x = clamp_cell_coordinate(min_x - MAX_CLEARANCE_CELLS);
+    int grown_min_y = clamp_cell_coordinate(min_y - MAX_CLEARANCE_CELLS);
+    int grown_max_x = clamp_cell_coordinate(max_x + MAX_CLEARANCE_CELLS);
+    int grown_max_y = clamp_cell_coordinate(max_y + MAX_CLEARANCE_CELLS);
+
+    // The copy gives the sweeps the final distances of the cells outside the grown box, which
+    // makes the rebuilt distances exact.
+    memcpy(scratch, field, sizeof scratch);
+    for (int cell_y = grown_min_y; cell_y <= grown_max_y; cell_y++) {
+        for (int cell_x = grown_min_x; cell_x <= grown_max_x; cell_x++) {
+            bool is_blocking = gc_get_cell(cell_x, cell_y) > terrain_class;
+            scratch[get_field_index(cell_x, cell_y)] = is_blocking ? 0 : MAX_CLEARANCE_CELLS;
+        }
+    }
+    run_clearance_sweeps(scratch, grown_min_x, grown_min_y, grown_max_x, grown_max_y);
+
+    // Only the grown box goes back to the field, row by row.
+    int grown_row_cells = grown_max_x - grown_min_x + 1;
+    for (int cell_y = grown_min_y; cell_y <= grown_max_y; cell_y++) {
+        int row_index = get_field_index(grown_min_x, cell_y);
+        memcpy(&field[row_index], &scratch[row_index], (size_t)grown_row_cells);
+    }
+}
+
+
+// `is_cell_in_disc` tells whether the center of a grid cell lies within a recorded disc.
+static bool is_cell_in_disc(const BlockedDisc *disc, int cell_x, int cell_y) {
+    V2 offset = sub(get_cell_center(cell_x, cell_y), disc->center);
+    return length_squared(offset) <= disc->radius * disc->radius;
+}
+
+
+// `is_cell_in_other_disc` tells whether the center of a grid cell lies within a recorded disc
+// other than `disc`.
+static bool is_cell_in_other_disc(const BlockedDisc *disc, int cell_x, int cell_y) {
+    for (int disc_index = 0; disc_index < MAX_BLOCKED_DISCS; disc_index++) {
+        const BlockedDisc *other = &blocked_discs[disc_index];
+        if (other != disc && other->is_used && is_cell_in_disc(other, cell_x, cell_y))
+            return true;
+    }
+    return false;
+}
+
+
+// `add_blocked_disc` records a disc and its cell box in a free table entry, and returns the
+// entry. It returns `NULL` when the box is too large to store or the table is full; the disc
+// is then still blocked, but cannot be unblocked.
+static BlockedDisc *add_blocked_disc(V2 center, float radius, int min_x, int min_y, int max_x,
+                                     int max_y) {
+    bool does_box_fit = max_x - min_x < MAX_DISC_BOX_CELLS && max_y - min_y < MAX_DISC_BOX_CELLS;
+    if (!does_box_fit)
+        return NULL;
+    for (int disc_index = 0; disc_index < MAX_BLOCKED_DISCS; disc_index++) {
+        BlockedDisc *disc = &blocked_discs[disc_index];
+        if (disc->is_used)
+            continue;
+        *disc = (BlockedDisc){
+            .is_used = true,
+            .center = center,
+            .radius = radius,
+            .min_x = min_x,
+            .min_y = min_y,
+            .max_x = max_x,
+            .max_y = max_y,
+        };
+        return disc;
+    }
+    return NULL;
+}
+
+
+// `get_disc_cell_index` returns the index of a grid cell in the old cell values of `disc`.
+static int get_disc_cell_index(const BlockedDisc *disc, int cell_x, int cell_y) {
+    return (cell_y - disc->min_y) * MAX_DISC_BOX_CELLS + cell_x - disc->min_x;
+}
+
+
 void block_map_disc(V2 center, float radius) {
     int min_x = clamp_cell_coordinate(get_cell_coordinate(center.x - radius));
     int min_y = clamp_cell_coordinate(get_cell_coordinate(center.y - radius));
     int max_x = clamp_cell_coordinate(get_cell_coordinate(center.x + radius));
     int max_y = clamp_cell_coordinate(get_cell_coordinate(center.y + radius));
+
+    // The replaced cell values are recorded for `unblock_map_disc`, unless the table cannot hold
+    // the disc (`disc` is `NULL`).
+    BlockedDisc *disc = add_blocked_disc(center, radius, min_x, min_y, max_x, max_y);
     float radius_squared = radius * radius;
     for (int cell_y = min_y; cell_y <= max_y; cell_y++) {
         for (int cell_x = min_x; cell_x <= max_x; cell_x++) {
             V2 offset = sub(get_cell_center(cell_x, cell_y), center);
-            if (length_squared(offset) <= radius_squared)
-                gc_set_cell(cell_x, cell_y, GC_CELL_CLIFF);
+            if (length_squared(offset) > radius_squared)
+                continue;
+            if (disc)
+                disc->cells[get_disc_cell_index(disc, cell_x, cell_y)] =
+                    (uint8_t)gc_get_cell(cell_x, cell_y);
+            gc_set_cell(cell_x, cell_y, GC_CELL_CLIFF);
         }
     }
 
@@ -227,6 +353,51 @@ void block_map_disc(V2 center, float radius) {
         lower_class_clearance(current_clearance->fields[class_offset],
                               FIRST_CLEARANCE_CLASS + class_offset, min_x, min_y, max_x, max_y);
 }
+
+
+// `get_blocked_disc_table` returns the table as raw bytes. The heap copy that outlives a core
+// reload is kept in `dropship_server.c`, since this file has no Windows code.
+void *get_blocked_disc_table(size_t *byte_count) {
+    *byte_count = sizeof blocked_discs;
+    return blocked_discs;
+}
+
+
+bool unblock_map_disc(V2 center) {
+    // The recorded disc is the one whose center lies within `SAME_DISC_METERS` of `center`.
+    BlockedDisc *disc = NULL;
+    for (int disc_index = 0; disc_index < MAX_BLOCKED_DISCS && !disc; disc_index++) {
+        BlockedDisc *candidate = &blocked_discs[disc_index];
+        V2 offset = sub(candidate->center, center);
+        bool is_near = length_squared(offset) <= SAME_DISC_METERS * SAME_DISC_METERS;
+        if (candidate->is_used && is_near)
+            disc = candidate;
+    }
+    if (!disc)
+        return false;
+
+    // The old values go back, except in cells that another recorded disc covers: restoring them
+    // would open the ground under a dropship that still stands.
+    for (int cell_y = disc->min_y; cell_y <= disc->max_y; cell_y++) {
+        for (int cell_x = disc->min_x; cell_x <= disc->max_x; cell_x++) {
+            if (!is_cell_in_disc(disc, cell_x, cell_y) ||
+                is_cell_in_other_disc(disc, cell_x, cell_y))
+                continue;
+            gc_set_cell(cell_x, cell_y, disc->cells[get_disc_cell_index(disc, cell_x, cell_y)]);
+        }
+    }
+    disc->is_used = false;
+
+    // Without a loaded map there are no fields to update.
+    if (!current_clearance)
+        return true;
+    for (int class_offset = 0; class_offset < CLEARANCE_CLASS_COUNT; class_offset++)
+        raise_class_clearance(current_clearance->fields[class_offset],
+                              FIRST_CLEARANCE_CLASS + class_offset, disc->min_x, disc->min_y,
+                              disc->max_x, disc->max_y);
+    return true;
+}
+
 
 void load_map(const char *name) {
     // A map lies in the single-player or the multiplayer mission folder, in a folder of its

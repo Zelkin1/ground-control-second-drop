@@ -24,6 +24,9 @@
 #define AHEAD_DECELERATION_FRACTION 0.2f         // ahead of the slot: braking, share of friction
 #define COLUMN_AHEAD_SPEED_FLOOR_FRACTION 0.2f   // same as above, in a column
 #define COLUMN_AHEAD_DECELERATION_FRACTION 0.5f  // same as above, in a column
+// Units with less friction than this limit brake ahead of their slot at the full deceleration
+// share (see `slow_down_ahead`): only the Order light tank (friction 30; other types 65 to 100).
+#define LOW_FRICTION_LIMIT 50.0f
 #define SLOT_GAIN 0.8f                           // correction speed per meter of slot offset
 #define ARRIVAL_BRAKING_FRACTION 0.7f            // share of friction planned for arrival braking
 #define ARRIVAL_SLACK_METERS 0.5f                // arrival braking ends this far before target
@@ -33,8 +36,6 @@
 #define ORCA_WAIT_LIMIT_SECONDS 3.0f             // longer ORCA waits turn avoidance off
 #define AVOIDANCE_OFF_SECONDS 2.0f               // how long avoidance then stays off
 #define BEND_LOOK_MIN_METERS 8.0f                // shortest look distance to the bend point
-#define BEND_LOOK_SECONDS 0.8f                   // bend look time when driving is off
-#define BEND_SLOT_FRACTION 0.5f                  // share of bend look distance past the slot
 #define BEND_MIN_DISTANCE_METERS 1.0f            // nearer bend points do not limit speed
 #define BEND_MIN_SINE 0.05f                      // smaller bend angles count as straight
 #define BRAKE_LOOK_MARGIN_METERS 1.0f            // shortest brake look distance past the radius
@@ -52,10 +53,10 @@ typedef struct {
 
 
 // `is_rejoin_point_usable` checks that a rejoin candidate is farther than the unit `reach` and
-// that the unit fits there without touching terrain. With the driving switch off, every
+// that the unit fits there without touching terrain. With `--smoothdriving` off, every
 // candidate is accepted.
 static bool is_rejoin_point_usable(const Unit *unit, V2 point, float reach_squared) {
-    if (!is_driving_on)
+    if (!is_smooth_driving_on)
         return true;
 
     // A candidate within `reach` would count as reached at once, and rejoining there would not
@@ -102,7 +103,7 @@ static V2 find_rejoin_target(const Squad *squad, const Unit *unit, V2 slot,
 
     // No candidate is usable. The last fallback, the route point at the unit route progress,
     // can be out of sight.
-    if (is_driving_on) {
+    if (is_smooth_driving_on) {
         if (is_way_clear(unit, slot))
             return slot;
         V2 lane_point = get_lane_point(squad, unit, unit->route_progress);
@@ -135,9 +136,9 @@ static bool find_pursuit_target(const Squad *squad, const Unit *unit, V2 *target
 
 // `slow_down_ahead` limits how much a unit ahead of its slot slows down to let the slot catch
 // up. Its speed stays above a share of the anchor speed and drops by at most a gentle
-// deceleration per tick. Without formation keeping, the catch-up speed is used as it is.
+// deceleration per tick. Without `--smoothdriving`, the catch-up speed is used as it is.
 static float slow_down_ahead(const Squad *squad, const Unit *unit, float catch_up_speed) {
-    if (!is_formation_keeping_on)
+    if (!is_smooth_driving_on)
         return catch_up_speed;
 
     // In a column, the floor is lower and the braking stronger. Otherwise, members that drop
@@ -151,7 +152,25 @@ static float slow_down_ahead(const Squad *squad, const Unit *unit, float catch_u
 
     float v_floor = floor_fraction * squad->anchor_speed;                   // lowest speed
     float decel = deceleration_fraction * unit->unit_type->friction;        // gentle deceleration
-    float v_gentle = len(unit->velocity) - decel * tick_seconds;
+
+    // `accelerate_toward_speed` closes the gap to the target speed over
+    // `FORM_SPEED_TIME_CONSTANT_SECONDS`. A target one tick of `decel` below the speed thus
+    // brakes at only 16% of `decel` at a 16 ms game frame, and less at shorter ticks. A unit
+    // with less friction than `LOW_FRICTION_LIMIT` would then keep its speed while the anchor
+    // slows, and run far ahead of the formation. It gets a target one time constant of `decel`
+    // below, which brakes at `decel`. Other units keep the weak braking; full braking for them
+    // gave worse averages.
+    float decel_seconds = tick_seconds;                                     // braking time
+    float braked_speed = len(unit->velocity);
+    if (unit->unit_type->friction < LOW_FRICTION_LIMIT) {
+        decel_seconds = FORM_SPEED_TIME_CONSTANT_SECONDS;
+        // The throttle sets the speed along the drive direction, and a sliding hover moves
+        // faster than that. Braking from its total speed would brake too little. The other
+        // units keep their total speed; the drive speed for all units made the Phoenix
+        // averages worse in 50-seed tests.
+        braked_speed = dot(unit->velocity, get_drive_direction(unit));
+    }
+    float v_gentle = braked_speed - decel * decel_seconds;                  // braked target
     float v_min = fmaxf(v_floor, v_gentle);
     return fmaxf(catch_up_speed, v_min);
 }
@@ -224,19 +243,11 @@ static V2 apply_avoidance(int unit_index, V2 preferred) {
 
 
 // `get_bend_point_distance` returns the route distance of the lane point that sets the bend
-// speed limit. The look distance grows with speed. With the driving switch off, the point is
-// also kept within half the look distance past the slot. TODO: confirm why.
-static float get_bend_point_distance(const Squad *squad, const Unit *unit, float speed) {
-    if (is_driving_on) {
-        float look_seconds = get_tuning(unit->unit_type)->far_bend_look_seconds;
-        float look = fmaxf(BEND_LOOK_MIN_METERS, look_seconds * speed);
-        return unit->route_progress + look;
-    }
-    float look = fmaxf(BEND_LOOK_MIN_METERS, BEND_LOOK_SECONDS * speed);
-    float slot_progress = fmaxf(unit->route_progress, get_slot_distance(squad, unit));
-    float d_own = unit->route_progress + look;
-    float d_slot = slot_progress + look * BEND_SLOT_FRACTION;
-    return fminf(d_own, d_slot);
+// speed limit. The look distance grows with speed. It runs only with `--smoothdriving` on.
+static float get_bend_point_distance(const Unit *unit, float speed) {
+    float look_seconds = get_tuning(unit->unit_type)->far_bend_look_seconds;
+    float look = fmaxf(BEND_LOOK_MIN_METERS, look_seconds * speed);
+    return unit->route_progress + look;
 }
 
 
@@ -251,7 +262,7 @@ static float get_bend_point_distance(const Squad *squad, const Unit *unit, float
 //
 static float limit_speed_for_bend(const Squad *squad, const Unit *unit, float target_speed) {
     float speed = len(unit->velocity);
-    float d = get_bend_point_distance(squad, unit, speed);        // bend point route distance
+    float d = get_bend_point_distance(unit, speed);               // bend point route distance
     V2 bend_point = get_lane_point(squad, unit, d);
     V2 chord = sub(bend_point, unit->position);
     float c = len(chord);                                         // chord length
@@ -289,11 +300,11 @@ static float steer_proportionally(const Unit *unit, V2 direction) {
 
 
 // `steer_toward` steers the unit so that it moves along `direction`, which means pointing its
-// rear there while it reverses. The driving switch selects proportional steering instead of the
-// game steering of `steer_to()`.
+// rear there while it reverses. With `--smoothdriving`, it uses proportional steering instead
+// of the game steering of `steer_to()`.
 float steer_toward(const Unit *unit, V2 direction) {
     V2 heading_target = get_heading_target(unit, direction);
-    if (is_driving_on)
+    if (is_smooth_driving_on)
         return steer_proportionally(unit, heading_target);
     return steer_to(unit, heading_target);
 }
@@ -311,7 +322,7 @@ static float get_pursuit_speed(const Squad *squad, const Unit *unit, float behin
 
 // `get_turn_in_speed` returns the highest speed from which the unit can still curve into its
 // parking position, `to_parking` away, without passing it. A faster unit would overshoot and
-// loop back. It is used with `--turnapproach`.
+// loop back. It is used with `--smoothdriving` on.
 static float get_turn_in_speed(const Unit *unit, V2 to_parking, float parking_distance) {
     // The motion direction is the velocity direction, or the drive direction when the unit
     // barely moves.
@@ -342,13 +353,14 @@ static float get_turn_in_speed(const Unit *unit, V2 to_parking, float parking_di
 
 // `get_end_speed` returns the highest speed from which the unit can still stop at the parking
 // position, `to_parking` away, with `END_BRAKING_FRACTION` of its friction, using `v^2 = 2 a d`
-// over the distance left after this tick. With `--turnapproach`, `get_turn_in_speed` also caps it.
+// over the distance left after this tick. With `--smoothdriving` on, `get_turn_in_speed` also
+// caps it.
 static float get_end_speed(const Unit *unit, V2 to_parking, float parking_distance, float speed) {
     float friction = unit->unit_type->friction;
     float d = fmaxf(0, parking_distance - speed * tick_seconds);        // braking distance
     float v_squared = 2 * END_BRAKING_FRACTION * friction * d;
     float v = sqrtf(v_squared);
-    if (is_turn_approach_on)
+    if (is_smooth_driving_on)
         v = fminf(v, get_turn_in_speed(unit, to_parking, parking_distance));
     return fminf(unit->top_speed, v);
 }
@@ -359,7 +371,7 @@ static float get_end_speed(const Unit *unit, V2 to_parking, float parking_distan
 // velocity barely moves it forward. Driving on, the unit could turn around toward its slot.
 static bool is_waiting_ahead(const Unit *unit, V2 forward, V2 to_target, V2 preferred,
                              bool is_driving_at_slot) {
-    if (!is_formation_keeping_on || !is_driving_at_slot)
+    if (!is_smooth_driving_on || !is_driving_at_slot)
         return false;
     V2 drive = get_drive_direction(unit);
     bool is_facing_forward = dot(drive, forward) >= WAIT_AHEAD_MIN_COSINE;
@@ -370,10 +382,10 @@ static bool is_waiting_ahead(const Unit *unit, V2 forward, V2 to_target, V2 pref
 
 
 // `update_route_progress` moves the unit route progress to the route point nearest to the
-// unit, searched in a window around the last progress. With lanes, progress can move back;
-// without lanes, it only moves forward. TODO: confirm why the two cases differ.
+// unit, searched in a window around the last progress. With `--smoothdriving`, progress can
+// move back; without it, progress only moves forward. TODO: confirm why the two cases differ.
 static void update_route_progress(const Squad *squad, Unit *unit) {
-    if (are_lanes_on) {
+    if (is_smooth_driving_on) {
         float from = fmaxf(0, unit->route_progress - PROGRESS_BEHIND_METERS);
         float to = unit->route_progress + PROGRESS_AHEAD_METERS;
         unit->route_progress = project_onto_route(squad, unit->position, from, to);
@@ -388,7 +400,7 @@ static void update_route_progress(const Squad *squad, Unit *unit) {
 
 // `choose_drive_target` picks how the unit drives this tick. It drives at its slot when the
 // slot is in sight, and rejoins its lane when the slot is out of sight or too far ahead. With
-// the driving switch on, a unit far from its slot pursues a lane point ahead instead.
+// `--smoothdriving` on, a unit far from its slot pursues a lane point ahead instead.
 static DriveTarget choose_drive_target(const Squad *squad, const Unit *unit, V2 slot,
                                        float slot_distance, float anchor_remaining_meters) {
     DriveTarget drive = {
@@ -397,7 +409,7 @@ static DriveTarget choose_drive_target(const Squad *squad, const Unit *unit, V2 
         .is_pursuing = false,
         .pursuit_speed = 0,
     };
-    if (!are_lanes_on) {
+    if (!is_smooth_driving_on) {
         drive.is_rejoining = !is_way_clear(unit, slot);
         if (drive.is_rejoining)
             drive.point = find_rejoin_target_without_lanes(squad, unit);
@@ -413,7 +425,7 @@ static DriveTarget choose_drive_target(const Squad *squad, const Unit *unit, V2 
     bool is_far_from_slot = len(sub(slot, unit->position)) > pursuit_slot_meters;
     if (drive.is_rejoining) {
         drive.point = find_rejoin_target(squad, unit, slot, slot_distance);
-    } else if (is_driving_on && is_before_end_blend && is_far_from_slot) {
+    } else if (is_before_end_blend && is_far_from_slot) {
         drive.is_pursuing = find_pursuit_target(squad, unit, &drive.point);
         drive.pursuit_speed = get_pursuit_speed(squad, unit, behind_slot);
     }
@@ -422,23 +434,20 @@ static DriveTarget choose_drive_target(const Squad *squad, const Unit *unit, V2 
 
 
 // `apply_end_section` handles the end section before the anchor reaches the route end, with the
-// driving switch on and no detour. The unit drives straight to its parking position when it is
+// `--smoothdriving` on and no detour. The unit drives straight to its parking position when it is
 // in sight, and rejoins otherwise. Returns true in the first case.
 static bool apply_end_section(const Unit *unit, float anchor_remaining_meters, bool is_detouring,
                               DriveTarget *drive) {
-    // The end section is `END_BLEND_METERS` long. With `--turnapproach`, it grows to the braking
-    // distance from top speed with `END_BRAKING_FRACTION` of the friction (50 m for the Order
-    // light tank; other unit types keep 25 m). A unit with low friction would otherwise turn
-    // toward its parking position too late and too fast, and loop past it.
-    float end_section_meters = END_BLEND_METERS;
-    if (is_turn_approach_on) {
-        float top_speed = unit->top_speed;
-        float braking_meters = top_speed * top_speed / (2 * END_BRAKING_FRACTION
-                                                        * unit->unit_type->friction);
-        end_section_meters = fmaxf(END_BLEND_METERS, braking_meters);
-    }
+    // The end section is at least `END_BLEND_METERS` long, and grows to the braking distance
+    // from top speed with `END_BRAKING_FRACTION` of the friction (50 m for the Order light tank;
+    // other unit types keep 25 m). A unit with low friction would otherwise turn toward its
+    // parking position too late and too fast, and loop past it.
+    float top_speed = unit->top_speed;
+    float braking_meters = top_speed * top_speed / (2 * END_BRAKING_FRACTION
+                                                    * unit->unit_type->friction);
+    float end_section_meters = fmaxf(END_BLEND_METERS, braking_meters);
     bool is_near_end = anchor_remaining_meters <= end_section_meters;
-    bool is_end_section = is_driving_on && is_near_end && !is_detouring;
+    bool is_end_section = is_smooth_driving_on && is_near_end && !is_detouring;
     bool is_approaching = is_end_section && is_way_clear(unit, unit->parking_position);
     if (is_approaching) {
         drive->point = unit->parking_position;
@@ -500,8 +509,8 @@ static bool is_heading_blocked(const Unit *unit, float speed) {
 
 
 // `get_target_speed` turns the avoidance velocity `v_new`, whose length is `s_new`, into a
-// target speed along the drive direction. With lanes, it also slows the unit for bends and
-// stops it when terrain lies ahead.
+// target speed along the drive direction. With `--smoothdriving`, it also slows the unit for
+// bends and stops it when terrain lies ahead.
 static float get_target_speed(const Squad *squad, const Unit *unit, V2 v_new, float s_new,
                               float speed, bool is_approaching, float end_speed) {
     float target_speed = 0;
@@ -509,7 +518,7 @@ static float get_target_speed(const Squad *squad, const Unit *unit, V2 v_new, fl
         target_speed = s_new * get_forward_share(unit, v_new, s_new);
     if (is_approaching)
         target_speed = fminf(target_speed, end_speed);
-    if (are_lanes_on) {
+    if (is_smooth_driving_on) {
         target_speed = limit_speed_for_bend(squad, unit, target_speed);
         if (is_heading_blocked(unit, speed))
             target_speed = 0;
@@ -641,7 +650,7 @@ static float drive_by_hand(int unit_index) {
 
     // A detour around terrain or the parking position near the route end replaces the target.
     bool is_detouring = false;
-    if (is_detour_on)
+    if (is_smooth_route_on)
         is_detouring = follow_detour(squad, unit, slot, slot_distance, &drive.point);
     if (is_detouring) {
         drive.is_rejoining = true;

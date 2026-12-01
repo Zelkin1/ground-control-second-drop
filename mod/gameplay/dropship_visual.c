@@ -1,8 +1,12 @@
 // Client side of the dropship call: the dropship visual of a called dropship lands and stays
 // on the ground instead of taking off again. A hook on the visual update holds the visual
 // time and model poses after touchdown, stops the dust effects, fades out the engine sound,
-// and removes the visual once the building under it is destroyed. A second hook hides the
-// model of that building.
+// and removes the visual once the dropship is destroyed. A second hook hides the building model
+// of each landed dropship, the entity that gives a called dropship its hit points (see
+// `dropship.h`). A third hook keeps a destroyed landed dropship from leaving a wreck. The landed
+// dropship is a `building_cc_dropship` entity for every faction, as no Order or Phoenix version
+// exists; without the hook, every destroyed called dropship would leave the Crayven dropship
+// wreck.
 
 #include <math.h>
 #include <stdbool.h>
@@ -86,8 +90,19 @@
 #define MODEL_DRAW_SLOT 1
 #define NO_DRAW_FUNCTION_ADDRESS 0x50bb10
 
+// Death of a client entity, `CL_Session::EntityDeath` (0x4a3ea0; thiscall: client session,
+// client entity, position (x, height, y); `ret 8`), which starts with `push -1; push 0x5f7270`.
+// It picks a wreck model name at random from a list in the entity type, skips "none", and
+// creates the wreck prop with it. `TYPE_WRECK_LIST_COUNT` is the list's name count; with a count
+// of 0, the death creates no wreck. See docs/game/dropships.md, section "Wrecks".
+#define CLIENT_ENTITY_DEATH_ADDRESS 0x4a3ea0
+#define CLIENT_ENTITY_DEATH_STOLEN_BYTES 7
+#define TYPE_WRECK_LIST_COUNT 0x24
+
 typedef void(THISCALL *EmitterStopFunction)(void *emitter);
 typedef bool(THISCALL *ClientModelCreateFunction)(void *entity);
+typedef void(THISCALL *ClientEntityDeathFunction)(void *session, void *entity,
+                                                  const float *position);
 
 // Touchdown time of a dropship visual whose engine sound is fading, on the game clock. The
 // visual time cannot time the fade, as it stops at the hold.
@@ -99,6 +114,7 @@ typedef struct {
 static EngineFade engine_fades[MAX_FADING_DROPSHIPS];
 static SpecialObjectUpdateFunction original_dropship_visual_update;
 static ClientModelCreateFunction original_client_model_create;
+static ClientEntityDeathFunction original_client_entity_death;
 
 
 // `hold_model_animation` keeps a model and all its parts at the landing pose: animation times
@@ -264,8 +280,8 @@ static bool THISCALL hook_dropship_visual_update(void *visual) {
     if (!dropship)
         return is_kept;
 
-    // Building under the dropship destroyed: the server object is marked for removal, and the
-    // visual is removed with it.
+    // Dropship destroyed: the server object is marked for removal, and the visual is removed
+    // with it.
     if (read_float(dropship, SERVER_DROPSHIP_TIMER) == DESTROYED_MARK) {
         write_float(dropship, SERVER_DROPSHIP_TIMER, REMOVED_MARK);
         forget_engine_fade(visual);
@@ -277,8 +293,8 @@ static bool THISCALL hook_dropship_visual_update(void *visual) {
     if (visual_seconds <= GROUND_HOLD_SECONDS)
         return is_kept;
 
-    // Hold: the touchdown mark makes the server hook create the building; the negative marks
-    // that come after it are kept. The visual time, model poses, and effects stay held.
+    // Hold: the touchdown mark makes the server hook create the landed dropship; the negative
+    // marks that come after it are kept. The visual time, model poses, and effects stay held.
     if (read_float(dropship, SERVER_DROPSHIP_TIMER) > TOUCHDOWN_MARK)
         write_float(dropship, SERVER_DROPSHIP_TIMER, TOUCHDOWN_MARK);
     write_float(visual, DROPSHIP_VISUAL_TIME, GROUND_HOLD_SECONDS);
@@ -305,7 +321,7 @@ static void *get_no_draw_model_vtable(void) {
 
 
 // `hook_client_model_create` runs the game model creation of a client entity and hides the
-// model of the building under a called dropship. That building, of the ship's size, takes the
+// building model of each landed dropship. The landed dropship, of the ship's size, takes the
 // hits and shows the health bar, while the dropship visual shows the ship.
 static bool THISCALL hook_client_model_create(void *entity) {
     bool has_model = original_client_model_create(entity);
@@ -313,7 +329,7 @@ static bool THISCALL hook_client_model_create(void *entity) {
         return false;
     const void *type = read_pointer(entity, CLIENT_ENTITY_TYPE);
     const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
-    if (!is_called_dropship_building(type, position))
+    if (!is_landed_dropship(type, position))
         return true;
 
     // Only models of the known class get the vtable copy; a copy of the wrong vtable would
@@ -325,11 +341,42 @@ static bool THISCALL hook_client_model_create(void *entity) {
     }
 
     // The visibility byte stays set: the mouse pick reads it, so a model hidden through that
-    // byte would make the building impossible to pick.
+    // byte would make the called dropship impossible to pick.
     write_pointer(model, 0, get_no_draw_model_vtable());
     write_log("dropship call: building model under the dropship at (%.1f, %.1f) hidden",
               position[0], position[2]);
     return true;
+}
+
+
+// `hook_client_entity_death` runs the game death of a client entity, and keeps a landed
+// dropship from leaving a wreck by hiding the wreck names of its type during the call.
+static void THISCALL hook_client_entity_death(void *session, void *entity,
+                                              const float *position) {
+    void *type = read_pointer(entity, CLIENT_ENTITY_TYPE);
+    const float *shown_position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
+    if (!is_landed_dropship(type, shown_position)) {
+        original_client_entity_death(session, entity, position);
+        return;
+    }
+
+    // Every landed dropship shares this entity type, and the wreck count is 0 only during this
+    // call. With no name to pick, the game death creates no wreck, and writes "Entity '%s' (%s)
+    // didn't have a wreck model" to the game log.
+    int wreck_count = read_int(type, TYPE_WRECK_LIST_COUNT);
+    write_int(type, TYPE_WRECK_LIST_COUNT, 0);
+    original_client_entity_death(session, entity, position);
+    write_int(type, TYPE_WRECK_LIST_COUNT, wreck_count);
+    write_log("dropship call: dropship at (%.1f, %.1f) leaves no wreck", shown_position[0],
+              shown_position[2]);
+}
+
+
+bool install_dropship_wreck_hook(InstallHookFunction install_hook) {
+    original_client_entity_death = install_hook(CLIENT_ENTITY_DEATH_ADDRESS,
+                                                CLIENT_ENTITY_DEATH_STOLEN_BYTES,
+                                                (const void *)hook_client_entity_death);
+    return original_client_entity_death != NULL;
 }
 
 

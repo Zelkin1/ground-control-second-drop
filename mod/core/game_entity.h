@@ -8,9 +8,6 @@
 
 #include "game_object.h"
 
-// Game methods use the MSVC `thiscall` convention, which passes the object pointer in `ECX`.
-#define THISCALL __attribute__((thiscall))
-
 // Entity fields. `ENTITY_X` and `ENTITY_Y` hold the map position as floats. The map plane is the
 // game's (x, z) plane, and `ENTITY_Y` holds the game's z. `ENTITY_TYPE` points to the unit type
 // (`TYPE_*` fields), and `ENTITY_MOVER` to the mover (`MOVER_*` fields) or NULL.

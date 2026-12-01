@@ -68,8 +68,6 @@ h1 {
   margin: 0; letter-spacing: 0.01em; text-wrap: balance;
 }
 .sub { color: var(--muted); margin: 4px 0 0; max-width: 68ch; }
-/* The faction tabs sit under the title, as wide as their row. */
-#faction-tabs { margin-top: 8px; width: fit-content; }
 /* The tab panel (`.tabs`) sits at the top of the map column, level with the squad cards. It
  * stacks its rows of scenario tabs and is as wide as its widest row, or as wide as the column,
  * and then the rows wrap. */
@@ -85,7 +83,8 @@ h1 {
 }
 .tabs button[aria-selected="true"] { background: var(--ink); color: var(--panel); }
 .tabs button:hover:not([aria-selected="true"]) { color: var(--ink); }
-button:focus-visible, input:focus-visible, select:focus-visible, label:focus-within {
+button:focus-visible, input:focus-visible, select:focus-visible,
+label:focus-within {
   outline: 2px solid var(--focus); outline-offset: 2px;
 }
 /* At 480px, each metric name of the squad cards takes at most two lines next to five modes. */

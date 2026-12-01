@@ -68,7 +68,7 @@ void coordinate_squads(void) {
         Squad *squad = &squads[squad_index];
         squad->ignore_coordination_seconds -= tick_seconds;
         squad->speed_cap = NO_LIMIT;
-        if (is_move_ahead_on)
+        if (is_squad_coordination_on)
             squad->speed_cap = squad->yield_speed_cap;
 
         // The wait timer runs on the yield cap even while coordination is suspended.

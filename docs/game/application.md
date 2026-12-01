@@ -27,7 +27,7 @@ Seen in game: when the movie is freed as a skip does and the state is set back t
 
 Movement runs once per rendered frame with the measured frame time: *Timing::CalculateTime* (**0x428550**) reads `timeGetTime` or `QueryPerformanceCounter`; a timing function (**0x428670**) stores the frame time (`[0x6a8094]+0x1a8`), the game time step (`+0x1a0`, 0 while paused) and the game clock (`+0x198`). A fixed-step mode (flag `0x69b6ac`) uses exactly 0.04 s. The search budgets (60 expansions for a squad) are per frame, so searches finish sooner at higher frame rates.
 
-* The step of the current game frame is also a float at `0x82f5cc`. The mover code reads it (see [movement.md](movement.md)), and the speed effects function (0x4fb940) counts the hit slowdown timer down by it. That the movers use exactly this value: TODO: confirm in game.
+* The step of the current game frame is also a float at `0x82f5cc`. The mover code reads it (see [movement.md](movement.md)), and the speed effects function (0x4fb940) counts the hit slowdown timer down by it. That the movers use exactly this value: TODO: confirm.
 * Seen in game: frame times of 5.3 to 5.8 ms.
 
 ## Settings block (`[0x6a8094]`)

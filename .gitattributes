@@ -1,2 +1,4 @@
 # Keep LF line endings in the working copy, so that the shell scripts run in Git Bash.
 * text=auto eol=lf
+# WHY: the game's dialog line reader (0x4121e0) ends a line only at CR LF.
+mod/assets/data/dialogs/*.TXT text eol=crlf

@@ -255,9 +255,7 @@ static void run_tick(bool is_first_tick) {
         coordinate_squads();
     plan_neural_routes();
 
-    // Squad updates share a budget of formation set-up work per tick. Set-ups that run on
-    // worker threads are collected before units move.
-    reset_set_up_work();
+    // Formation set-ups that run on worker threads are collected before units move.
     for (int squad_index = 0; squad_index < squad_count; squad_index++)
         update_squad(&squads[squad_index]);
     finish_threaded_set_ups();
@@ -347,9 +345,15 @@ static void run_scenario(int scenario_index) {
 }
 
 
-// `is_switch_on` reads the value of an on/off option: anything other than "off" means on.
-static bool is_switch_on(const char *value) {
-    return strcmp(value, "off") != 0;
+// `read_switch_value` reads the value of the on/off option `argument` into `is_on`. For a value
+// other than "true" or "false", it prints an error and returns false. A typo would otherwise set
+// the switch silently and spoil the comparison runs.
+static bool read_switch_value(const char *argument, const char *value, bool *is_on) {
+    *is_on = !strcmp(value, "true");
+    bool is_valid = *is_on || !strcmp(value, "false");
+    if (!is_valid)
+        fprintf(stderr, "%s needs true or false, not %s\n", argument, value);
+    return is_valid;
 }
 
 
@@ -392,7 +396,7 @@ static bool parse_variant(const char *argument, const char *value) {
 
 // `parse_neural_option` reads an option for neural pathing or rollout recording, and returns
 // false if `argument` is not such an option. It sets `is_failed` when the weights file cannot
-// be read or the rollout file cannot be created.
+// be read, the rollout file cannot be created, or `--neuralsample` is not "true" or "false".
 static bool parse_neural_option(const char *argument, const char *value, bool *is_failed) {
     if (!strcmp(argument, "--neuralweights")) {
         *is_failed = !load_neural_weights(value);
@@ -405,7 +409,7 @@ static bool parse_neural_option(const char *argument, const char *value, bool *i
     } else if (!strcmp(argument, "--neuralframes")) {
         neural_decision_frames = atoi(value);
     } else if (!strcmp(argument, "--neuralsample")) {
-        is_neural_sampling_on = is_switch_on(value);
+        *is_failed = !read_switch_value(argument, value, &is_neural_sampling_on);
     } else if (!strcmp(argument, "--neuralteacher")) {
         // Values other than "drive" and "label" turn the teacher off.
         neural_teacher_mode = NEURAL_TEACHER_OFF;
@@ -460,7 +464,8 @@ static void select_scenario(const char *scenario_name, CommandLine *command_line
 
 
 // `parse_command_line` fills `command_line` and sets the global options from the arguments.
-// It returns false when a file named by an option cannot be opened.
+// It returns false when a file named by an option cannot be opened, or when an on/off switch
+// has a value other than "true" or "false".
 static bool parse_command_line(int argc, char **argv, CommandLine *command_line) {
     // On/off switches are matched first, then scenario variants and neural options. An
     // argument that matches no option is taken as a scenario name. An option without its
@@ -473,7 +478,8 @@ static bool parse_command_line(int argc, char **argv, CommandLine *command_line)
         bool is_failed = false;
         if (on_off_value && has_value) {
             argument_index++;
-            *on_off_value = is_switch_on(argv[argument_index]);
+            if (!read_switch_value(argument, argv[argument_index], on_off_value))
+                return false;
         } else if (has_value && parse_variant(argument, argv[argument_index + 1])) {
             argument_index++;
         } else if (has_value && parse_neural_option(argument, argv[argument_index + 1],

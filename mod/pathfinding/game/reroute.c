@@ -1,6 +1,6 @@
-// Re-routes of moving squads around squads that park on their route (`--parkreroute`). A squad
-// re-routes when a squad on its route has parked, or early when a squad will park on its route
-// before it gets there. The route search then treats those squads as blocked cells.
+// Re-routes of moving squads around squads that park on their route (part of `--smoothroute`).
+// A squad re-routes when a squad on its route has parked, or early when a squad will park on its
+// route before it gets there. The route search then treats those squads as blocked cells.
 
 #include "sim.h"
 #include "formation.h"
@@ -12,22 +12,64 @@
 #define NO_GO_PAST_DISTANCE (-1.0f)        // `find_go_past_distance()` found no close point
 
 
-// `is_park_reroute_used` returns true when `--parkreroute` is on and the coordinated avoidance
+// `is_park_reroute_used` returns true when `--smoothroute` is on and the coordinated avoidance
 // mode (`AVOID_COORD`) is active.
 static bool is_park_reroute_used(void) {
-    return is_park_reroute_on && avoid_mode == AVOID_COORD;
+    return is_smooth_route_on && avoid_mode == AVOID_COORD;
+}
+
+
+// `get_final_depth` returns how far the parking shape of `squad` reaches behind the anchor at
+// the route end, member radii included.
+static float get_final_depth(const Squad *squad) {
+    float depth = 0;
+    int end_index = squad->first_unit_index + squad->unit_count;
+    for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
+        const Unit *member = &units[unit_index];
+        depth = fmaxf(depth, member->unit_type->radius - member->slot_position.y);
+    }
+    return depth;
+}
+
+
+// `does_final_formation_meet` returns true when a member of `moving`, at its parking position,
+// would come close to a member of `parked`. The `parked` members are taken at their parking
+// positions or where they stand now.
+static bool does_final_formation_meet(const Squad *moving, const Squad *parked,
+                                      bool is_at_parking_positions) {
+    int moving_end_index = moving->first_unit_index + moving->unit_count;
+    int parked_end_index = parked->first_unit_index + parked->unit_count;
+    for (int unit_index = moving->first_unit_index; unit_index < moving_end_index; unit_index++) {
+        const Unit *member = &units[unit_index];
+        for (int other_index = parked->first_unit_index; other_index < parked_end_index;
+             other_index++) {
+            const Unit *other = &units[other_index];
+            V2 other_point = get_member_point(other, is_at_parking_positions);
+            float radius_sum = member->unit_type->radius + other->unit_type->radius;
+            float pass_distance = radius_sum + PARKED_ROUTE_MARGIN_METERS;
+            V2 offset = sub(other_point, member->parking_position);
+            if (length_squared(offset) < pass_distance * pass_distance)
+                return true;
+        }
+    }
+    return false;
 }
 
 
 // `find_go_past_distance` walks the moving squad's route from `from_distance` to `to_distance`,
 // and returns the first route distance at which the formation would come close to a member of
-// `parked`. The members are taken at their parking positions or where they stand now.
+// `parked`. The `parked` members are taken at their parking positions or where they stand now.
 static float find_go_past_distance(const Squad *moving, float half_width, const Squad *parked,
                                    bool is_at_parking_positions, float from_distance,
                                    float to_distance) {
+    // The discs of `half_width` around the route points stop at the parking shape depth before
+    // the route end. Past it, the members take their parking shape, and the moving squad
+    // parking positions are tested instead. A meeting there counts at the disc end.
+    float disc_end_distance = fminf(to_distance, moving->route_length - get_final_depth(moving));
+
     float d = from_distance;                                         // route distance checked
     int end_index = parked->first_unit_index + parked->unit_count;
-    while (d <= to_distance) {
+    while (d <= disc_end_distance) {
         V2 unused;
         V2 route_point = get_route_point(moving, d, &unused);
         for (int unit_index = parked->first_unit_index; unit_index < end_index; unit_index++) {
@@ -40,6 +82,9 @@ static float find_go_past_distance(const Squad *moving, float half_width, const 
         }
         d += PARKED_ROUTE_STEP_METERS;
     }
+    bool is_end_checked = to_distance > disc_end_distance;
+    if (is_end_checked && does_final_formation_meet(moving, parked, is_at_parking_positions))
+        return fmaxf(from_distance, disc_end_distance);
     return NO_GO_PAST_DISTANCE;
 }
 
@@ -90,9 +135,12 @@ void reroute_around_parked(const Squad *parked) {
         return;
     for (int squad_index = 0; squad_index < squad_count; squad_index++) {
         Squad *rerouting_squad = &squads[squad_index];
-        bool is_rerouting_squad_moving = rerouting_squad != parked
-                                         && rerouting_squad->state == SQUAD_MOVING;
-        bool is_rerouting_squad_coordinated = is_rerouting_squad_moving
+        // A squad with a pending set-up still drives its old route; a re-route would throw away
+        // the new route that the set-up is building.
+        bool can_squad_reroute = rerouting_squad != parked
+                                 && rerouting_squad->state == SQUAD_MOVING
+                                 && rerouting_squad->set_up_phase == SET_UP_NONE;
+        bool is_rerouting_squad_coordinated = can_squad_reroute
                                               && are_squads_coordinated(rerouting_squad, parked);
         if (!is_rerouting_squad_coordinated || !does_route_go_past_squad(rerouting_squad, parked))
             continue;
@@ -115,10 +163,8 @@ void reroute_around_parked(const Squad *parked) {
 //     front_meters      (cut off at the route end)
 //
 void avoid_parking_ahead(Squad *squad) {
-    // With `--moveahead` and `--parkrobust`, `avoid_moving_ahead()` predicts these re-routes
-    // instead.
-    bool is_move_ahead_used = is_move_ahead_on && is_park_robust_on;
-    bool is_used = is_park_reroute_used() && !is_move_ahead_used;
+    // With `--squadscoordination`, `avoid_moving_ahead()` predicts these re-routes instead.
+    bool is_used = is_park_reroute_used() && !is_squad_coordination_on;
     if (!is_used)
         return;
 
@@ -127,8 +173,7 @@ void avoid_parking_ahead(Squad *squad) {
     float look_ahead_meters = PARK_AHEAD_SECONDS * squad->anchor_speed;
     float look_end = fminf(front_distance + look_ahead_meters, squad->route_length);
 
-    // STALE: the role name is now "parked squad" (user), also in the comment further down.
-    // Each parking squad is avoided at most once per order. Settled squads are skipped;
+    // Each parked squad is avoided at most once per order. Settled squads are skipped;
     // `reroute_around_parked()` re-routes around them when they settle.
     for (int parked_squad_index = 0; parked_squad_index < squad_count; parked_squad_index++) {
         const Squad *parked_squad = &squads[parked_squad_index];
@@ -145,7 +190,7 @@ void avoid_parking_ahead(Squad *squad) {
         if (go_past_distance == NO_GO_PAST_DISTANCE)
             continue;
 
-        // The parking squad parks first when its time to its route end is shorter than this
+        // The parked squad parks first when its time to its route end is shorter than this
         // squad's time to the route point nearest to the parking positions, both at top speed.
         // Otherwise, this squad would pass the parking positions first, and it keeps its route.
         float parked_squad_top_speed = measure_shape(parked_squad).squad_top_speed;
@@ -176,10 +221,10 @@ static bool is_circling_tightly(const Unit *unit) {
 
 
 // `update_settled` marks the squad as settled once its anchor has reached the route end and each
-// member has stopped or turns in place (`--parkrobust`). When the squad has just settled, it
-// calls `reroute_around_parked()` for the moving squads whose routes come close to it.
+// member has stopped or turns in place. When the squad has just settled, it calls
+// `reroute_around_parked()` for the moving squads whose routes come close to it.
 void update_settled(Squad *squad) {
-    bool is_used = is_park_robust_on && is_park_reroute_used();
+    bool is_used = is_park_reroute_used();
     float end_distance = squad->route_length - ROUTE_END_EPSILON_METERS;
     bool is_at_route_end = squad->anchor_distance >= end_distance;
     if (!is_used || !is_at_route_end) {

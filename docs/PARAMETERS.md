@@ -58,16 +58,25 @@ The values come from the game's unit files (the .ENT files in Data0.sdf, with th
 | `HEAVY_TANK` (cc_heavytank) | Crayven | 6.0 | 15 | 87 | 80 | 0.9 | 12 | 2 |
 | `MARINE` (cc_marine) | Crayven | 1.0 | 8 | 110 | 100 | 3.2 | 5 | 8 |
 | `COMMAND_APC` (cc_commandapc) | Crayven | 4.1 | 20 | 70 | 65 | 1.7 | 5 | 1 |
+| `SCOUT_VEHICLE` (cc_scoutvehicle) | Crayven | 3.29 | 32 | 75 | 65 | 2.2 | 15 | 3 |
+| `ARTILLERY_VEHICLE` (cc_artilleryvehicle) | Crayven | 5.9 | 15 | 90 | 85 | 1.5 | 5 | 1 |
+| `JAEGER` (cc_jaeger) | Crayven | 1.3 | 13 | 150 | 100 | 2.2 | 5 | 4 |
 | `ORDER_MEDIUM_TANK` (wc_mediumtank) | Order | 5.0 | 28 | 80 | 70 | 2.2 | 11 | 4 |
 | `ORDER_LIGHT_TANK` (wc_lighttank) | Order | 6.5 | 30 | 45 | 30 | 2.2 | 10 | 4 |
 | `ORDER_HEAVY_TANK` (wc_heavytank) | Order | 5.8 | 25 | 90 | 75 | 2.2 | 10 | 2 |
 | `ORDER_CRUSADER` (wc_crusader) | Order | 1.3 | 8 | 110 | 100 | 2.5 | 5 | 8 |
 | `ORDER_COMMAND_APC` (wc_commandapc) | Order | 4.5 | 28 | 90 | 75 | 2.2 | 10 | 1 |
+| `ORDER_SCOUT_VEHICLE` (wc_scoutvehicle) | Order | 3.0 | 37 | 125 | 105 | 2.6 | 100 | 3 |
+| `ORDER_ARTILLERY_VEHICLE` (wc_artilleryvehicle) | Order | 4.5 | 21 | 27 | 15 | 2.2 | 5 | 1 |
+| `ORDER_TEMPLAR` (wc_templar) | Order | 1.3 | 13 | 110 | 100 | 4.0 | 5 | 4 |
 | `PHOENIX_MEDIUM_TANK` (px_mediumtank) | Phoenix | 5.6 | 23 | 70 | 68.5 | 1.1 | 5 | 4 |
 | `PHOENIX_LIGHT_TANK` (px_lighttank) | Phoenix | 5.1 | 29 | 87 | 84 | 1.1 | 10 | 4 |
 | `PHOENIX_HEAVY_TANK` (px_heavytank) | Phoenix | 6.1 | 19 | 87 | 86 | 1.1 | 12 | 2 |
 | `PHOENIX_BASIC` (px_basic) | Phoenix | 1.0 | 8 | 110 | 100 | 3.2 | 5 | 8 |
 | `PHOENIX_COMMAND_APC` (px_commandapc) | Phoenix | 4.1 | 23 | 70 | 67 | 1.7 | 5 | 1 |
+| `PHOENIX_SCOUT_TANK` (px_scouttank) | Phoenix | 3.29 | 34 | 75 | 70 | 1.7 | 15 | 3 |
+| `PHOENIX_ARTILLERY_VEHICLE` (px_artilleryvehicle) | Phoenix | 6.5 | 18 | 90 | 88.5 | 0.9 | 5 | 1 |
+| `PHOENIX_SNIPER` (px_sniper) | Phoenix | 1.0 | 13 | 110 | 100 | 3.2 | 5 | 3 |
 
 Friction is the speed that a unit loses each second. The close range is the distance at which the game's steering changes its behavior near a waypoint. The Order and Phoenix vehicles are hover units in the game, and the simulator moves them as vehicles. The game steers and moves them like vehicles too, with terrain class 1; only their drawn height and tilt differ (docs/game/movement.md, "Hover movers").
 
@@ -164,7 +173,7 @@ These values change the movement of the base game at a few points. Two of them f
 | `SIGHT_TOUCH_MARGIN_METERS` | 0.5 | m | Change, formation modes only | A line of sight fails when it brings the unit this close to a unit of a parked squad (game/movement.c). |
 | `SLOPE_RESCUE_MAX_CELLS` | 20 | cells | Fix, all modes | The slope rescue gives up at 125 m and leaves the unit where it is, where the base game searches on (game/physics.c). |
 | `HIT_REACH_CELLS` | 1 | cells | Fix, formation modes only | The slide jump guard: a blocking terrain slide ignores a hit cell further than this from its ray, so units no longer jump far (game/physics.c). |
-| `FULL_SEARCH_BUDGET` | 500 | expansions per tick | Change, all modes | With `--fullsearch on`, a squad search gets all its expansions in one tick, where the base game gives 60 (game/squad.c). |
+| `FULL_SEARCH_BUDGET` | 500 | expansions per tick | Change, all modes | With `--fullsearch true`, a squad search gets all its expansions in one tick, where the base game gives 60 (game/squad.c). |
 
 The two fixes replace these behaviors of the base game:
 
@@ -185,11 +194,11 @@ One more change has no constant. In the formation modes, collision pushes never 
 | `PARKED_ROUTE_STEP_METERS` | 2 | m | When a squad parks, the rest of the route of each moving squad is checked at this step for it. |
 | `PARKED_ROUTE_MARGIN_METERS` | 2 | m | A route counts as going past a parked unit when it comes within this gap of the body of the unit. |
 | `TIGHT_CIRCLE_RADII` | 2 | unit radii | A unit circles tightly, and can count as settled, when it stays within this distance. |
-| `PARK_AHEAD_SECONDS` | 16 | s | With `--parkreroute on`, a moving squad looks this long ahead on its route, at the speed of its anchor, for the final parking positions of a squad that parks there first. |
-| `FREE_PARKING_MAX_RINGS` | 12 | rings | With `--freeparking on`, a final parking position that overlaps a parked unit moves to a free spot at most this many unit radii away (formation/stamping.c). It overlaps when its body comes within `PARKED_STAMP_MARGIN_METERS` of the parked body. |
+| `PARK_AHEAD_SECONDS` | 16 | s | With `--smoothroute true` and without `--squadscoordination`, a moving squad looks this long ahead on its route, at the speed of its anchor, for the final parking positions of a squad that parks there first. |
+| `FREE_PARKING_MAX_RINGS` | 12 | rings | With `--smoothroute true`, a final parking position that overlaps a parked unit moves to a free spot at most this many unit radii away (formation/stamping.c). It overlaps when its body comes within `PARKED_STAMP_MARGIN_METERS` of the parked body. |
 | `FREE_PARKING_RING_POINTS` | 6 | spots | The free-spot search tries this many spots on the first ring around the position, and this many times the ring number on each later ring, one unit radius apart. |
 
-With `--parkrobust on`, a squad whose re-route fails, or whose final parking positions no longer fit, keeps its old route and its final parking positions. In the base game, the move is then denied. This change has no constant.
+With `--smoothroute true`, a squad whose re-route fails, or whose final parking positions no longer fit, keeps its old route and its final parking positions. In the base game, the move is then denied. This change has no constant.
 
 The check of `PARK_AHEAD_SECONDS` measures the time of the moving squad until its route comes closest to the final parking positions of the other squad, not until its route first comes within reach of them. The time of the other squad also ends at its final parking positions, so both times end at the same point. This change has no constant.
 
@@ -231,12 +240,12 @@ The check of `PARK_AHEAD_SECONDS` measures the time of the moving squad until it
 | `BEND_SPEED_MARGIN` | 0.8 | factor | Full speed holds in bends whose radius is at least top speed / (this × turn rate) (formation/formation.h). |
 | `WIDEN_STEP_FRACTION` | 0.5 | share of excess | Share of the curvature above the wanted limit that one widening iteration takes away at a bend. |
 | `BEND_STENCIL_METERS` | 8 | m | The widening measures the sharpness of a bend from the curve this far before and after each curve position. |
-| `TIGHTEN_STEP_FRACTION` | 0.5 | share of way | With `--tightbends`, share of the way to the midpoint of its two neighbors that a control point moves in one widening iteration. |
+| `TIGHTEN_STEP_FRACTION` | 0.5 | share of way | In the tightening of bends, share of the way to the midpoint of its two neighbors that a control point moves in one widening iteration. |
 | `TIGHTEN_CURVATURE_FRACTION` | 0.9 | share of limit | The tightening keeps bends below this share of the curvature limit of the widening, so it does not undo the widening. |
 | `TIGHTEN_MIN_MOVE_METERS` | 0.05 | m | Smallest control point move that counts as tightening, which keeps the widening iterations going. |
 | `TIGHTEN_MIN_GAIN_METERS` | 0.5 | m | A widened curve with the same bend excess counts as better only when it is this much shorter. |
 
-#### Lead-in turn at a new order (`--smoothreorder`)
+#### Lead-in turn at a new order (`--smoothdriving`)
 
 A squad that gets a new order while it moves starts its route with a turn along a circle that leaves along its current motion. The widening and the tightening of bends do not move the control points of this turn.
 
@@ -278,8 +287,7 @@ A squad that gets a new order while it moves starts its route with a turn along 
 | `MIN_FORMATION_REACH_METERS` | 2 | m | Smallest reach of a member in the formation modes, which is otherwise its radius. |
 | `COORDINATES_BEHIND_METERS` | 80 | m | The position of a member along the route is sought up to this far before the anchor. |
 | `COORDINATES_AHEAD_METERS` | 40 | m | The position of a member along the route is sought up to this far past the anchor. |
-| `SWAP_INTERVAL_SECONDS` | 0.5 | s | The members try to swap slots this often, and they swap when that makes their ways shorter. |
-| `FAST_SWAP_INTERVAL_SECONDS` | 0.25 | s | The same with `--fastswap`, which is on by default. Checks in every tick cost 4 to 5 times the frame time of infantry squads. |
+| `SWAP_INTERVAL_SECONDS` | 0.25 | s | The members try to swap slots this often, and they swap when that makes their ways shorter. Checks in every tick cost 4 to 5 times the frame time of infantry squads. |
 | `SWAP_SIDE_WEIGHT` | 4 | factor | A sideways difference between a member and a slot counts this many times in the cost of a swap. |
 | `SWAP_MIN_SAVING_FRACTION` | 0.1 | share of cost | A swap happens only when it saves at least this share of the cost. |
 | `SWAP_MIN_SAVING_SQUARED` | 10 | m² | A swap must also save at least this much cost, as a sum of squared distances. |
@@ -311,7 +319,7 @@ A squad that gets a new order while it moves starts its route with a turn along 
 | `REJOIN_BEHIND_METERS` | 12 | m | A member this far behind its slot drives back to its lane instead of to its slot. |
 | `REJOIN_LOOK_METERS` | 10 | m | The point where a member rejoins its lane lies at most this far past its position along the route. |
 | `REJOIN_STEP_METERS` | 2.5 | m | Rejoin points along the lane are tried this far apart, up to `REJOIN_LOOK_METERS` past the member. |
-| `NO_LANE_REJOIN_METERS` | 60 | m | With `--lanes off`, rejoin points lie up to this far past the position of the member. |
+| `NO_LANE_REJOIN_METERS` | 60 | m | With `--smoothdriving false`, rejoin points lie up to this far past the position of the member. |
 | `pursuit_slot_meters` (faction tuning) | 4 | m | A member further than this from its slot pursues a point ahead on its lane. |
 | `PURSUIT_MIN_METERS` | 6 | m | The pursued point lies at least this far past the position of the member along the route. |
 | `PURSUIT_MAX_METERS` | 16 | m | The pursued point lies at most this far past that position, also for a member at top speed. |
@@ -323,20 +331,19 @@ A squad that gets a new order while it moves starts its route with a turn along 
 | `AHEAD_DECELERATION_FRACTION` | 0.2 | share of friction | A member ahead of its slot slows with this share of its friction, so it falls back gently. |
 | `COLUMN_AHEAD_SPEED_FLOOR_FRACTION` | 0.2 | share of anchor speed | In column formation, a member ahead of its slot keeps this smaller share instead. |
 | `COLUMN_AHEAD_DECELERATION_FRACTION` | 0.5 | share of friction | In column formation, a member ahead of its slot slows with this larger share instead. |
+| `LOW_FRICTION_LIMIT` | 50 | friction | A member with less friction (today only the Order light tank, friction 30) brakes ahead of its slot with the full share of friction set above. Other members brake with a smaller share (6% of it at the simulator tick, 16% at a 16 ms game frame); full braking for them gave worse averages. |
 | `SLOT_GAIN` | 0.8 | (m/s) per m | A member near its slot moves toward it at this speed for each meter away, on top of the motion of the anchor. |
 | `ARRIVAL_BRAKING_FRACTION` | 0.7 | share of friction | Plans to stop at a target assume braking with this share of the friction, which leaves a margin. |
 | `ARRIVAL_SLACK_METERS` | 0.5 | m | Plans to stop at a target aim this far short of it, so that a member does not overshoot its slot. |
 | `PARKING_SPEED` | 2 | m/s | A member on its final parking position at the route end that drives slower than this stops there and turns to its facing. |
-| `END_STOP_REACH_METERS` | 1 | m | On the end section of the route (`--driving on`), a member that drives straight at its final parking position counts as on it within this distance. |
+| `END_STOP_REACH_METERS` | 1 | m | On the end section of the route (`--smoothdriving true`), a member that drives straight at its final parking position counts as on it within this distance. |
 | `END_BRAKING_FRACTION` | 0.3 | share of friction | On the end section of the route, a member brakes onto its final parking position with this share of the friction, for a soft stop. |
 | `AVOIDANCE_MIN_CHANGE_SQUARED` | 0.25 | (m/s)² | Changes of the velocity by the ORCA avoidance below 0.5 m/s are ignored, and the member keeps its wanted velocity. |
 | `WAIT_SPEED_FRACTION` | 0.25 | share of top speed | A member that the ORCA avoidance keeps below this share of its top speed, while its wanted speed is higher, counts as waiting. |
 | `ORCA_WAIT_LIMIT_SECONDS` | 3 | s | A member that waits for the ORCA avoidance for longer than this drives on, without avoidance for a while. |
 | `AVOIDANCE_OFF_SECONDS` | 2 | s | A member that drove on through the ORCA avoidance then drives without it for this long. |
 | `BEND_LOOK_MIN_METERS` | 8 | m | Checks for bends ahead look at least this far past the position of the member. |
-| `BEND_LOOK_SECONDS` | 0.8 | s | With `--driving off`, checks for bends look this long ahead at the speed of the member. |
-| `far_bend_look_seconds` (faction tuning) | 1.2 | s | With `--driving on`, the checks for bends ahead look this long ahead instead. |
-| `BEND_SLOT_FRACTION` | 0.5 | share of distance | The checks for bends also look this share as far past the slot of the member. |
+| `far_bend_look_seconds` (faction tuning) | 1.2 | s | The checks for bends ahead look this long ahead at the speed of the member. |
 | `BEND_MIN_DISTANCE_METERS` | 1 | m | The bend check gives no bend maximum speed when its lane point lies within this distance of the member. |
 | `BEND_MIN_SINE` | 0.05 | sine | Points of a bend almost straight ahead, within about 3 degrees, give no bend maximum speed. |
 | `BEND_FLOOR_FRACTION` | 0.2 | share of top speed | The bend maximum speed never falls below this share of the top speed, so units keep moving around the bend. |
@@ -345,7 +352,7 @@ A squad that gets a new order while it moves starts its route with a turn along 
 | `BRAKE_LOOK_MARGIN_METERS` | 1 | m | That check looks at least the radius of the member plus this far ahead, also when the member is slow. |
 | `STEER_MIN_SPEED` | 0.5 | m/s | Below this speed, a member steers straight toward its target instead of along its velocity. |
 | `STEER_MIN_DISTANCE_METERS` | 0.5 | m | A target this close gives no steering when the member is also slower than `STEER_MIN_SPEED`. |
-| `WAIT_AHEAD_MIN_COSINE` | 0.87 | cosine | A member past its slot that faces within 30 degrees of forward waits instead of turning (`--formation`). |
+| `WAIT_AHEAD_MIN_COSINE` | 0.87 | cosine | A member past its slot that faces within 30 degrees of forward waits instead of turning (`--smoothdriving`). |
 
 ### ORCA avoidance and stepping aside (formation/avoidance.c)
 
@@ -374,7 +381,7 @@ The ORCA avoidance between units (optimal reciprocal collision avoidance) picks 
 
 ### Coordination between squads (formation/coordination.c)
 
-The predictions of `--moveahead` (game/moving_ahead.c) handle crossings, head-ons and passing. The coordination keeps only the give-up timer of the speed caps.
+The predictions of `--squadscoordination` (game/moving_ahead.c) handle crossings, head-ons and passing. The coordination keeps only the give-up timer of the speed caps.
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
@@ -405,26 +412,23 @@ The predictions of `--moveahead` (game/moving_ahead.c) handle crossings, head-on
 | `PARKING_LOOK_SECONDS` | 16 | s | A squad re-routes around the final parking positions of another squad when they would block it within this time. |
 | `WAIT_LOOK_SECONDS` | 10 | s | A squad adapts only to predicted waits that start within this time. |
 | `EARLY_SIDE_STAMP_RADII` | 3 | disc radii | In the second head-on search of a squad whose route strayed to the wrong side, the discs start this far ahead of its front. |
-| `LATE_YIELD_SPEED_FRACTION` | 0.5 | share of top speed | With `--lateyield`, at a crossing, the speed cap acts only once it is below this share of the top speed of the squad. |
+| `LATE_YIELD_SPEED_FRACTION` | 0.5 | share of top speed | At a crossing, the speed cap acts only once it is below this share of the top speed of the squad. |
 | `YIELD_HOLD_SECONDS` | 2 | s | After a squad stops giving way, the other squad still counts it as giving way for this long. |
-| `CLOSE_PASS_MARGIN_METERS` | 4 | m | With `--closepass`, two squads that meet head-on move apart by the needed gap less their sideways offset at the meeting, plus this. |
-| `CLOSE_PASS_CELLS` | 0.5 | cells | With `--closepass`, the search discs of a head-on re-route shrink by this. |
-| `CLOSE_PASS_SET_UP_CELLS` | 0.5 | cells | With `--closepass`, the set-up discs of a head-on re-route shrink by this. |
-| `CLOSE_PASS_MIN_RADIUS_CELLS` | 2 | cells | With `--closepass`, a search disc of a head-on re-route keeps at least this radius. |
+| `CLOSE_PASS_MARGIN_METERS` | 4 | m | Two squads that meet head-on move apart by the needed gap less their sideways offset at the meeting, plus this. |
+| `CLOSE_PASS_CELLS` | 0.5 | cells | The search discs of a head-on re-route shrink by this. |
+| `CLOSE_PASS_SET_UP_CELLS` | 0.5 | cells | The set-up discs of a head-on re-route shrink by this. |
+| `CLOSE_PASS_MIN_RADIUS_CELLS` | 2 | cells | A search disc of a head-on re-route keeps at least this radius. |
 
 ### Work limits and capacities
 
-These constants have no physical meaning. They limit the work of route planning, or they size its arrays. The three `SET_UP_WORK_*` constants apply only with `--setupaccumulate on`, which spreads the route smoothing set-up over several ticks (temporal accumulation). With that switch off, each route smoothing set-up runs in full in one tick. With `--setupthreads on`, the smoothings of the squads that set up in the same tick run at the same time on worker threads, one for each processor core but one.
+These constants have no physical meaning. They limit the work of route planning, or they size its arrays. Each route smoothing set-up runs in full in one tick. With `--setupthreads true`, the smoothings of the squads that set up in the same tick run at the same time on worker threads, one for each processor core but one.
 
 | Constant | Value | File | What it sets |
 |---|---|---|---|
 | `SMOOTHING_ITERATIONS` | 60 | formation/smoothing.c | Largest number of displacement iterations over the whole curve before the curve is judged. |
 | `WIDEN_ITERATIONS` | 40 | formation/smoothing.c | Largest number of iterations that widen sharp bends, before displacement iterations follow, up to 100 iterations in all. |
 | `WIDEN_PATIENCE_ITERATIONS` | 30 | formation/smoothing.c | The widening stops this many iterations after its last better curve. |
-| `BODY_PATIENCE_ITERATIONS` | 10 | formation/smoothing.c | With `--smoothstop`, a curve that still runs too close to blocking terrain for the body of a unit after this many displacement iterations ends the smoothing, and the route stays unchanged. |
-| `SET_UP_WORK_PER_TICK` | 4000 | game/squad.c | With `--setupaccumulate on`, the work in clearance tests that all route smoothing set-ups of one tick can share. |
-| `SET_UP_WORK_PER_ROUTE_CORNER` | 60 | game/squad.c | Work in clearance tests charged for the first part of a set-up, per route corner. |
-| `SET_UP_WORK_PER_CROSS_SECTION` | 2 | game/squad.c | Work in clearance tests charged for the last part of a set-up, per lane cross-section, fitted to measured times. |
+| `BODY_PATIENCE_ITERATIONS` | 10 | formation/smoothing.c | A curve that still runs too close to blocking terrain for the body of a unit after this many displacement iterations ends the smoothing, and the route stays unchanged. |
 | `MAX_JOBS` | 32 | workers.c | The job list holds this many smoothings, more than a tick hands over, as a run has at most 8 squads. |
 | `CLEARANCE_MEMO_START_BITS` | 14 | formation/smoothing.c | The clearance memo (the table that remembers clearance tests) starts with 2^14 (16,384) entries, enough for most smoothings. |
 | `CLEARANCE_MEMO_MAX_LOAD` | 0.5 | formation/smoothing.c | The clearance memo doubles before it would be more than half full, so it holds the clearance tests of any smoothing. |
@@ -475,8 +479,8 @@ These constants serve only the tests: the length of a run, the test scenarios, t
 | `OVERTAKE_GAP_METERS` | 45 | m | In `overtake`, the heavy, medium and light squads start this far apart, one behind the other. |
 | `OVERTAKE_END_GAP_METERS` | 60 | m | In `overtake`, the destinations lie this far apart on the same line, the faster squads farther ahead. |
 | `OVERTAKE_ADVANCE_METERS` | 400 | m | In `overtake`, the destination of the heavy squad lies this far east of its start. |
-| `GROUP_MOVE_ADVANCE_METERS` | 400 | m | In `straightline`, `lightline` and `lightdiagonal`, the end row lies this far east of the start row. |
-| `LIGHT_DIAGONAL_NORTH_METERS` | 400 | m | In `lightdiagonal`, the end row also lies this far north of the start row. |
+| `GROUP_MOVE_ADVANCE_METERS` | 400 | m | In `lightdiagonal`, `mixedgroup` and `mixedgroupdiagonal`, the end rows lie this far east of the start rows. |
+| `DIAGONAL_NORTH_METERS` | 400 | m | In `lightdiagonal` and `mixedgroupdiagonal`, the end rows also lie this far north of the start rows. |
 | `GROUP_FORMATION_TYPE` | 5 | formation type | Layout type that the game uses for the squads of a player group order: 4 positions per row (0x4b1020). |
 | `SQUAD_WIDTH_ROUNDING` | 0.9 | | The game counts (int)(√n + 0.9) members across a square squad of n members, for its squad width (0x4e7bb0). |
 
@@ -547,7 +551,6 @@ This part shows which constants of the part "Our changes" were tuned. A constant
 | `PASS_SQUEEZE_METERS` | 3 | 6 | Older, corridor only |
 | `FORMED_LANE_METERS` | 2 | 3, 4, with the same results | Older, 9 scenarios |
 | `FORMED_FRACTION` | 0.9 | 0.5, 0.7, with the same results | Older, 9 scenarios |
-| `SET_UP_WORK_PER_TICK` | 4000 | 2000, 6000, 8000, 12000 | Recent, start delay against tick time |
 | `WIDEN_PATIENCE_ITERATIONS` | 30 | 10, 20 | Recent with 40 seeds, routes that change against work saved |
 | `BODY_PATIENCE_ITERATIONS` | 10 | 4, 5, 6, 8, 15, 20 | Recent with 100 seeds, checked on the recorded iterations of each smoothing, routes that change against work saved |
 | `PARK_AHEAD_SECONDS` | 16 | 1, 2, 3, 5, 8, 12, 24, 32 | Recent, with the follow rule for crossing routes, the old-route fallback and the parking point on |
@@ -559,11 +562,11 @@ This part shows which constants of the part "Our changes" were tuned. A constant
 
 ### Faction tuning
 
-The rows marked "faction tuning" are fields of `FactionTuning` (formation/tuning.c), not `#define`s. Their values above are those from before the tuning, which the Phoenix units keep and which every faction uses with `--factiontuning off`. With `--factiontuning on`, the default, the Crayven and Order units use their own values. Parameter scans found them: each constant alone, then in combinations, over 300 seeds of every scenario in the coordination mode. NOTES.md ("Faction tuning") has the measured effects.
+The rows marked "faction tuning" are fields of `FactionTuning` (formation/tuning.c), not `#define`s. Their values above are those from before the tuning. Each faction uses its own values, listed below. A first pass of parameter scans found the Crayven and Order values: each constant alone, then in combinations, over 300 seeds of every scenario in the coordination mode. The Phoenix units keep the values from before the tuning. A second pass changed each field alone, over 50 seeds, and found one better value for each faction. Only the Order value is kept: `brake_look_seconds` 0.8. NOTES.md ("Faction tuning") has the measured effects.
 
-| Field | Off (all), Phoenix | Crayven | Order |
+| Field | Phoenix | Crayven | Order |
 |---|---|---|---|
-| `brake_look_seconds` | 0.4 | 0.4 | 1.6 |
+| `brake_look_seconds` | 0.4 | 0.4 | 0.8 |
 | `far_bend_look_seconds` | 1.2 | 1.6 | 1.2 |
 | `heading_time_constant_seconds` | 0.1 | 0.05 | 0.1 |
 | `pursuit_slot_meters` | 4 | 4 | 8 |
@@ -583,9 +586,9 @@ No test compared these constants at several values on their own. Some came with 
 - Route: `corner_cut_margin_meters`, `CENTERED_ROUTE_MIN_GAIN_METERS`, `REROUTE_MAX_LENGTH_FACTOR`, `FORMATION_DIRECTION_SPAN_METERS`, `MIN_CHORD_LENGTH_SQUARED`, `ROUTE_END_EPSILON_METERS`.
 - Curved route and widening of bends: `MAX_FULL_ROUTE_METERS`, `CELL_SKIP_MARGIN_METERS`, `LANE_MAX_DISTANCE_METERS`, `BODY_MARGIN_METERS`, `LANE_MARGIN_METERS`, `PASSAGE_MIDDLE_MARGIN_METERS`, `AWAY_SEARCH_MARGIN_METERS`, `DISPLACEMENT_STEP_METERS`, `WIDEN_STEP_FRACTION`.
 - Lanes: `MAX_FULL_LANE_METERS`, `LANE_CLAMP_MARGIN_METERS`, `LANE_SLOPE`, `SAME_LANE_METERS`, `squeezed_gap_meters`, `FOLD_SHRINK_FACTOR`, `MIN_FORWARD_STEP_FRACTION`.
-- Slots and swaps: `START_BLEND_METERS`, `END_BLEND_METERS`, `column_gap_radii`, `COLUMN_GAP_EXTRA_METERS`, `COLUMN_HEADWAY_SECONDS`, `MIN_FORMATION_REACH_METERS`, `COORDINATES_BEHIND_METERS`, `COORDINATES_AHEAD_METERS`, `SWAP_INTERVAL_SECONDS`, `FAST_SWAP_INTERVAL_SECONDS`, `SWAP_SIDE_WEIGHT`, `SWAP_MIN_SAVING_FRACTION`, `SWAP_MIN_SAVING_SQUARED`.
+- Slots and swaps: `START_BLEND_METERS`, `END_BLEND_METERS`, `column_gap_radii`, `COLUMN_GAP_EXTRA_METERS`, `COLUMN_HEADWAY_SECONDS`, `MIN_FORMATION_REACH_METERS`, `COORDINATES_BEHIND_METERS`, `COORDINATES_AHEAD_METERS`, `SWAP_INTERVAL_SECONDS`, `SWAP_SIDE_WEIGHT`, `SWAP_MIN_SAVING_FRACTION`, `SWAP_MIN_SAVING_SQUARED`.
 - Anchor speed: `LAG_SLOWDOWN_FRACTION`, `LAG_SLOWDOWN_METERS`, `END_MARGIN_METERS`, `COLUMN_LEAVE_AHEAD_METERS`, `END_DECELERATION_FRACTION`, `lag_wait_meters`, `LAG_WAIT_RANGE_METERS`, `CRAWL_FRACTION`, `LAG_STOP_METERS`, `ANCHOR_STILL_SPEED`, `STUCK_WAIT_SECONDS`, `IGNORE_LAG_SECONDS`.
-- Member steering: `FORM_SPEED_TIME_CONSTANT_SECONDS`, `PROGRESS_BEHIND_METERS`, `PROGRESS_AHEAD_METERS`, `REJOIN_BEHIND_METERS`, `REJOIN_LOOK_METERS`, `REJOIN_STEP_METERS`, `NO_LANE_REJOIN_METERS`, `pursuit_slot_meters`, `PURSUIT_MIN_METERS`, `PURSUIT_MAX_METERS`, `pursuit_look_seconds`, `PURSUIT_STEP_METERS`, `PURSUIT_MIN_AHEAD_METERS`, `CATCH_UP_GAIN`, `AHEAD_SPEED_FLOOR_FRACTION`, `AHEAD_DECELERATION_FRACTION`, `SLOT_GAIN`, `ARRIVAL_BRAKING_FRACTION`, `ARRIVAL_SLACK_METERS`, `PARKING_SPEED`, `END_STOP_REACH_METERS`, `AVOIDANCE_MIN_CHANGE_SQUARED`, `WAIT_SPEED_FRACTION`, `ORCA_WAIT_LIMIT_SECONDS`, `AVOIDANCE_OFF_SECONDS`, `BEND_LOOK_MIN_METERS`, `BEND_LOOK_SECONDS`, `BEND_SLOT_FRACTION`, `BEND_MIN_DISTANCE_METERS`, `BEND_MIN_SINE`, `BEND_FLOOR_FRACTION`, `brake_look_seconds`, `BRAKE_LOOK_MARGIN_METERS`, `STEER_MIN_SPEED`, `STEER_MIN_DISTANCE_METERS`.
+- Member steering: `FORM_SPEED_TIME_CONSTANT_SECONDS`, `PROGRESS_BEHIND_METERS`, `PROGRESS_AHEAD_METERS`, `REJOIN_BEHIND_METERS`, `REJOIN_LOOK_METERS`, `REJOIN_STEP_METERS`, `NO_LANE_REJOIN_METERS`, `pursuit_slot_meters`, `PURSUIT_MIN_METERS`, `PURSUIT_MAX_METERS`, `pursuit_look_seconds`, `PURSUIT_STEP_METERS`, `PURSUIT_MIN_AHEAD_METERS`, `CATCH_UP_GAIN`, `AHEAD_SPEED_FLOOR_FRACTION`, `AHEAD_DECELERATION_FRACTION`, `SLOT_GAIN`, `ARRIVAL_BRAKING_FRACTION`, `ARRIVAL_SLACK_METERS`, `PARKING_SPEED`, `END_STOP_REACH_METERS`, `AVOIDANCE_MIN_CHANGE_SQUARED`, `WAIT_SPEED_FRACTION`, `ORCA_WAIT_LIMIT_SECONDS`, `AVOIDANCE_OFF_SECONDS`, `BEND_LOOK_MIN_METERS`, `BEND_MIN_DISTANCE_METERS`, `BEND_MIN_SINE`, `BEND_FLOOR_FRACTION`, `brake_look_seconds`, `BRAKE_LOOK_MARGIN_METERS`, `STEER_MIN_SPEED`, `STEER_MIN_DISTANCE_METERS`.
 - ORCA avoidance and stepping aside: `ORCA_HORIZON_SECONDS`, `orca_margin_meters`, `MEMBER_AVOID_RANGE_METERS`, `SHARED_EFFORT`, `FULL_EFFORT`, `SPEED_TIME_CONSTANT_SECONDS`, `MIN_STEP_ASIDE_SPEED`.
 - Stuck units and detours: `PROGRESS_CHECK_SECONDS`, `MIN_PROGRESS_METERS`, `STUCK_SLOT_METERS`, `DETOUR_AHEAD_METERS`, `DETOUR_TOLERANCE_METERS`, `DETOUR_LIMIT_SECONDS`.
 - Giving up: `CAP_WAIT_SPEED`, `GIVE_UP_SECONDS`, `IGNORE_SECONDS`.
