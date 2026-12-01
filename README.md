@@ -25,7 +25,7 @@ The mod loads when the game starts. It writes a log to `gcsd.log` in the game fo
 | **F12** | Save a screenshot. |
 | **Alt + move order** | Make vehicles drive backward. |
 | **Hold middle mouse button** | Turn and tilt the camera. |
-| **Double press a group key (1 to 0)** | Center the camera on a squad of that group. |
+| **Double press a group key** | Center the camera on a squad of that group. |
 
 ## Features and configuration
 
