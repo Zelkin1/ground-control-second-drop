@@ -29,14 +29,6 @@ The mod loads when the game starts. It writes a log to `gcsd.log` in the game fo
 
 ## Features and configuration
 
-Each feature below names its setting. The "second drop" tab of the game options, after the Controls tab, has one control for each setting. A check box turns a feature on or off, and off keeps the original game. Accept saves the changed settings in `gcsd_settings.ini`, and Reset on that tab sets the defaults again. The scale and AI voice sliders are on the General tab, and the screen size is in the Video tab.
-
-A setting applies at one of these times:
-
-- Settings marked with `*` on the tab apply at the next start of the game.
-- The movement and coordination settings apply at the next mission start. A change during a mission does not change the current mission.
-- The sliders of the General tab and the screen size apply when you click Accept.
-
 | Setting | Default | On the tab | Applies |
 |---|---|---|---|
 | `smoothroute`, `smoothdriving`, `orca`, `squadscoordination`, `fullsearch`, `setupthreads`, `squadboarding` | `true` | check boxes under MOVEMENT | next mission |
@@ -47,9 +39,9 @@ A setting applies at one of these times:
 | `music_loop` | `false` | check box under SOUND | next game start |
 | `music_loop_pause` | 10 | slider, 0 to 60 s | next game start |
 | `dropship_reinforce` | `true` | check box under DROPSHIPS | next game start |
-| `ui_scale`, `menu_scale` | 1.5, 2.25 | sliders on the General tab | Accept |
-| `ai_voice_volume` | 0.9 | slider on the General tab | Accept |
-| `resolution` | `off` | written by the Video tab | Accept |
+| `ui_scale`, `menu_scale` | 1.5, 2.25 | sliders on the General tab | immediate |
+| `ai_voice_volume` | 0.9 | slider on the General tab | immediate |
+| `resolution` | `off` | written by the Video tab | immediate |
 
 ## Pathfinding
 
