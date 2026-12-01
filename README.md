@@ -65,8 +65,6 @@ Squads move in formation, steer around other units, and plan their routes around
 
 #### ◆ Reverse movement
 
-**Setting:** none, always on.
-
 Hold Alt while giving a move order to make vehicles drive backward. `reverse_key` changes the key.
 
 #### ◆ Whole-squad boarding
@@ -76,8 +74,6 @@ Hold Alt while giving a move order to make vehicles drive backward. `reverse_key
 When one infantry unit boards an APC, its whole squad boards.
 
 #### ◆ APC exit side
-
-**Setting:** none, always on.
 
 Infantry leaves an APC toward its move or attack target, 45 degrees to one side.
 
@@ -107,8 +103,6 @@ A called dropship brings back the lost members of nearby squads and heals nearby
 
 #### ◆ Dropship faction fix
 
-**Setting:** none, always on.
-
 Dropships that bring Order units show the Order model.
 
 ---
@@ -123,65 +117,39 @@ Adds modern 16:9 resolutions and a larger interface for them, with a separate si
 
 #### ◆ Middle-mouse camera control
 
-**Setting:** none, always on.
-
 Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
 
 #### ◆ Camera on a group
-
-**Setting:** none, always on.
 
 Press a group key twice to center the camera on that group and follow it.
 
 #### ◆ Click to deselect
 
-**Setting:** none, always on.
-
 Left-click empty ground to deselect all squads.
 
 #### ◆ Slider values
-
-**Setting:** none, always on.
 
 Each slider in the game options shows its position, from 0 to 100. The sliders on the "second drop" tab show their value, such as `0.5 ms` or `10 s`.
 
 #### ◆ Mod options tab
 
-**Setting:** none, always on.
-
 The game options get a fourth tab, "second drop", with a scrolling list of the mod settings. For now, the tab is a text label without a tab image. The labels are in French when the game is French, and in English otherwise.
 
 #### ◆ Title screen
-
-**Setting:** none, always on.
 
 The title screen shows the Second Drop logo above the planet, and the mod version after the game version. When you open another menu page, the logo does not fade out; it disappears with the planet. The planet and the turning stars of the menus run at 0.3 times their speed; the camera flight of the solo and multiplayer menus keeps its speed.
 
 #### ◆ Weapon range for force fire
 
-**Setting:** none, always on.
-
 Holding the force-fire key shows how far the selected squads can hit.
 
 #### ◆ Large textures
-
-**Setting:** none, always on.
 
 Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
 
 #### ◆ Large interface font
 
-**Setting:** none, always on while the interface is scaled.
-
 A game font with an installed large image, 4 times the size of the game font, draws its letters from that image, so they stay sharp at a larger interface scale. The mod ships no large font images for now, so the game fonts show. F11 shows the game fonts for comparison. The menu fonts load at the game start, and the interface font at each mission start.
-
-#### ◆ Screenshots
-
-**Setting:** none, always on.
-
-F12 saves a screenshot in the `screenshots` folder.
-
----
 
 ## Audio
 
@@ -192,8 +160,6 @@ F12 saves a screenshot in the `screenshots` folder.
 The loading-screen music keeps playing during the mission.
 
 #### ◆ AI voice volume
-
-**Setting:** none, always on. The slider saves its value as `ai_voice_volume`.
 
 Adds a volume slider for the computer announcements.
 
