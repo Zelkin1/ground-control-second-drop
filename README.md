@@ -55,13 +55,16 @@ A setting applies at one of these times:
 
 #### ◆ Formation movement
 
-**Setting:** none, always on.
-
 Squads move in formation, steer around other units, and plan their routes around other squads. Faster squads overtake slower ones.
 
----
-
 ## Gameplay
+
+#### ◆ Reinforcement and healing at a called dropship
+
+**Setting:** `dropship_reinforce`, the same setting as the dropship call.
+
+You can call a dropship to land where you choose.
+It hels nearby squads and brings back lost units within a squad. **Command APCs no longer heal.**
 
 #### ◆ Reverse movement
 
@@ -87,45 +90,19 @@ Fast vehicles run over enemy infantry.
 
 **Setting:** `disablehitslow`
 
-Units under fire keep their speed.
+Units under fire are no longer slowed down.
 
-#### ◆ Dropship call
+#### ◆ Weapon range for force fire
 
-**Setting:** `dropship_reinforce`
+Holding the force-fire key shows the firing range of the selected squads.
 
-Once your dropships have dropped their units, you can call an empty dropship to land where you choose.
-
-#### ◆ Reinforcement and healing at a called dropship
-
-**Setting:** `dropship_reinforce`, the same setting as the dropship call.
-
-A called dropship brings back the lost members of nearby squads and heals nearby units. Command APCs no longer heal.
-
-#### ◆ Dropship faction fix
-
-Dropships that bring Order units show the Order model.
-
----
-
-## Display and controls
+## Display and interface
 
 #### ◆ Modern resolutions and interface scaling
 
 **Settings:** `resolution`, `ui_scale`, `menu_scale`. The modern sizes are always on.
 
 Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
-
-#### ◆ Middle-mouse camera control
-
-Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
-
-#### ◆ Camera on a group
-
-Press a group key twice to center the camera on that group and follow it.
-
-#### ◆ Click to deselect
-
-Left-click empty ground to deselect all squads.
 
 #### ◆ Slider values
 
@@ -139,17 +116,24 @@ The game options get a fourth tab, "second drop", with a scrolling list of the m
 
 The title screen shows the Second Drop logo above the planet, and the mod version after the game version. When you open another menu page, the logo does not fade out; it disappears with the planet. The planet and the turning stars of the menus run at 0.3 times their speed; the camera flight of the solo and multiplayer menus keeps its speed.
 
-#### ◆ Weapon range for force fire
+## Controls
 
-Holding the force-fire key shows how far the selected squads can hit.
+#### ◆ Middle-mouse camera control
+
+Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
+
+#### ◆ Camera on a group
+
+Press a group key twice to center the camera on that group and follow it.
+
+#### ◆ Click to deselect
+
+Left-click empty ground to deselect all squads.
+
 
 #### ◆ Large textures
 
 Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
-
-#### ◆ Large interface font
-
-A game font with an installed large image, 4 times the size of the game font, draws its letters from that image, so they stay sharp at a larger interface scale. The mod ships no large font images for now, so the game fonts show. F11 shows the game fonts for comparison. The menu fonts load at the game start, and the interface font at each mission start.
 
 ## Audio
 
