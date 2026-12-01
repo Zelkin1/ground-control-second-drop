@@ -76,8 +76,7 @@ Holding the force-fire key shows the firing range of the selected squads.
 
 #### ◆ Modern resolutions and interface scaling
 
-**Settings:** `resolution`, `ui_scale`, `menu_scale`. The modern sizes are always on.
-
+**Settings:** `resolution`, `ui_scale`, `menu_scale`.
 Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
 
 #### ◆ Slider values
