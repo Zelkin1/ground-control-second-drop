@@ -39,7 +39,7 @@ Squads move in formation, steer around other units, and plan their routes around
 
 **Setting:** `dropship_reinforce`, the same setting as the dropship call.
 
-You can call a dropship to land where you choose to heal nearby squads and bring back lost members. **Command APCs no longer heal.**
+You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.**
 
 #### ◆ Reverse movement
 
