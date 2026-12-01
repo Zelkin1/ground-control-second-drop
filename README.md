@@ -27,22 +27,6 @@ The mod loads when the game starts. It writes a log to `gcsd.log` in the game fo
 | **Hold middle mouse button** | Turn and tilt the camera. |
 | **Double press a group key** | Center the camera on a squad of that group. |
 
-## Features and configuration
-
-| Setting | Default | On the tab | Applies |
-|---|---|---|---|
-| `smoothroute`, `smoothdriving`, `orca`, `squadscoordination`, `fullsearch`, `setupthreads`, `squadboarding` | `true` | check boxes under MOVEMENT | next mission |
-| `ignorebehind` | `true` | check box under MOVEMENT | next mission |
-| `crush`, `disablehitslow` | `true` | check boxes under MOVEMENT | next game start |
-| `reverse_key` | `alt` | Alt, Ctrl or Shift | next game start |
-| `neuralpathing` | `false` | check box (not in the game yet) | next game start |
-| `music_loop` | `false` | check box under SOUND | next game start |
-| `music_loop_pause` | 10 | slider, 0 to 60 s | next game start |
-| `dropship_reinforce` | `true` | check box under DROPSHIPS | next game start |
-| `ui_scale`, `menu_scale` | 1.5, 2.25 | sliders on the General tab | immediate |
-| `ai_voice_volume` | 0.9 | slider on the General tab | immediate |
-| `resolution` | `off` | written by the Video tab | immediate |
-
 ## Pathfinding
 
 #### ◆ Formation movement
