@@ -47,15 +47,15 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 - Press a group key twice to center the camera on that group and follow it.
 - Left-click empty ground to deselect all squads.
 
-#### ◆ Large textures
-
-- Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
-- Only the loader is implemented, no re-texturing work has been done for now.
-
 ## Audio
 
 - Music no longer fades early in the missions, and is played on repeat with customizable frequency.
 - Adds a volume slider for the computer announcements.
+
+## Textures modding
+
+- Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
+- Only the loader is implemented, no re-texturing work has been done for now.
 
 ## Building from source
 
