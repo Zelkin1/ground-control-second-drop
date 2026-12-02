@@ -54,7 +54,7 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 
 ## Textures modding
 
-- Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
+- Put high resolution textures in the `data/textures` folder. F11 switches between original and modded textures.
 - Only the loader is implemented, no re-texturing work has been done for now.
 
 ## Building from source
