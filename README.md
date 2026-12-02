@@ -7,14 +7,8 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 ## Installation
 
 1. Download the latest release ZIP from this repository’s Releases page.
-2. Extract the ZIP into your game folder, next to `gc.exe`. It holds:
-   - `wsock32.dll`
-   - `gcsd_core.dll`
-   - `data/dialogs/OPTIONS_MOD.TXT`, `OPTIONS_MOD_OND.TXT` and `OPTIONS_MOD_PX.TXT`, the "second drop" tab of the game options
-   - `data/textures/gfx/gcsd_second_drop_logo.tga`, the logo of the title screen
+2. Extract the ZIP into your game folder, next to `gc.exe`.
 3. Start the game.
-
-The mod loads when the game starts. It writes a log to `gcsd.log` in the game folder. You change its settings in the game options, and the mod saves them in `gcsd_settings.ini` in the game folder. The mod does not read the `gcmod.ini` of older versions. You can delete it with the other files of older versions: `gcmod_core.dll`, `gcmod.log` and `data/textures/gfx/gcmod_second_drop_logo.tga`.
 
 ## In-game shortcuts
 
@@ -29,62 +23,38 @@ The mod loads when the game starts. It writes a log to `gcsd.log` in the game fo
 
 ## Pathfinding
 
-#### ◆ Formation movement
-
-Squads move in formation, steer around other units, and plan their routes around other squads. Faster squads overtake slower ones.
+◆ Squads move in formation, steer around other units, and plan their routes around other squads. Faster squads overtake slower ones.
 
 ## Gameplay
 
-#### ◆ Reinforcement and healing at a called dropship
-
-You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.** (**Setting:** `dropship_reinforce`)
-
-#### ◆ Reverse movement
-
-Hold Alt while giving a move order to make vehicles drive backward. `reverse_key` changes the key.
-
-#### ◆ Infantry behavior
-
-When one infantry unit boards an APC, its whole squad boards.
-Infantry leaves an APC toward its move or attack target.
-
-Fast vehicles run over enemy infantry.
-
-#### ◆ No hit slowdown
-
-Units under fire are no longer slowed down.
-
-#### ◆ Weapon range for force fire
-
-Holding the force-fire key shows the firing range of the selected squads.
+◆ You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.** (**Setting:** `dropship_reinforce`)
+◆ Hold Alt while giving a move order to make vehicles drive backward. `reverse_key` changes the key.
+◆ When one infantry unit boards an APC, its whole squad boards.
+◆ Infantry leaves an APC toward its move or attack target.
+◆ Fast vehicles run over enemy infantry.
+◆ Units under fire are no longer slowed down.
+◆ Holding the force-fire key shows the firing range of the selected squads.
 
 ## Display and interface
 
-#### ◆ Modern resolutions and interface scaling
-
-Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
-
-#### ◆ Mod options tab (Still work-in-progress)
-
-The game options get a fourth tab, "second drop", with a list of the mod settings.
+◆ Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
+◆ The game options get a fourth tab, "second drop", with a list of the mod settings (work-in-progress).
 
 ## Controls
 
-Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
-
-Press a group key twice to center the camera on that group and follow it.
-
-Left-click empty ground to deselect all squads.
+◆ Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
+◆ Press a group key twice to center the camera on that group and follow it.
+◆ Left-click empty ground to deselect all squads.
 
 #### ◆ Large textures
 
-Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
+◆ Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
+◆ Only the loader is implemented, no re-texturing work has been done for now.
 
 ## Audio
 
-The loading-screen music keeps playing during the mission.
-
-Adds a volume slider for the computer announcements.
+◆ The loading-screen music keeps playing during the mission.
+◆ Adds a volume slider for the computer announcements.
 
 ## Building from source
 
