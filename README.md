@@ -24,6 +24,7 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 ## Pathfinding
 
 ◆ Squads move in formation, steer around other units, and plan their routes around other squads. 
+
 ◆ This results in much smoother and organic units pathfinding, that removes the need for micromanaging to avoid deadlocks in the base game.
 
 ## Gameplay
