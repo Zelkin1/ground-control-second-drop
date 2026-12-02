@@ -23,19 +23,18 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 
 ## Pathfinding
 
-◆ Squads move in formation, steer around other units, and plan their routes around other squads. 
-
-◆ This results in much smoother and organic units pathfinding, that removes the need for micromanaging to avoid deadlocks in the base game.
+- Squads move in formation, steer around other units, and plan their routes around other squads. 
+- This results in much smoother and organic units pathfinding, that removes the need for micromanaging to avoid deadlocks in the base game.
 
 ## Gameplay
 
-◆ You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.** (**Setting:** `dropship_reinforce`)
-◆ Hold Alt while giving a move order to make vehicles drive backward. `reverse_key` changes the key.
-◆ When one infantry unit boards an APC, its whole squad boards.
-◆ Infantry leaves an APC toward its move or attack target.
-◆ Fast vehicles run over enemy infantry.
-◆ Units under fire are no longer slowed down.
-◆ Holding the force-fire key shows the firing range of the selected squads.
+- You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.** (**Setting:** `dropship_reinforce`)
+- Hold Alt while giving a move order to make vehicles drive backward. `reverse_key` changes the key.
+- When one infantry unit boards an APC, its whole squad boards.
+- Infantry leaves an APC toward its move or attack target.
+- Fast vehicles run over enemy infantry.
+- Units under fire are no longer slowed down.
+- Holding the force-fire key shows the firing range of the selected squads.
 
 ## Display and interface
 
