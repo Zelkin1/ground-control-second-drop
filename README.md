@@ -54,7 +54,7 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 
 ## Audio
 
-- The loading-screen music keeps playing during the mission.
+- Music no longer fades early in the missions, and is played on repeat with customizable frequency.
 - Adds a volume slider for the computer announcements.
 
 ## Building from source
