@@ -38,24 +38,24 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 
 ## Display and interface
 
-◆ Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
-◆ The game options get a fourth tab, "second drop", with a list of the mod settings (work-in-progress).
+- Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
+- The game options get a fourth tab, "second drop", with a list of the mod settings (work-in-progress).
 
 ## Controls
 
-◆ Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
-◆ Press a group key twice to center the camera on that group and follow it.
-◆ Left-click empty ground to deselect all squads.
+- Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
+- Press a group key twice to center the camera on that group and follow it.
+- Left-click empty ground to deselect all squads.
 
 #### ◆ Large textures
 
-◆ Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
-◆ Only the loader is implemented, no re-texturing work has been done for now.
+- Sharper replacement textures in the `data/textures` folder replace the game's textures. F11 switches between the original and the replacement textures.
+- Only the loader is implemented, no re-texturing work has been done for now.
 
 ## Audio
 
-◆ The loading-screen music keeps playing during the mission.
-◆ Adds a volume slider for the computer announcements.
+- The loading-screen music keeps playing during the mission.
+- Adds a volume slider for the computer announcements.
 
 ## Building from source
 
