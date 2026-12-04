@@ -20,6 +20,7 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 | **Alt + move order** | Make vehicles drive backward. |
 | **Hold middle mouse button** | Turn and tilt the camera. |
 | **Double press a group key** | Center the camera on a squad of that group. |
+| **R** | The selected squads retreat to the nearest dropship for reinforcements |
 
 ## Pathfinding
 
