@@ -25,35 +25,34 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 
 - Squads move in formation, steer around other units, and plan their routes around other squads. 
 - This results in much smoother and organic units pathfinding, that removes the need for micromanaging to avoid deadlocks in the base game.
-- An infantry squad that you order into an APC walks to it in formation. (**Setting:** `formationboarding`)
 
 ## Gameplay
 
-- You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.** (**Setting:** `dropship_reinforce`)
-- While the fog of war is on, a called dropship lands only on ground that your units have explored. (**Setting:** `dropship_call_explored`)
-- Hold Alt while giving a move order to make vehicles drive backward. `reverse_key` changes the key.
+- You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.**
+- While the fog of war is on, a called dropship lands only on ground that your units have explored.
+- Hold Alt while giving a move order to make vehicles drive backward.
 - When one infantry unit boards an APC, its whole squad boards.
 - Infantry leaves an APC toward its move or attack target.
 - Fast vehicles run over enemy infantry.
 - Units under fire are no longer slowed down.
 - Holding the force-fire key shows the firing range of the selected squads.
-- Fog of war: ground that your units have not explored yet is drawn darker, and enemy units on it are hidden. It can also be black, and explored ground that no unit sees can be darker. (**Settings:** `fog_of_war`, `fog_of_war_gray`, `fog_of_war_gray_only`, `fog_of_war_fade`)
+- Fog of war: ground that your units have not explored yet is drawn darker, and enemy units on it are hidden. It can also be black, and explored ground that no unit sees can be darker.
 
 ## Display and interface
 
 - Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
-- Borderless full screen at the desktop size. (**Setting:** `borderless`)
+- Borderless full screen at the desktop size.
 - The game options get a fourth tab, "second drop", with a list of the mod settings (work-in-progress).
-- Grass covers the ground near the camera. It sways in the wind, with gusts that sweep across it, and vehicles flatten it as they drive over it. (**Settings:** `grass` and the GRASS sliders)
-- The large leafy trees and the mangroves have new detailed models that move in the wind. (**Settings:** `detailed_trees`, `tree_wind`, `tree_leaf_grass_color`)
-- Higher frame rate: the graphics card places the triangles, and the mod draws the ground with far fewer draw calls. (**Setting:** `terrain_renderer`)
+- Grass covers the ground near the camera. It sways in the wind, with gusts that sweep across it, and vehicles flatten it as they drive over it.
+- The large leafy trees and the mangroves have new detailed models that move in the wind.
+- Higher frame rate: the graphics card places the triangles, and the mod draws the ground with far fewer draw calls.
 - The "Terrain detail" slider goes up to 1500 m.
 - The heal beams are half as wide.
 
 ## Controls
 
 - Hold the middle mouse button to turn and tilt the camera. Mouse wheel up zooms in.
-- The camera zooms from 15 m to 130 m above the ground, in 3 steps of the mouse wheel. (**Setting:** `camera_zoom_range`)
+- The camera zooms from 15 m to 130 m above the ground, in 3 steps of the mouse wheel.
 - Press a group key twice to center the camera on that group and follow it, also while the group is inside an APC.
 - Left-click empty ground to deselect all squads.
 - The mouse wheel scrolls the menu lists.
