@@ -35,19 +35,20 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 - Infantry leaves an APC toward its move or attack target.
 - Fast vehicles run over enemy infantry.
 - Units under fire are no longer slowed down.
-- Holding the force-fire key shows the firing range of the selected squads.
-- Fog of war: ground that your units have not explored yet is drawn darker, and enemy units on it are hidden. It can also be black, and explored ground that no unit sees can be darker.
+- Holding the force-fire key shows the firing range of selected artillery squads.
+- Fog of war: ground that your units have not explored yet is drawn darker.
 
 ## Display and interface
 
-- Adds modern 16:9 resolutions and a larger interface for them, with a separate size for the menus.
+- Adds modern 16:9 resolutions with UI scaling.
 - Borderless full screen at the desktop size.
-- The game options get a fourth tab, "second drop", with a list of the mod settings (work-in-progress).
-- Grass covers the ground near the camera. It sways in the wind, with gusts that sweep across it, and vehicles flatten it as they drive over it.
+- The mod settings are in a dedicated "second drop" tab.
+
+## Graphics
+- Grass now covers the ground. It sways in the wind, with gusts that sweep across it, and vehicles flatten it as they drive over it.
 - The large leafy trees and the mangroves have new detailed models that move in the wind.
 - Higher frame rate: the graphics card places the triangles, and the mod draws the ground with far fewer draw calls.
 - The "Terrain detail" slider goes up to 1500 m.
-- The heal beams are half as wide.
 
 ## Controls
 
