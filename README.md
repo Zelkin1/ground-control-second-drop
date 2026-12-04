@@ -1,8 +1,8 @@
 # Ground Control: Second Drop
 
-**Ground Control: Second Drop** is an unofficial remaster mod for **Ground Control Anthology v1.0.1.1**. For now, it focuses on gameplay.
+**Ground Control: Second Drop** is an unofficial remaster mod for **Ground Control Anthology v1.0.1.1**.
 
-The mod adds formation movement, backward moves, dropship calls, new camera controls, modern resolutions and more.
+The mod adds formation movement, backward moves, dropship calls, new camera controls, modern resolutions, improved graphics, and more.
 
 ## Installation
 
