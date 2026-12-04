@@ -13,15 +13,15 @@ These features have no switch and are always on: the group order, click to desel
 | `--orca` | true | Moving units steer around the units near them (ORCA, optimal reciprocal collision avoidance), and a stopped unit steps aside for the moving units of its squad. A unit does not steer around a neighbor that its way clearly passes, and the units of one infantry squad do not steer around each other. | avoidance.c |
 | `--squadscoordination` | true | It acts only in the coord mode. Moving squads predict the paths of the other moving squads. A squad re-routes around another squad, passes a slower squad on the side, or slows down early, so that it does not have to wait. A squad whose front is still behind the rear of a squad on the same way follows that squad, also off its lane. This part acts only with `--smoothroute` on. Only squads of one side coordinate with each other: the player with its allies, or the computer. An APC does not steer around the units of its team that drive to board it. | moving_ahead.c, coordination.c, sim.h, avoidance.c |
 | `--ignorebehind` | true | With `--squadscoordination`, a squad does not re-route around the parking positions of a squad that is behind it. That squad cannot get past it to park ahead of it in time. | moving_ahead.c |
-
 ## Infantry
 
 `--crush` acts only in the mod.
 
 | Switch | Default | What it does | Code |
 |---|---|---|---|
-| `--crush` | true | A fast vehicle kills the enemy infantry that it drives over. | crush.c |
+| `--crush` | true | A fast vehicle kills the enemy infantry that it drives over. Tanks and hovercraft do not steer around enemy infantry, their routes do not go around parked enemy infantry, and they can park on top of it. Enemy infantry still steers around them, and does all of the avoidance itself. | crush.c, avoidance.c, stamping.c, sim.h |
 | `--squadboarding` | false (mod: true) | When one member of a squad boards an APC, the other members that drive to it board at once. The simulator has a `boarding` scenario for it. | squad_boarding.c, boarding.c |
+| `--formationboarding` | false (mod: true) | It acts only in the form and coord modes. A squad that gets an order to board an APC drives to it in formation, on a formation route that does not go around that APC. A member boards when it comes within 2 APC radii of the APC center. When the formation anchor reaches the APC, or when the APC leaves the route end, the members that are still outside chase the APC as in the original game. In the simulator `boarding` scenario, both marine squads get this order at the start. | bridge.c, stamping.c, boarding.c, squad.c, movement.c, scenarios.c |
 
 ## Called dropships
 

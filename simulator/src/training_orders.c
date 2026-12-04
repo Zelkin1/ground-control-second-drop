@@ -1,8 +1,8 @@
-// Training orders (`--training SEED`): random runs for the training of the neural pathing.
-// Each seed loads a random map and places squads around a random meeting point, in one of
-// three run kinds: squads whose ways cross near the point, squads that follow each other on a
-// long route, or a row of squads that advance side by side. Every ordered squad passes checks
-// that make its parking positions reachable within a bounded route length.
+// Training orders (`--training SEED`) set up random runs for the training of the neural
+// pathing. Each seed loads a random map and places squads around a random meeting point, in one
+// of three run kinds: squads with ways that cross near the point, squads that follow each other
+// on a long route, or a row of squads that advance side by side. Every ordered squad passes
+// checks that make its parking positions reachable within a bounded route length.
 
 #include "sim.h"
 #include "simulator.h"

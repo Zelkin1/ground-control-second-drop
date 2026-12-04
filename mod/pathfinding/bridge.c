@@ -1,4 +1,4 @@
-// Connects the game to the formation movement code of this folder (sim.h). The
+// The bridge connects the game to the formation movement code of this folder (sim.h). The
 // game hooks call the `note_*` functions, and the bridge copies the game squads and their
 // ground units into `squads` and `units`. Once per game frame, `begin_frame()` starts and
 // updates the formations; `tick_formation_mover()` then moves each formation member in place
@@ -34,6 +34,7 @@
 #define MOVER_ACCELERATION 0x48
 #define MOVER_TARGET 0x50                // entity the mover chases, or NULL
 #define MOVER_STOPPED 0x54
+#define MOVER_BOARDING 0x5c
 #define MOVER_FACING_X 0x60
 #define MOVER_FACING_Y 0x64
 #define MOVER_AVOID_COUNTER 0x98         // ticks left of the current base game avoidance (int)
@@ -43,13 +44,16 @@
 #define MOVER_TURN_SLOT 3
 
 // Offsets in the game squad object, and values of its state field.
+#define SQUAD_IS_COMPUTER_CONTROLLED 0x19
 #define SQUAD_PARKING_LIST 0x28          // list of final parking positions, one per member
 #define SQUAD_STATE 0x30
 #define SQUAD_FORMATION_TYPE 0x91
 #define SQUAD_FACING_X 0x94
 #define SQUAD_FACING_Y 0x98
 #define GAME_SQUAD_MOVING 1
+#define GAME_SQUAD_BOARDING 10
 #define GAME_SQUAD_SEARCHING 13          // the squad searches its route
+#define BOARDING_RADII 2.0f
 
 // Offsets in the game linked lists of points: the list holds a pointer to its first node, and
 // each node holds a point and a pointer to the next node.
@@ -65,7 +69,6 @@
 #define APPLY_PENDING_VELOCITY_ADDRESS 0x50ee80   // replaces the mover velocity by the pending one
 #define HOVER_MOVER_TICK_ADDRESS 0x513f50         // tick in the hover mover vtable (0x61353c)
 #define HOVER_MOVER_TICK_STOLEN_BYTES 6           // sub esp,8; push esi; mov esi,ecx
-#define AI_SQUAD_VTABLE 0x613304                  // vtable of computer squads
 #define STOP_MOVER_ADDRESS 0x50e690               // stops a mover at a given point
 
 // Values of `Unit::team`.
@@ -94,6 +97,7 @@ typedef struct {
     bool has_logged_repeat;      // the current repeated order was already logged
     bool is_reverse_pending;     // the next formation drives in reverse
     bool is_refilled;            // a member joined the squad after the last formation set-up
+    bool is_boarding;
 } SquadSlot;
 
 // State shared with the formation code, declared in sim.h.
@@ -266,6 +270,7 @@ static void cancel_route_search(int slot_index) {
 static void free_squad_slot(int slot_index) {
     squad_slots[slot_index].squad_object = NULL;
     squad_slots[slot_index].is_forming = false;
+    squad_slots[slot_index].is_boarding = false;
     squad_slots[slot_index].has_new_route = false;
     squads[slot_index].state = SQUAD_IDLE;
     squads[slot_index].unit_count = 0;
@@ -319,9 +324,12 @@ static int list_laid_out_entities(void) {
 }
 
 
+// STALE: now reads the computer control byte, not the vtable
 // `is_computer_squad` tells computer squads from player squads by their vtable.
 static bool is_computer_squad(const void *squad_object) {
-    return read_pointer(squad_object, 0) == (void *)AI_SQUAD_VTABLE;
+    // WHY: the script action PlayerControl gives a computer squad to a player and keeps its
+    // `AiSquad` vtable; `AiSquad::TakeControl` (0x503b40) only clears this byte.
+    return read_byte(squad_object, SQUAD_IS_COMPUTER_CONTROLLED) != 0;
 }
 
 
@@ -416,6 +424,7 @@ static void stop_forming(int slot_index, int game_state) {
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++)
         units[unit_index].is_reversing = false;
     squad_slots[slot_index].is_forming = false;
+    squad_slots[slot_index].is_boarding = false;
     squad->state = SQUAD_IDLE;
     squad->set_up_phase = SET_UP_NONE;
     cancel_route_search(slot_index);
@@ -432,6 +441,52 @@ static int find_target_unit_index(const void *mover) {
         return NO_TARGET_UNIT;
     int unit_index = find_unit_index(target);
     return unit_index >= 0 ? unit_index : NO_TARGET_UNIT;
+}
+
+
+static void *find_boarded_carrier(const Squad *squad) {
+    void *carrier = NULL;
+    int end_index = squad->first_unit_index + squad->unit_count;
+    for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
+        const void *mover = read_pointer(unit_entities[unit_index], ENTITY_MOVER);
+        void *target = read_pointer(mover, MOVER_TARGET);
+        bool is_boarding = read_byte(mover, MOVER_BOARDING) != 0;
+        bool is_other_carrier = carrier && target != carrier;
+        if (!target || !is_boarding || is_other_carrier)
+            return NULL;
+        carrier = target;
+    }
+    return carrier;
+}
+
+
+static V2 read_entity_position(const void *entity) {
+    return v2(read_float(entity, ENTITY_X), read_float(entity, ENTITY_Y));
+}
+
+
+static bool has_carrier_left(const Squad *squad) {
+    const void *carrier = find_boarded_carrier(squad);
+    if (!carrier)
+        return false;
+    float boarding_distance = BOARDING_RADII * read_float(carrier, ENTITY_RADIUS);
+    V2 offset = sub(read_entity_position(carrier), squad->destination);
+    return length_squared(offset) > boarding_distance * boarding_distance;
+}
+
+
+static const char *find_chase_reason(const SquadSlot *slot, const Squad *squad) {
+    bool is_driving = squad->state == SQUAD_MOVING && squad->set_up_phase == SET_UP_NONE;
+    if (!slot->is_forming || !slot->is_boarding || !is_driving)
+        return NULL;
+    // WHY: two squads that board one carrier lay out their final parking positions around the
+    // same point; members that drove into those positions would block each other.
+    float end_distance = squad->route_length - ROUTE_END_EPSILON_METERS;
+    if (squad->anchor_distance >= end_distance)
+        return "reached the carrier";
+    if (has_carrier_left(squad))
+        return "carrier left the route end";
+    return NULL;
 }
 
 
@@ -472,10 +527,17 @@ static void read_game_state(void) {
             squad->unit_type = units[squad->first_unit_index].unit_type;
         squad->formation_type = read_byte(slot->squad_object, SQUAD_FORMATION_TYPE);
         int game_state = read_int(slot->squad_object, SQUAD_STATE);
-        bool is_moved_by_game = game_state == GAME_SQUAD_MOVING;
+        int order_state = slot->is_boarding ? GAME_SQUAD_BOARDING : GAME_SQUAD_MOVING;
+        bool is_moved_by_game = game_state == order_state;
         is_moved_by_game = is_moved_by_game || game_state == GAME_SQUAD_SEARCHING;
         bool has_members = squad->unit_count > 0;
-        if (slot->is_forming && !(is_mod_on && is_moved_by_game && has_members)) {
+        const char *chase_reason = find_chase_reason(slot, squad);
+        if (chase_reason)
+            write_log("t %.1f boarding: squad %d %s, the game drives its %d units outside the "
+                      "carrier to it", last_clock_seconds, slot_index, chase_reason,
+                      squad->unit_count);
+        bool is_kept = is_mod_on && is_moved_by_game && has_members && !chase_reason;
+        if (slot->is_forming && !is_kept) {
             stop_forming(slot_index, game_state);
             is_newly_parked[slot_index] = has_members;
         }
@@ -551,18 +613,33 @@ static const char *get_order_source(const void *squad_object) {
 }
 
 
+// WHY: `Squad::MoveDirect` (0x505200) skips the formation setter when it gets a target entity,
+// so the game parking list still holds the positions of the previous order.
+static int lay_out_boarding_positions(const Squad *squad, V2 row_center, V2 facing,
+                                      float *parking_positions) {
+    const UnitType *unit_type = units[squad->first_unit_index].unit_type;
+    bool is_laid_out = gc_lay_out_formation(row_center.x, row_center.y, facing.x, facing.y,
+                                            squad->unit_count, unit_type->radius,
+                                            unit_type->terrain_class, squad->formation_type,
+                                            parking_positions);
+    return is_laid_out ? squad->unit_count : 0;
+}
+
+
 // `find_game_movement_reason` returns why the game, not the formation code, should move a squad
 // after a new order, or NULL when the formation code can move it. The text goes to the log.
-static const char *find_game_movement_reason(int slot_index, int parking_count) {
+static const char *find_game_movement_reason(int slot_index, int parking_count,
+                                             bool is_boarding) {
     const Squad *squad = &squads[slot_index];
     int game_state = read_int(squad_slots[slot_index].squad_object, SQUAD_STATE);
+    int order_state = is_boarding ? GAME_SQUAD_BOARDING : GAME_SQUAD_MOVING;
     if (!is_mod_on)
         return "mod off";
-    if (game_state != GAME_SQUAD_MOVING)
+    if (game_state != order_state)
         return "squad not moving";
     if (squad->unit_count == 0)
         return "no ground members";
-    if (is_any_member_chasing(squad))
+    if (!is_boarding && is_any_member_chasing(squad))
         return "target entity (attack or APC boarding)";
     if (parking_count != squad->unit_count || new_route_counts[slot_index] == 0)
         return "final parking positions do not match the members";
@@ -810,11 +887,21 @@ static void start_formation(int slot_index) {
 
     // The game keeps moving the squad when the formation code cannot take it over.
     float parking_positions[2 * MAX_MEMBERS];
-    int parking_count = read_parking_positions(slot->squad_object, parking_positions,
+    V2 facing = v2(read_float(slot->squad_object, SQUAD_FACING_X),
+                   read_float(slot->squad_object, SQUAD_FACING_Y));
+    const void *carrier = is_formation_boarding_on ? find_boarded_carrier(squad) : NULL;
+    bool is_boarding = carrier != NULL;
+    int parking_count = 0;
+    if (is_boarding)
+        parking_count = lay_out_boarding_positions(squad, read_entity_position(carrier), facing,
+                                                   parking_positions);
+    else
+        parking_count = read_parking_positions(slot->squad_object, parking_positions,
                                                MAX_MEMBERS);
 
     const char *source = get_order_source(slot->squad_object);
-    const char *game_movement_reason = find_game_movement_reason(slot_index, parking_count);
+    const char *game_movement_reason = find_game_movement_reason(slot_index, parking_count,
+                                                                 is_boarding);
     if (game_movement_reason) {
         cancel_pending_route_search(slot_index);
         int game_state = read_int(slot->squad_object, SQUAD_STATE);
@@ -835,8 +922,11 @@ static void start_formation(int slot_index) {
     squad->is_move_ahead_reroute = false;
     squad->yield_speed_cap = NO_LIMIT;
     squad->yield_to_index = NO_SQUAD;
-    squad->facing = v2(read_float(slot->squad_object, SQUAD_FACING_X),
-                       read_float(slot->squad_object, SQUAD_FACING_Y));
+    squad->facing = facing;
+    slot->is_boarding = is_boarding;
+    if (is_boarding)
+        write_log("t %.1f order: squad %d (%s) boards a carrier in formation", last_clock_seconds,
+                  slot_index, source);
 
     // With `--smoothroute` on, a route around parked squads to the game destination replaces
     // the game route. Its search spreads over frames, and the set-up follows when it ends.
@@ -860,7 +950,12 @@ void start_route_search(Squad *squad) {
     note_reroute_anchor(squad);
     int slot_index = squad->squad_index;
     float parking_positions[2 * MAX_MEMBERS];
-    int parking_count = read_parking_positions(squad_slots[slot_index].squad_object,
+    int parking_count = 0;
+    if (squad_slots[slot_index].is_boarding)
+        parking_count = lay_out_boarding_positions(squad, squad->destination, squad->facing,
+                                                   parking_positions);
+    else
+        parking_count = read_parking_positions(squad_slots[slot_index].squad_object,
                                                parking_positions, MAX_MEMBERS);
     if (parking_count != squad->unit_count)
         return;
@@ -1103,6 +1198,23 @@ static void cancel_teleport(Unit *unit, void *entity) {
 }
 
 
+// WHY: the same test as the game mover update (0x50f5df to 0x50f652), which the formation
+// members skip.
+static bool board_carrier_if_close(const void *mover, void *entity) {
+    void *carrier = read_pointer(mover, MOVER_TARGET);
+    void *session = find_server_session();
+    bool is_active = read_byte(entity, ENTITY_ACTIVE) != 0;
+    if (!carrier || !session || !is_active || read_byte(carrier, ENTITY_ALIVE) == 0)
+        return false;
+    float boarding_distance = BOARDING_RADII * read_float(carrier, ENTITY_RADIUS);
+    V2 offset = sub(read_entity_position(carrier), read_entity_position(entity));
+    if (length_squared(offset) >= boarding_distance * boarding_distance)
+        return false;
+    board_member(entity, carrier, session);
+    return true;
+}
+
+
 // `tick_formation_mover` runs in place of the game mover tick. It moves the mover and returns
 // true when its entity is in a formation; otherwise it returns false, and the game tick runs.
 bool tick_formation_mover(void *mover) {
@@ -1114,8 +1226,16 @@ bool tick_formation_mover(void *mover) {
     if (unit_index < 0)
         return false;
     cancel_teleport(&units[unit_index], entity);
-    if (!squad_slots[units[unit_index].squad_index].is_forming)
+    const SquadSlot *slot = &squad_slots[units[unit_index].squad_index];
+    if (!slot->is_forming)
         return false;
+    // WHY: the game entity update (0x4fa1b0) skips the mover tick of carried units; a game tick
+    // in this frame would board the unit a second time.
+    if (slot->is_boarding && board_carrier_if_close(mover, entity)) {
+        write_log("t %.1f boarding: a unit of squad %d boarded in formation", last_clock_seconds,
+                  units[unit_index].squad_index);
+        return true;
+    }
 
     // A squad that waits for its first route stands still, but its movers are not marked as
     // stopped. Otherwise, the game would end the move and idle the squad, and the computer

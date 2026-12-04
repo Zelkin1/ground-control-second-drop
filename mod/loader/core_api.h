@@ -1,7 +1,8 @@
-// The interface between the loader (wsock32.dll) and the core (gcsd_core.dll). The loader
-// stays loaded while the game runs, and mod/loader/reload.c loads the core again whenever its
-// file changes. The loader passes a `CoreHost` to the core's `start_core` export and gets back a
-// `CoreApi`, which its game hooks call.
+// This header defines the interface between the loader (wsock32.dll) and the core
+// (gcsd_core.dll). The loader stays loaded while the game runs, and mod/loader/reload.c loads
+// the core again whenever its file changes. The loader passes a `CoreHost` to the core's
+// `start_core` export and gets back a `CoreApi`. The loader's game hooks then call the
+// functions in this `CoreApi`.
 //
 // A running loader can be older than the core it loads, since only the core can be replaced
 // while the game runs. A field added in the middle of `CoreApi` would make an older loader call

@@ -1,7 +1,7 @@
-// Collision avoidance between units with ORCA (optimal reciprocal collision avoidance, van den
-// Berg et al. 2011), following the RVO2 library. Each nearby unit adds a half-plane of permitted
-// velocities, and a small linear program picks the permitted velocity nearest to the preferred
-// one.
+// This file steers units clear of each other with ORCA (optimal reciprocal collision avoidance,
+// van den Berg et al. 2011), following the RVO2 library. Each nearby unit adds a half-plane of
+// permitted velocities, and a small linear program picks the permitted velocity nearest to the
+// preferred one.
 
 #include "sim.h"
 #include "formation.h"
@@ -370,7 +370,8 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
             continue;
 
         // Stopped and reorienting units count as still, and this unit does all the avoiding
-        // for them; with moving units, each side does half. Only `ORCA_AVOID_ALL` avoids still
+        // for them and for a vehicle that can run it over; with other moving units, each side
+        // does half. Only `ORCA_AVOID_ALL` avoids still
         // units and other squads.
         bool is_still = other->is_stopped || other->is_reorienting;
         bool is_wrong_squad = avoided_units == ORCA_AVOID_MOVING_MEMBERS && !is_same_squad;
@@ -394,8 +395,10 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
         if (is_safe)
             continue;
 
-        // The ORCA line itself comes from the current velocities.
-        float effort = is_still ? FULL_EFFORT : SHARED_EFFORT;
+        // The ORCA line itself comes from the current velocities. With `--crush`, a vehicle
+        // that can run this unit over adds no ORCA line for it and would not take its half.
+        bool is_crusher = is_crush_on && can_crush(other, unit);
+        float effort = is_still || is_crusher ? FULL_EFFORT : SHARED_EFFORT;
         V2 v_rel = sub(unit->velocity, velocity);
         lines[count] = make_orca_line(relative_position, v_rel, r, effort, unit->velocity,
                                       horizon);

@@ -1,6 +1,6 @@
-// Map loading, and the terrain clearance tests of the pathfinding. A clearance field
-// holds, for each grid cell, the distance in cells to the nearest cell that blocks a terrain
-// class. With it, `is_circle_clear` accepts most circles after one lookup, without testing
+// This file loads maps and runs the terrain clearance tests of the pathfinding. A clearance
+// field holds, for each grid cell, the distance in cells to the nearest cell that blocks a
+// terrain class. With it, `is_circle_clear` accepts most circles after one lookup, without testing
 // every cell under the circle.
 #include <stdlib.h>
 #include <string.h>

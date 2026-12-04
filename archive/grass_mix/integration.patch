@@ -1,0 +1,339 @@
+diff --git a/mod/build.sh b/mod/build.sh
+index df741af..9aef8bd 100644
+--- a/mod/build.sh
++++ b/mod/build.sh
+@@ -63,6 +63,7 @@ CORE_SOURCES=(
+     mod/graphics/grass/grass_ground.c mod/graphics/grass/grass_draw.c
+     mod/graphics/grass/grass_shadows.c mod/graphics/grass/grass_cache.c
+     mod/graphics/grass/grass_trample.c mod/graphics/grass/grass_tuft.c
++    mod/graphics/grass/grass_mix.c
+     mod/graphics/grass/grass_wind.c mod/graphics/scene_view.c mod/graphics/hardware_transform.c
+     mod/graphics/clouds/clouds.c
+     mod/graphics/fog/fog_of_war.c mod/graphics/fog/fog_minimap.c
+diff --git a/mod/core/config.c b/mod/core/config.c
+index afb1177..ebe5435 100644
+--- a/mod/core/config.c
++++ b/mod/core/config.c
+@@ -313,6 +313,11 @@ static bool find_on_off_setting(const char *name, ModConfig *config, OnOffSettin
+             .flag = &config->is_grass_trample_on,
+             .is_logged = true,
+         },
++        {
++            .name = "grass_mix",
++            .flag = &config->is_grass_mix_on,
++            .is_logged = true,
++        },
+         {
+             .name = "grass_soft_edges",
+             .flag = &config->is_grass_soft_edges_on,
+diff --git a/mod/core/mod.h b/mod/core/mod.h
+index 2313823..52dee00 100644
+--- a/mod/core/mod.h
++++ b/mod/core/mod.h
+@@ -84,6 +84,7 @@ typedef struct {
+     int grass_brightness_percent;      // tuft brightness, as a share of the default brightness
+     int grass_wind_percent;            // wind strength on the tufts, as a share of the default
+     bool is_grass_trample_on;          // vehicles and hovercraft bend the grass they drive over
++    bool is_grass_mix_on;
+     bool is_grass_soft_edges_on;       // tuft outlines blend into the scene instead of a hard cut
+     bool is_grass_trilinear_on;        // tuft texture filtered between mipmap levels
+     float grass_mip_bias;              // mipmap level bias of the tufts, under trilinear filtering
+@@ -254,6 +255,7 @@ void install_ground_click_hook(InstallHookFunction install_hook);
+ // cannot be loaded. The game frees all textures at a renderer reset, such as a mission load, and
+ // a texture kept from before would then be invalid.
+ void *load_game_texture(const char *file_name);
++void reload_game_texture(void *texture);
+ // `build_ground_ring` creates a dotted ring marker of `radius_meters` on the game heap. The ring
+ // is never freed; callers keep it and draw it again in later frames.
+ void *build_ground_ring(float radius_meters);
+diff --git a/mod/graphics/grass/grass.c b/mod/graphics/grass/grass.c
+index 335630b..120524e 100644
+--- a/mod/graphics/grass/grass.c
++++ b/mod/graphics/grass/grass.c
+@@ -67,6 +67,7 @@
+ #include "grass_draw.h"
+ #include "../../interface/ui/ui_scale.h"
+ #include "grass_ground.h"
++#include "grass_mix.h"
+ #include "grass_shadows.h"
+ #include "grass_cache.h"
+ #include "grass_trample.h"
+@@ -825,13 +826,16 @@ static bool draw_grass(const void *game_view, GrassDraw *draw) {
+     // The game frees all its textures at a mission load (0x429940), and a texture kept from
+     // before would be invalid. The texture is looked up by name in each frame instead; the
+     // loader returns the texture already loaded under that name (inferred, TODO: confirm).
+-    void *texture = load_game_texture(GRASS_TEXTURE_PATH);
++    bool is_blade_mix_on = grass_config->is_grass_mix_on && prepare_blade_mix_texture();
++    const char *texture_path = is_blade_mix_on ? BLADE_MIX_TEXTURE_PATH : GRASS_TEXTURE_PATH;
++    void *texture = load_game_texture(texture_path);
+     if (!texture)
+         return false;
+ 
+     GrassView view;
+     if (!read_grass_view(game_view, &view))
+         return false;
++    view.is_blade_mix_on = is_blade_mix_on;
+     // While the grass draws, the color table pointer (`[0x6ade00]`) can point at the gray-mode
+     // table (settings `+0x6c0`), which keeps the levels unchanged. The terrain draw uses the
+     // world table (`+0x5c0`), which multiplies the levels by about 3, up to 255. With the
+diff --git a/mod/graphics/grass/grass_ground.c b/mod/graphics/grass/grass_ground.c
+index 0917c89..53b44bf 100644
+--- a/mod/graphics/grass/grass_ground.c
++++ b/mod/graphics/grass/grass_ground.c
+@@ -139,12 +139,6 @@
+ #define GRASS_HUE_DEGREES 44.0f
+ #define HUE_SECTOR_DEGREES 60.0f              // hue span between a primary and a secondary color
+ 
+-typedef struct {
+-    int width;
+-    int height;
+-    uint8_t *pixels;
+-} GameImage;
+-
+ typedef GameImage *(*LoadImageFunction)(const char *path);
+ typedef void(THISCALL *FreeImagePixelsFunction)(GameImage *image);
+ typedef void (*GameDeleteFunction)(void *object);
+@@ -296,23 +290,25 @@ static GameImage *load_image(const char *path, int *pixel_bytes) {
+ }
+ 
+ 
++// STALE: renamed `free_game_image`, now in grass_ground.h.
+ // `free_image` frees the pixels and then the object of an image from `load_image`.
+-static void free_image(GameImage *image) {
++void free_game_image(GameImage *image) {
+     ((FreeImagePixelsFunction)FREE_IMAGE_PIXELS_ADDRESS)(image);
+     ((GameDeleteFunction)GAME_DELETE_ADDRESS)(image);
+ }
+ 
+ 
++// STALE: renamed `load_game_image`, now in grass_ground.h.
+ // `load_usable_image` loads the image at `path` like `load_image`, but returns NULL and logs the
+ // path when the image is missing or has no pixels.
+-static GameImage *load_usable_image(const char *path, int *pixel_bytes) {
++GameImage *load_game_image(const char *path, int *pixel_bytes) {
+     GameImage *image = load_image(path, pixel_bytes);
+     bool is_image_usable = image && image->pixels && image->width > 0 && image->height > 0;
+     if (is_image_usable)
+         return image;
+     write_log("grass: cannot read %s", path);
+     if (image)
+-        free_image(image);
++        free_game_image(image);
+     return NULL;
+ }
+ 
+@@ -323,7 +319,7 @@ static bool sample_texture(const char *texture_name, GroundSample *samples) {
+     char path[TILE_PATH_SIZE];
+     snprintf(path, sizeof path, "textures/%s.tga", texture_name);
+     int pixel_bytes;
+-    GameImage *image = load_usable_image(path, &pixel_bytes);
++    GameImage *image = load_game_image(path, &pixel_bytes);
+     if (!image)
+         return false;
+ 
+@@ -333,7 +329,7 @@ static bool sample_texture(const char *texture_name, GroundSample *samples) {
+             sample_tile_block(image, pixel_bytes, block_x, block_y, &samples[sample_index]);
+         }
+     }
+-    free_image(image);
++    free_game_image(image);
+     return true;
+ }
+ 
+@@ -420,7 +416,7 @@ static float find_bump_texture_level(void) {
+     if (!bump_texture_path[0])
+         return 1;
+     int pixel_bytes;
+-    GameImage *image = load_usable_image(bump_texture_path, &pixel_bytes);
++    GameImage *image = load_game_image(bump_texture_path, &pixel_bytes);
+     if (!image)
+         return 1;
+ 
+@@ -431,7 +427,7 @@ static float find_bump_texture_level(void) {
+         const uint8_t *pixel = &image->pixels[pixel_index * pixel_bytes];
+         level_sum += pixel[0] + pixel[1] + pixel[2];
+     }
+-    free_image(image);
++    free_game_image(image);
+     float level = (float)(level_sum / (COLOR_CHANNELS * MAX_COLOR_LEVEL * pixel_count));
+     write_log("grass: bump texture level %.3f (%s)", level, bump_texture_path);
+     return level;
+diff --git a/mod/graphics/grass/grass_ground.h b/mod/graphics/grass/grass_ground.h
+index a7ee023..3418b79 100644
+--- a/mod/graphics/grass/grass_ground.h
++++ b/mod/graphics/grass/grass_ground.h
+@@ -42,6 +42,15 @@ typedef struct {
+     bool is_bump_on;                 // bump mapping on (settings `+0x7dd`) with a bump texture
+ } GroundTables;
+ 
++typedef struct {
++    int width;
++    int height;
++    uint8_t *pixels;
++} GameImage;
++
++GameImage *load_game_image(const char *path, int *pixel_bytes);
++void free_game_image(GameImage *image);
++
+ // `clamp_unit` limits `value` to the range from 0 to 1.
+ static inline float clamp_unit(float value) {
+     if (value < 0)
+diff --git a/mod/graphics/grass/grass_tuft.c b/mod/graphics/grass/grass_tuft.c
+index 7e290b9..248c725 100644
+--- a/mod/graphics/grass/grass_tuft.c
++++ b/mod/graphics/grass/grass_tuft.c
+@@ -5,6 +5,7 @@
+ #include <d3d.h>
+ 
+ #include "fast_math.h"
++#include "grass_mix.h"
+ #include "grass_random.h"
+ #include "grass_tuft.h"
+ 
+@@ -35,6 +36,11 @@
+ #define GRASS_TEXTURE_RED 0.49f
+ #define GRASS_TEXTURE_GREEN 0.54f
+ #define GRASS_TEXTURE_BLUE 0.51f
++static const float PLAIN_TEXTURE_LEVELS[] = {
++    GRASS_TEXTURE_RED,
++    GRASS_TEXTURE_GREEN,
++    GRASS_TEXTURE_BLUE,
++};
+ // Light factor of a tuft inside a unit shadow. The game blends each shadow polygon over the
+ // ground at alpha 0.5: the shadow part draw (0x450550) sets the vertex alpha, and renderer slot
+ // 26 the blend. TODO: confirm the shadow texture color.
+@@ -173,10 +179,10 @@ static uint8_t make_tint_level(const GrassView *view, float ground_level, float
+ // `make_tuft_color` returns the opaque vertex color of a tuft: the ground color of `sample`, lit
+ // by `light` (red, green, blue) times `shade`.
+ static D3DCOLOR make_tuft_color(const GrassView *view, const GroundSample *sample,
+-                                const float light[3], float shade) {
+-    uint8_t red = make_tint_level(view, sample->red, light[0] * shade, GRASS_TEXTURE_RED);
+-    uint8_t green = make_tint_level(view, sample->green, light[1] * shade, GRASS_TEXTURE_GREEN);
+-    uint8_t blue = make_tint_level(view, sample->blue, light[2] * shade, GRASS_TEXTURE_BLUE);
++                                const float light[3], float shade, const float *texture_levels) {
++    uint8_t red = make_tint_level(view, sample->red, light[0] * shade, texture_levels[0]);
++    uint8_t green = make_tint_level(view, sample->green, light[1] * shade, texture_levels[1]);
++    uint8_t blue = make_tint_level(view, sample->blue, light[2] * shade, texture_levels[2]);
+     return RGBA_MAKE(red, green, blue, 0xff);
+ }
+ 
+@@ -264,6 +270,7 @@ static TuftTop find_tuft_top(const GrassView *view, const GroundTables *ground,
+ // and the track state `trampled` (NULL off tracks), and returns the vertex count, or 0 when a
+ // vertex lies outside the view. The quad across the screen is cut at the unit shadows `shadows`:
+ //
++// STALE: with `grass_mix` on, the v values lie inside the band of the tuft's blade type.
+ //         top left *-------*---* top right      texture v = `TEXTURE_TOP_V`
+ //                  |       |///|
+ //                  |  lit  |///| height         /// = inside a unit shadow
+@@ -291,6 +298,20 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
+     float left_u = is_mirrored ? 1 : 0;
+     float right_u = 1 - left_u;
+ 
++    // WHY: the blade mix texture stacks the blade images, each over 1 / `BLADE_TYPE_COUNT` of its
++    // height (grass_mix.c). The type follows the map position, not `random_state`, which keeps
++    // the random numbers of the tufts unchanged.
++    int blade_type = 0;
++    float v_scale = 1;
++    const float *texture_levels = PLAIN_TEXTURE_LEVELS;
++    if (view->is_blade_mix_on) {
++        blade_type = find_blade_type(root.x, root.y);
++        v_scale = 1.0f / BLADE_TYPE_COUNT;
++        texture_levels = read_blade_levels(blade_type);
++    }
++    float top_v = (blade_type + TEXTURE_TOP_V) * v_scale;
++    float bottom_v = (blade_type + TEXTURE_BOTTOM_V) * v_scale;
++
+     // Ground color of the tuft, with the color variety at its root.
+     GroundSample varied_sample;
+     vary_ground_color(sample, root.x, root.y, &varied_sample);
+@@ -305,8 +326,10 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
+     float sheen = fminf(view->wind.wind_strength, 1) * gust * sway_share;
+     float root_shade = ROOT_SHADE * (1 + ROOT_GUST_SHEEN * sheen);
+     float top_shade = TIP_SHADE * (1 + TIP_GUST_SHEEN * sheen + flat_sheen);
+-    D3DCOLOR root_color = make_tuft_color(view, sample, light, root_shade * brightness);
+-    D3DCOLOR top_color = make_tuft_color(view, sample, light, top_shade * brightness);
++    D3DCOLOR root_color =
++        make_tuft_color(view, sample, light, root_shade * brightness, texture_levels);
++    D3DCOLOR top_color =
++        make_tuft_color(view, sample, light, top_shade * brightness, texture_levels);
+     float shadow_brightness = UNIT_SHADOW_SHADE * brightness;
+     D3DCOLOR shadow_root_color = root_color;
+     D3DCOLOR shadow_top_color = top_color;
+@@ -341,8 +364,10 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
+     for (int span_index = 0; span_index < span_count; span_index++)
+         is_any_shaded = is_any_shaded || spans[span_index].is_shaded;
+     if (is_any_shaded) {
+-        shadow_root_color = make_tuft_color(view, sample, light, root_shade * shadow_brightness);
+-        shadow_top_color = make_tuft_color(view, sample, light, top_shade * shadow_brightness);
++        shadow_root_color = make_tuft_color(view, sample, light, root_shade * shadow_brightness,
++                                            texture_levels);
++        shadow_top_color = make_tuft_color(view, sample, light, top_shade * shadow_brightness,
++                                           texture_levels);
+     }
+ 
+     // Each piece is one quad, with the vertex order of `build_tuft_indices` (grass_draw.c), and
+@@ -362,13 +387,13 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
+         WorldPoint top_left = offset_point(top_root, left_offset, top_height, view);
+         WorldPoint top_right = offset_point(top_root, right_offset, top_height, view);
+         bool is_shown = build_world_vertex(view, bottom_left, span_root_color, span_left_u,
+-                                           TEXTURE_BOTTOM_V, &quad[0]);
++                                           bottom_v, &quad[0]);
+         is_shown = is_shown && build_world_vertex(view, bottom_right, span_root_color,
+-                                                  span_right_u, TEXTURE_BOTTOM_V, &quad[1]);
++                                                  span_right_u, bottom_v, &quad[1]);
+         is_shown = is_shown && build_world_vertex(view, top_left, span_top_color, span_left_u,
+-                                                  TEXTURE_TOP_V, &quad[2]);
++                                                  top_v, &quad[2]);
+         is_shown = is_shown && build_world_vertex(view, top_right, span_top_color, span_right_u,
+-                                                  TEXTURE_TOP_V, &quad[3]);
++                                                  top_v, &quad[3]);
+         if (!is_shown)
+             return 0;
+     }
+diff --git a/mod/graphics/grass/grass_view.h b/mod/graphics/grass/grass_view.h
+index f0da5ce..da5b371 100644
+--- a/mod/graphics/grass/grass_view.h
++++ b/mod/graphics/grass/grass_view.h
+@@ -22,6 +22,7 @@ typedef struct {
+     float bump_level;
+     GrassWind wind;
+     bool is_trample_on;                       // `grass_trample` setting
++    bool is_blade_mix_on;
+     float game_seconds;                       // game clock, for the track ages
+ } GrassView;
+ 
+diff --git a/mod/graphics/textures/texture_switch.c b/mod/graphics/textures/texture_switch.c
+index e41fd9f..8c0535f 100644
+--- a/mod/graphics/textures/texture_switch.c
++++ b/mod/graphics/textures/texture_switch.c
+@@ -229,6 +229,11 @@ static int reload_replaced_textures(void) {
+     return reloaded_count;
+ }
+ 
++void reload_game_texture(void *texture) {
++    reload_texture(texture);
++    *(void **)BOUND_TEXTURE_ADDRESS = NULL;
++}
++
+ 
+ // `note_texture_switch_frame` flips the mode when `TEXTURE_SWITCH_KEY` goes down, and logs the
+ // mode and the number of reloaded textures. Holding the key does not flip it again.
+diff --git a/mod/interface/menu/mod_options.c b/mod/interface/menu/mod_options.c
+index 0ab0d7e..7138ae8 100644
+--- a/mod/interface/menu/mod_options.c
++++ b/mod/interface/menu/mod_options.c
+@@ -383,6 +383,14 @@ static const ModOption OPTIONS[] = {
+         .apply_time = APPLY_AT_ACCEPT,
+         .default_value = "true",
+     },
++    {
++        .kind = OPTION_SWITCH,
++        .name = "grass_mix",
++        .english_label = "Mixed grass",
++        .french_label = "Herbes vari\xe9" "es",
++        .apply_time = APPLY_AT_ACCEPT,
++        .default_value = "true",
++    },
+     {
+         .kind = OPTION_SWITCH,
+         .name = "grass_soft_edges",

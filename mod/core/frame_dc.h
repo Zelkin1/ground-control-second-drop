@@ -1,8 +1,8 @@
 #ifndef FRAME_DC_H
 #define FRAME_DC_H
 
-// GDI access to the render buffer of the frame that the game is about to show, for drawing mod
-// text or reading the picture.
+// These functions give GDI access to the render buffer of the frame that the game is about to
+// show. Mod code draws text or reads the picture through them.
 
 #include <stdbool.h>
 #include <windows.h>

@@ -1,4 +1,4 @@
-// AI voice slider, which has no on/off setting. The game plays its computer voice announcements
+// The AI voice slider has no on/off setting. The game plays its computer voice announcements
 // ("squad 1 taking friendly fire", "enemy infantry destroyed") and the other voices (squad
 // replies, mission message voices) at the volume of its one voice slider. This file gives the
 // announcements their own volume, `ai_voice_volume` in gcsd_settings.ini (0 to 1, 0 mutes them),
@@ -39,9 +39,10 @@
 #define LOWERING_STATE_LOWERED 1
 #define LOWERING_STATE_RISING 2
 
+// STALE: now 0.6, a mod choice
 // AI voice volume after the Reset button: 0.9, the game's default for its voice slider
 // (0x420390).
-#define DEFAULT_VOLUME 0.9f
+#define DEFAULT_VOLUME 0.6f
 #define VOLUME_TEXT_SIZE 16
 #define LABEL_SIZE 64
 // Slider label until the game's voice label is read, and the AI word for labels that match no

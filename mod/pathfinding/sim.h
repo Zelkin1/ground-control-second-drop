@@ -1,7 +1,7 @@
-// Shared state and helpers of the pathfinding code, for the game mod (built with `GCSD` defined)
-// and for builds without `GCSD`: the unit and squad records, the on/off switches, vector and
-// grid helpers, and the movement, parking, and map functions. The worker threads are declared in
-// workers.h.
+// This header declares the shared state and helpers of the pathfinding code, for the game mod
+// (built with `GCSD` defined) and for builds without `GCSD`: the unit and squad records, the
+// on/off switches, vector and grid helpers, and the movement, parking, and map functions. The
+// worker threads are declared in workers.h.
 #ifndef SIM_H
 #define SIM_H
 
@@ -558,6 +558,7 @@ extern bool is_full_search_on;
 extern bool is_set_up_threads_on;
 extern bool is_orca_on;
 extern bool is_squad_boarding_on;
+extern bool is_formation_boarding_on;
 extern bool is_parked_push_on;
 extern bool is_squad_friend_on;
 extern bool is_game_layout_on;
@@ -582,6 +583,16 @@ static inline bool can_crush(const Unit *vehicle, const Unit *infantry) {
     bool is_vehicle = !is_infantry_type(vehicle->unit_type);
     bool is_foot = is_infantry_type(infantry->unit_type);
     return is_vehicle && is_foot && vehicle->team != infantry->team;
+}
+
+
+// `can_squad_crush` tells whether the members of `vehicle_squad` may run over `infantry` while
+// `--crush` is on. The route searches and the parking positions then ignore that infantry, as
+// the ORCA avoidance of the vehicles does. The first member stands for the whole squad.
+static inline bool can_squad_crush(const Squad *vehicle_squad, const Unit *infantry) {
+    if (!is_crush_on || vehicle_squad->unit_count == 0)
+        return false;
+    return can_crush(&units[vehicle_squad->first_unit_index], infantry);
 }
 
 
@@ -687,6 +698,8 @@ void aim_at_carrier(Unit *unit);
 
 void ride_in_carrier(Unit *unit);
 
+bool is_carrier_chase_due(const Squad *squad);
+
 // Unit physics. `turn` turns the unit by `steering` (clamped to -1..1) times its turn rate for
 // one tick; `apply_friction` slows it down and caps its speed at the top speed; `integrate`
 // moves it by its velocity and pushes it out of other units and blocking terrain.
@@ -698,6 +711,7 @@ void integrate(int unit_index);
 
 // Stamping marks the cells under parked squads as cliff cells in the game grid. The route
 // search and the route set-up then go around the parked squads as around blocking terrain.
+// With `--crush`, a vehicle squad stamps no infantry that it can run over.
 // `stamp_parked` stamps the units of the parked squads, or the discs of the parked squads
 // and the move-ahead discs during a re-route of `moving_squad`. It never stamps the cells of
 // `start` and `end`; otherwise, a search could start or end in a blocked cell.

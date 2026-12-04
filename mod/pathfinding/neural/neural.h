@@ -1,7 +1,7 @@
 // Neural pathing: a small neural network drives each squad member in place of the hand-made
 // formation steering. At each decision, it maps the inputs of one unit to a target speed and a
-// target direction, which the throttle and the steering follow in every frame until the next
-// decision. The network layout matches the training model that produces the weights file.
+// target direction. The throttle and the steering follow these targets in every frame until the
+// next decision. The network layout matches the training model that produces the weights file.
 #ifndef NEURAL_H
 #define NEURAL_H
 

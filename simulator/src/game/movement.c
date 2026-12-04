@@ -4,8 +4,9 @@
 #include "formation.h"
 #include "neural.h"
 
-// Copy of the base game unit movement (the `Mover`, see docs/game/movement.md): waypoint
-// following, throttle and steering, and the base game avoidance between units (`AvoidUnits`).
+// This file copies the base game unit movement (the `Mover`, see docs/game/movement.md):
+// waypoint following, throttle and steering, and the base game avoidance between units
+// (`AvoidUnits`).
 // The formation modes change the line of sight and steer squads with an order on their own.
 
 // Waypoints and path searches
@@ -641,7 +642,12 @@ void tick_mover(int unit_index) {
     // for squads that are not idle.
     const Squad *squad = &squads[unit->squad_index];
     bool is_forming = is_formation_mode() && squad->state != SQUAD_IDLE;
-    if (is_chasing(unit))
+    bool is_formation_boarder = is_formation_boarding_on && is_chasing(unit);
+    // WHY: with `--formationboarding`, the members still outside the carrier when their squad
+    // arrives chase it with the game movement, as the mod lets them do in the game.
+    if (is_formation_boarder)
+        is_forming = is_forming && is_squad_busy(squad);
+    if (is_chasing(unit) && !(is_formation_boarder && is_forming))
         aim_at_carrier(unit);
     else if (!is_forming)
         update_mover(unit);

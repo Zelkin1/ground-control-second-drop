@@ -1,6 +1,6 @@
 // Music on repeat (`music_loop` in gcsd_settings.ini, set on the "second drop" tab of the game
-// options, like `music_loop_pause`). The game plays a random music track while a
-// mission loads, then fades it out once the mission runs. This hook keeps the loading music
+// options, like `music_loop_pause`): the game plays a random music track while a mission loads,
+// then fades it out once the mission runs. This hook keeps the loading music
 // playing, unless the mission soundtrack is music itself. The game starts every music stream
 // with its loop flag set; the kept stream therefore repeats. With a `music_loop_pause` above 0
 // in gcsd_settings.ini, the stream instead plays to its end and starts again after that pause.
@@ -66,11 +66,20 @@ static StopLoadingMusicFunction original_stop_loading_music;
 static const void *kept_stream;
 static const void *replaced_stream;
 
-// Pause before the kept stream plays again, the stream that waits through the pause, and the
-// `GetTickCount` time when it stopped.
-static DWORD pause_milliseconds;
+// The stream that waits through the pause before it plays again, and the `GetTickCount` time
+// when it stopped.
 static const void *paused_stream;
 static DWORD stop_milliseconds;
+// Mod config, whose `music_loop` and `music_loop_pause` settings the hook reads at each call. A
+// change in the options then needs no game restart.
+static const ModConfig *music_config;
+
+
+// `get_pause_milliseconds` returns the pause of `music_loop_pause` before the kept stream plays
+// again.
+static DWORD get_pause_milliseconds(void) {
+    return (DWORD)music_config->music_loop_pause_seconds * MILLISECONDS_PER_SECOND;
+}
 
 
 // `is_ambient_track` tells whether the file name in `track_path` starts with "amb", in any case.
@@ -101,7 +110,7 @@ static void copy_stream_volume(void *target_stream, const void *source_stream) {
 
 
 // `repeat_after_pause` lets `stream` play to its end, then plays it again from the start once it
-// has been stopped for `pause_milliseconds`.
+// has been stopped for the pause of `get_pause_milliseconds`.
 static void repeat_after_pause(void *stream) {
     // Without the loop flag, the buffer fill (0x53cd90) stops the stream at its end instead of
     // starting it over.
@@ -118,7 +127,7 @@ static void repeat_after_pause(void *stream) {
         stop_milliseconds = now_milliseconds;
         return;
     }
-    if (now_milliseconds - stop_milliseconds < pause_milliseconds)
+    if (now_milliseconds - stop_milliseconds < get_pause_milliseconds())
         return;
 
     // The update thread ended at the stop but left its handle in the stream, and the thread
@@ -135,13 +144,13 @@ static void repeat_after_pause(void *stream) {
 }
 
 
-// `hook_stop_loading_music` skips the fade-out of the loading music while the mission
-// soundtrack is an ambient loop or is not set. The stream then stays with `SessionClient` and
-// loops, or repeats after the pause; the session teardown deletes it.
+// `hook_stop_loading_music` skips the fade-out of the loading music while `music_loop` is on and
+// the mission soundtrack is an ambient loop or is not set. The stream then stays with
+// `SessionClient` and loops, or repeats after the pause; the session teardown deletes it.
 static void THISCALL hook_stop_loading_music(void *session_client) {
     void *stream = read_pointer(session_client, CLIENT_LOADING_MUSIC);
     bool is_fade_out_started = read_byte(session_client, CLIENT_IS_FADE_OUT_STARTED) != 0;
-    if (!stream || is_fade_out_started) {
+    if (!stream || is_fade_out_started || !music_config->is_music_loop_on) {
         original_stop_loading_music(session_client);
         return;
     }
@@ -166,20 +175,18 @@ static void THISCALL hook_stop_loading_music(void *session_client) {
     kept_stream = stream;
     if (track)
         copy_stream_volume(stream, track);
-    if (pause_milliseconds > 0)
+    if (get_pause_milliseconds() > 0)
         repeat_after_pause(stream);
 }
 
 
-// `install_music_loop_hook` installs the hook when `music_loop` is on. On failure, the loading
-// music fades out as in the base game.
+// `install_music_loop_hook` installs the hook, also while `music_loop` is off. On failure, the
+// loading music fades out as in the base game.
 void install_music_loop_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!config->is_music_loop_on)
-        return;
+    music_config = config;
     kept_stream = NULL;
     replaced_stream = NULL;
     paused_stream = NULL;
-    pause_milliseconds = (DWORD)config->music_loop_pause_seconds * MILLISECONDS_PER_SECOND;
     original_stop_loading_music = install_hook(STOP_LOADING_MUSIC_ADDRESS,
                                                STOP_LOADING_MUSIC_STOLEN_BYTES,
                                                (const void *)hook_stop_loading_music);

@@ -1,8 +1,9 @@
-// Replaces `malloc`, `calloc`, `realloc` and `free` in the core DLL with versions that use a
-// private Windows heap. The core and the formation code allocate their tables (lanes, clearance
-// fields, smoothing buffers) with `malloc` and never free most of them. The loader destroys this
-// heap after it unloads the core; without it, each reload would leave about 15 MB behind in the
-// 32-bit address space of the game. The C runtime functions inside msvcrt.dll keep their own heap.
+// This file replaces `malloc`, `calloc`, `realloc` and `free` in the core DLL with versions that
+// use a private Windows heap. The core and the formation code allocate their tables (lanes,
+// clearance fields, smoothing buffers) with `malloc` and never free most of them. The loader
+// destroys this heap after it unloads the core; without it, each reload would leave about 15 MB
+// behind in the 32-bit address space of the game. The C runtime functions inside msvcrt.dll
+// keep their own heap.
 #include <stddef.h>
 #include <windows.h>
 

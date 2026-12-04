@@ -1,9 +1,8 @@
 #include "sim.h"
 
-// STALE: docs/PATHFINDING.md is now docs/game/movement.md
-// Copy of the base game unit physics (docs/PATHFINDING.md): turning, friction and the speed cap,
-// then the collision push, the blocking terrain slide and the slope rescue. Two fixes and one
-// change of the formation modes differ from the game; their comments say so.
+// This file copies the base game unit physics (docs/game/movement.md): turning, friction and the
+// speed cap, then the collision push, the blocking terrain slide and the slope rescue. Two
+// fixes and one change of the formation modes differ from the game; their comments say so.
 
 #define MIN_PUSH_DISTANCE_SQUARED 1e-5f         // closer centers give no push direction
 #define PUSH_GAP_METERS 0.3f                    // gap between bodies after a push

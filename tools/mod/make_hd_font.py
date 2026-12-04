@@ -1,11 +1,11 @@
 """`make_hd_font` makes a large font image for the mod from an upscaled copy of a game font.
 
 While the interface is scaled, the mod draws the game text from font images 4 times the game
-size (mod/interface/hd_fonts.c). The game cuts each glyph from a fixed box of its font image, so
-each large glyph has to sit in that box at 4 times the size. A generative upscaler moves glyphs
-by up to 8 game pixels, and by different amounts along a row. `make_hd_font` therefore scales
-the upscaled image to 4 times the game font size, finds where each glyph best matches the game
-glyph, and copies it from there into its box.
+size (mod/graphics/fonts/hd_fonts.c). The game cuts each glyph from a fixed box of its font
+image, so each large glyph has to sit in that box at 4 times the size. A generative upscaler
+moves glyphs by up to 8 game pixels, and by different amounts along a row. `make_hd_font`
+therefore scales the upscaled image to 4 times the game font size, finds where each glyph best
+matches the game glyph, and copies it from there into its box.
 
 The upscaled images and the results are game art, kept out of git. The result goes to
 `OUTPUT_DIR`, laid out like the game data folder; mod/build.sh leaves it out of the release
@@ -30,8 +30,9 @@ DEFAULT_GAME_DIR = Path(r"C:\Program Files\GOG Galaxy\Games\Ground Control")
 ARCHIVE_PATHS = ["data/graphics.sdf", "data/mods/DARKCONS/DARKCONS0.sdf"]
 OUTPUT_DIR = PROJECT_ROOT / "build" / "hd_font" / "data"
 PREVIEW_DIR = PROJECT_ROOT / "build" / "hd_font" / "preview"
-HD_PREFIX = "gcsd_hd_"  # Same as `HD_PREFIX` in mod/interface/hd_fonts.c.
-HD_FACTOR = 4  # Size ratio of the large image to the game one, as in mod/interface/hd_fonts.c.
+HD_PREFIX = "gcsd_hd_"  # Same as `HD_PREFIX` in mod/graphics/fonts/hd_fonts.c.
+# Size ratio of the large image to the game one, as in mod/graphics/fonts/hd_fonts.c.
+HD_FACTOR = 4
 FULL_BYTE = 255  # Largest 8-bit channel value.
 OPAQUE_SEARCH_ALPHA = 200  # Upscaled pixels at this alpha or more count as meant to be opaque.
 GLYPH_ROWS = 7  # Glyph rows in a game font image.

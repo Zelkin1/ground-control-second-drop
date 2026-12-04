@@ -1,7 +1,7 @@
-// Draws mod text over the game picture, measures the frame rate, and opens device contexts on the
-// render buffer for the screenshots. The text is drawn with the bitmap font of the game, as 2D
-// items that the game draws at the end of the frame. GDI text on the render buffer would cost
-// about 1 ms for each pair of `GetDC` and `ReleaseDC` calls.
+// overlay.c draws mod text over the game picture, measures the frame rate, and opens device
+// contexts on the render buffer for the screenshots. The text is drawn with the bitmap font of
+// the game, as 2D items that the game draws at the end of the frame. GDI text on the render
+// buffer would cost about 1 ms for each pair of `GetDC` and `ReleaseDC` calls.
 
 #include <math.h>
 #include <stdint.h>

@@ -1,5 +1,5 @@
-// Building blocks of a unit's movement for one tick: path search, steering toward a direction,
-// and acceleration along the direction the unit drives in.
+// This file holds the building blocks of a unit's movement for one tick: path search, steering
+// toward a direction, and acceleration along the direction the unit drives in.
 
 #include "sim.h"
 

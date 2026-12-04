@@ -1,10 +1,10 @@
 #ifndef FORMATION_H
 #define FORMATION_H
 
-// Formation movement, used by the formation files and by the squad coordination. A squad drives
-// along one route, and an anchor point advances along it. Each member drives toward a slot
-// placed relative to the anchor: in the final parking shape, in lanes beside the route, or in a
-// column.
+// The formation files and the squad coordination use these formation movement declarations. A
+// squad drives along one route, and an anchor point advances along it. Each member drives toward
+// a slot placed relative to the anchor: in the final parking shape, in lanes beside the route,
+// or in a column.
 //
 // Route distances are measured along the route from its first point, in meters. Slot offsets
 // are (x, y) pairs: `x` points to the right of the forward direction (see `get_right()`), and
@@ -189,6 +189,14 @@ void finish_threaded_set_up(const ThreadedSetUp *set_up);
 
 // Moves the squad anchor along the route for one tick, and swaps member slots when it helps.
 void advance_anchor(Squad *squad);
+
+// Member-to-slot assignments of `permutation_solver.c`, for squads of up to `MAX_MEMBERS`.
+// `costs[member][slot]` holds the cost of each pair, and `permutation[member]` receives the slot
+// of each member. `find_cheapest_permutation()` finds the smallest total cost, and
+// `find_bottleneck_permutation()` the smallest largest cost, with ties going to the smallest sum
+// of squared costs.
+void find_cheapest_permutation(float costs[][MAX_MEMBERS], int member_count, int *permutation);
+void find_bottleneck_permutation(float costs[][MAX_MEMBERS], int member_count, int *permutation);
 
 // Returns how far the column slot of `unit` stays behind the anchor along the route.
 float get_anchor_to_slot_distance(const Squad *squad, const Unit *unit);

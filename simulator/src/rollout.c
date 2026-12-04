@@ -1,7 +1,8 @@
-// Rollout files for the training of the neural pathing (`--rollout`). For each unit that the
-// network drives, `record_rollout_tick()` writes one record per network decision, with its
-// inputs and outputs and the reward earned since the decision before it. The training scripts
-// in `simulator/training` read the file; see `read_rollouts()` in `neural_model.py`.
+// This file writes rollout files for the training of the neural pathing (`--rollout`). For
+// each unit that the network drives, `record_rollout_tick()` writes one record per network
+// decision, with its inputs and outputs and the reward earned since the decision before it.
+// The training scripts in `simulator/training` read the file; see `read_rollouts()` in
+// `neural_model.py`.
 
 #include <string.h>
 

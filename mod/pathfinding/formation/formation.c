@@ -1,7 +1,7 @@
-// Formation set-up and anchor motion. The set-up prepares the route, matches members to
-// parking positions, and assigns their slots. Each tick, `advance_anchor()` then moves the
-// anchor along the route at a speed the slowest and most lagging members can follow, and swaps
-// member slots when another assignment would bring the members to their slots sooner.
+// This file sets up formations and moves their anchors. The set-up prepares the route, matches
+// members to parking positions, and assigns their slots. Each tick, `advance_anchor()` then
+// moves the anchor along the route at a speed the slowest and most lagging members can follow,
+// and swaps member slots when another assignment would bring the members to their slots sooner.
 
 #include <limits.h>
 #include <stdlib.h>
@@ -12,7 +12,6 @@
 
 #define LARGE_SQUARED_VALUE 1e30f           // start value for minimum searches of squares
 #define START_BLEND_METERS 25.0f            // anchor distance over which start offsets fade
-#define MAX_SWAP_MEMBERS 8                  // largest squad for full permutation searches
 #define COLUMN_GAP_EXTRA_METERS 2.0f        // column spacing added to the radius-based part
 #define COLUMN_HEADWAY_SECONDS 0.3f         // extra column spacing per member, at anchor speed
 #define MIN_FORMATION_REACH_METERS 2.0f     // smallest distance at which a target is reached
@@ -187,66 +186,22 @@ static V2 get_route_coordinates(const Squad *squad, V2 point) {
 }
 
 
-// `swap_ints` exchanges two integers.
-static void swap_ints(int *first, int *second) {
-    int kept = *first;
-    *first = *second;
-    *second = kept;
-}
-
-
-// `advance_permutation` turns `permutation` into the next one in lexicographic order, like
-// `std::next_permutation` in C++. It returns false after the last permutation.
-static bool advance_permutation(int *permutation, int count) {
-    // Find the rightmost entry that is smaller than its right neighbor.
-    int pivot_index = count - 2;
-    while (pivot_index >= 0 && permutation[pivot_index] > permutation[pivot_index + 1])
-        pivot_index--;
-    if (pivot_index < 0)
-        return false;
-
-    // Swap the pivot with the rightmost larger entry, then reverse the tail after the pivot.
-    int larger_index = count - 1;
-    while (permutation[larger_index] < permutation[pivot_index])
-        larger_index--;
-    swap_ints(&permutation[pivot_index], &permutation[larger_index]);
-    int left_index = pivot_index + 1;
-    int right_index = count - 1;
-    while (left_index < right_index) {
-        swap_ints(&permutation[left_index], &permutation[right_index]);
-        left_index++;
-        right_index--;
-    }
-    return true;
-}
-
-
-// `find_best_permutation` finds the member-to-slot assignment with the smallest total cost
-// below the entry value of `best_cost`, by trying every permutation. `costs[member][slot]`
-// holds the pair costs, and `best_permutation` stays the identity when nothing is cheaper.
+// `find_best_permutation` finds the member-to-slot assignment with the smallest total cost, and
+// keeps it when it costs less than the entry value of `best_cost`. `costs[member][slot]` holds
+// the pair costs, and `best_permutation` stays the identity when nothing is cheaper.
 static void find_best_permutation(float costs[][MAX_MEMBERS], int member_count, float *best_cost,
                                   int *best_permutation) {
     int permutation[MAX_MEMBERS];
+    find_cheapest_permutation(costs, member_count, permutation);
+    float cost = 0;
     for (int member_index = 0; member_index < member_count; member_index++) {
-        permutation[member_index] = member_index;
+        cost += costs[member_index][permutation[member_index]];
         best_permutation[member_index] = member_index;
     }
-
-    // Each sum stops as soon as it reaches the best cost so far. Larger squads would have too
-    // many permutations to try; for them, only the identity is checked.
-    bool is_swappable = member_count <= MAX_SWAP_MEMBERS;
-    do {
-        float cost = 0;
-        int member_index = 0;
-        while (member_index < member_count && cost < *best_cost) {
-            cost += costs[member_index][permutation[member_index]];
-            member_index++;
-        }
-        if (cost < *best_cost) {
-            *best_cost = cost;
-            memcpy(best_permutation, permutation, sizeof(int) * member_count);
-        }
-    } while (is_swappable && advance_permutation(permutation, member_count));
+    if (cost >= *best_cost)
+        return;
+    *best_cost = cost;
+    memcpy(best_permutation, permutation, sizeof(int) * member_count);
 }
 
 
@@ -849,32 +804,16 @@ static float compute_catch_up_cost(V2 member, V2 slot) {
 
 
 // `find_reforming_permutation` finds the member-to-slot assignment with the smallest largest
-// cost, which brings the last member to its slot soonest. Ties go to the smallest sum of
-// squared costs. The caller limits the squad size, as all permutations are tried.
+// cost, which brings the last member to its slot soonest, and writes that cost to
+// `best_max_cost`. Ties go to the smallest sum of squared costs (`find_bottleneck_permutation()`).
 static void find_reforming_permutation(float costs[][MAX_MEMBERS], int member_count,
                                        int *best_permutation, float *best_max_cost) {
-    int permutation[MAX_MEMBERS];
-    for (int member_index = 0; member_index < member_count; member_index++)
-        permutation[member_index] = member_index;
-    float best_sum_squared = LARGE_VALUE;
-    *best_max_cost = LARGE_VALUE;
-    do {
-        float max_cost = 0;
-        float sum_squared = 0;
-        for (int member_index = 0; member_index < member_count; member_index++) {
-            float cost = costs[member_index][permutation[member_index]];
-            max_cost = fmaxf(max_cost, cost);
-            sum_squared += cost * cost;
-        }
-
-        bool is_better = max_cost < *best_max_cost;
-        bool is_tie = max_cost == *best_max_cost;
-        if (is_better || (is_tie && sum_squared < best_sum_squared)) {
-            *best_max_cost = max_cost;
-            best_sum_squared = sum_squared;
-            memcpy(best_permutation, permutation, sizeof(int) * member_count);
-        }
-    } while (advance_permutation(permutation, member_count));
+    find_bottleneck_permutation(costs, member_count, best_permutation);
+    *best_max_cost = 0;
+    for (int member_index = 0; member_index < member_count; member_index++) {
+        float cost = costs[member_index][best_permutation[member_index]];
+        *best_max_cost = fmaxf(*best_max_cost, cost);
+    }
 }
 
 
@@ -978,7 +917,7 @@ static bool is_swap_due(Squad *squad, bool is_end_section) {
 // the squad has just left a column. Swaps need `--smoothdriving`.
 static void swap_slots(Squad *squad, bool has_left_column) {
     int member_count = squad->unit_count;
-    bool is_swappable = member_count >= 2 && member_count <= MAX_SWAP_MEMBERS;
+    bool is_swappable = member_count >= 2;
     if (!is_smooth_driving_on || !is_swappable)
         return;
 

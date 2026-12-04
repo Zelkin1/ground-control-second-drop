@@ -1,6 +1,6 @@
 // Test scenarios: each one loads a game map, places squads, and defines their move orders.
-// With a nonzero seed, squad and unit start positions are jittered, which gives many slightly
-// different runs of each scenario to average over. The command-line variants (faction,
+// With a nonzero seed, squad and unit start positions are jittered. Each scenario then gives
+// many slightly different runs to average over. The command-line variants (faction,
 // layout, unit profile, squad size, and speed boost) change every scenario in the same way.
 //
 // Positions are map coordinates in meters, with x toward the east and y toward the north.
@@ -48,8 +48,9 @@
 #define BOARDING_APC_PAST_METERS 150.0f       // APC destination, east of the marines
 #define BOARDING_APC_ORDER_SECONDS 2.0f       // delay of the APC order
 #define MARINE_ORDERS_SQUAD_GAP_METERS 12.0f  // gap between the two marine squad centers
-#define MARINE_ORDERS_PERIOD_SECONDS 8.0f     // time between two orders
-#define MARINE_ORDERS_COUNT 5
+#define INFANTRY_ORDERS_PERIOD_SECONDS 8.0f   // time between two orders
+#define INFANTRY_ORDERS_COUNT 5
+#define BIG_SQUADS_SQUAD_GAP_METERS 20.0f     // gap between the two Faithful squad centers
 #define STRESS_COLUMN_COUNT 8
 #define STRESS_ROW_COUNT 4
 #define STRESS_TYPE_COUNT 4
@@ -112,6 +113,7 @@ enum {
     SCENARIO_TRAINING,
     SCENARIO_MIXED_GROUP,
     SCENARIO_MIXED_GROUP_DIAGONAL,
+    SCENARIO_BIG_SQUADS,
 };
 
 // Fixed key per scenario that seeds its jitter. It does not depend on the enum position;
@@ -137,12 +139,14 @@ static const unsigned SCENARIO_JITTER_KEY[SCENARIO_COUNT] = {
     [SCENARIO_TRAINING] = 20,
     [SCENARIO_MIXED_GROUP] = 25,
     [SCENARIO_MIXED_GROUP_DIAGONAL] = 26,
+    [SCENARIO_BIG_SQUADS] = 27,
 };
 
-// Scenarios that run when none is named, in this order. The stress, reverse, and training
-// scenarios run only when named. `stress` is a timing test with 32 squads; with it, the
-// compared totals over all scenarios would change. `training` holds the random training runs
-// of the neural network (NOTES.md). TODO: confirm why `reverse` is left out.
+// Scenarios that run when none is named, in this order. The stress, reverse, training, and
+// big-squad scenarios run only when named. `stress` is a timing test with 32 squads, and
+// `bigsquads` a test of 12-member squads; with either, the compared totals over all scenarios
+// would change. `training` holds the random training runs of the neural network (NOTES.md).
+// TODO: confirm why `reverse` is left out.
 const int SCENARIO_RUN_ORDER[RUN_ORDER_COUNT] = {
     SCENARIO_HEADON,
     SCENARIO_HEADON_VALLEYS,
@@ -181,6 +185,7 @@ const char *SCENARIO_NAME[SCENARIO_COUNT] = {
     [SCENARIO_TRAINING] = "training",
     [SCENARIO_MIXED_GROUP] = "mixedgroup",
     [SCENARIO_MIXED_GROUP_DIAGONAL] = "mixedgroupdiagonal",
+    [SCENARIO_BIG_SQUADS] = "bigsquads",
 };
 
 // Game map of each scenario. The training scenario picks a random map itself.
@@ -203,6 +208,7 @@ static const char *SCENARIO_MAP[SCENARIO_COUNT] = {
     [SCENARIO_TRAINING] = NULL,
     [SCENARIO_MIXED_GROUP] = "FZ1",
     [SCENARIO_MIXED_GROUP_DIAGONAL] = "FZ1",
+    [SCENARIO_BIG_SQUADS] = "FZ1",
 };
 
 // Description of each scenario, written into the trace file with each run.
@@ -272,6 +278,10 @@ const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT] = {
                                        "drive diagonally, to two rows laid out facing "
                                        "north-east, and each squad gets the target that matches "
                                        "its place in the group."),
+    [SCENARIO_BIG_SQUADS] = ("FZ1, open field: two Faithful squads of 12 members stand next to "
+                             "each other, close to a parked light-tank squad, and get five move "
+                             "orders 8 s apart, each in another direction, that lead past the "
+                             "tanks."),
 };
 
 // Scenario orders, indexed by squad. Each squad has at most one first order, given at
@@ -893,34 +903,39 @@ static void set_up_boarding(void) {
     order_seconds[2] = BOARDING_APC_ORDER_SECONDS;
     set_boarding(0, 2);
     set_boarding(1, 2);
+    if (is_formation_boarding_on && is_formation_mode()) {
+        set_order(0, apc_start);
+        set_order(1, apc_start);
+    }
 }
 
-// `set_up_marine_orders` sets up the `marineorders` scenario: two marine squads next to a
-// parked light-tank squad get `MARINE_ORDERS_COUNT` orders, `MARINE_ORDERS_PERIOD_SECONDS`
-// apart, that lead past the tanks.
-static void set_up_marine_orders(void) {
-    // Order points relative to the center between the two marine squads.
-    static const V2 order_offsets[MARINE_ORDERS_COUNT] = {
+// `set_up_infantry_orders` sets up the `marineorders` and `bigsquads` scenarios: two squads of
+// `infantry_type`, `squad_gap_meters` apart, next to a parked light-tank squad get
+// `INFANTRY_ORDERS_COUNT` orders, `INFANTRY_ORDERS_PERIOD_SECONDS` apart, that lead past the
+// tanks.
+static void set_up_infantry_orders(const UnitType *infantry_type, float squad_gap_meters) {
+    // Order points relative to the center between the two infantry squads.
+    static const V2 order_offsets[INFANTRY_ORDERS_COUNT] = {
         {.x = 70, .y = 0},
         {.x = 40, .y = 45},
         {.x = -10, .y = 30},
         {.x = 20, .y = -15},
         {.x = 60, .y = 40},
     };
-    V2 marine_center = v2(3100, 2700);
-    V2 tank_center = add(marine_center, v2(30, 20));
-    V2 north_offset = mul(NORTH, MARINE_ORDERS_SQUAD_GAP_METERS / 2);
-    add_default_squad(&MARINE, add(marine_center, north_offset), EAST);
-    add_default_squad(&MARINE, sub(marine_center, north_offset), EAST);
+    V2 infantry_center = v2(3100, 2700);
+    V2 tank_center = add(infantry_center, v2(30, 20));
+    V2 north_offset = mul(NORTH, squad_gap_meters / 2);
+    add_default_squad(infantry_type, add(infantry_center, north_offset), EAST);
+    add_default_squad(infantry_type, sub(infantry_center, north_offset), EAST);
     add_default_squad(&LIGHT_TANK, tank_center, EAST);
 
     // The two squads keep their north-south gap at each order point. The first orders start
     // the run; the others go to the timed order list.
-    for (int order_index = 0; order_index < MARINE_ORDERS_COUNT; order_index++) {
-        V2 order_point = add(marine_center, order_offsets[order_index]);
+    for (int order_index = 0; order_index < INFANTRY_ORDERS_COUNT; order_index++) {
+        V2 order_point = add(infantry_center, order_offsets[order_index]);
         V2 north_point = add(order_point, north_offset);
         V2 south_point = sub(order_point, north_offset);
-        float seconds = order_index * MARINE_ORDERS_PERIOD_SECONDS;
+        float seconds = order_index * INFANTRY_ORDERS_PERIOD_SECONDS;
         if (order_index == 0) {
             set_order(0, north_point);
             set_order(1, south_point);
@@ -1036,7 +1051,10 @@ void set_up_scenario(int scenario_index, unsigned seed) {
         set_up_boarding();
         break;
     case SCENARIO_MARINE_ORDERS:
-        set_up_marine_orders();
+        set_up_infantry_orders(&MARINE, MARINE_ORDERS_SQUAD_GAP_METERS);
+        break;
+    case SCENARIO_BIG_SQUADS:
+        set_up_infantry_orders(&FAITHFUL, BIG_SQUADS_SQUAD_GAP_METERS);
         break;
     case SCENARIO_OVERTAKE:
         set_up_overtake();

@@ -1,7 +1,7 @@
-// Search check (`--searchcheck MAP COUNT`): runs random path searches both in the base game
-// code and in its C copy (`path_search.c`), and reports every search where the two differ in
-// the result of an update call, in the expansion count, or in the path points. The comparisons
-// are exact.
+// Search check (`--searchcheck MAP COUNT`): the check runs random path searches both in the
+// base game code and in its C copy (`path_search.c`). It reports every search where the two
+// differ in the result of an update call, in the expansion count, or in the path points. The
+// comparisons are exact.
 
 #include <string.h>
 

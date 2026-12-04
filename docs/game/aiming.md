@@ -58,7 +58,7 @@ Units without a mover (fixed guns, buildings) also pick their own target from th
 | `UseAimer` | `+0x3c` | creates the aimer (entity `+0x5c`) |
 | `ChildOffset` | `+0x40/+0x44/+0x48` | turret pivot offset (x, height, y) |
 | `BarrelOffset` | `+0x4c/+0x50/+0x54`, flag `+0x58` | barrel offset |
-| `FireOffsetCount`, `FireOffset` | `+0x59`, table at `+0x5c` (12 bytes per muzzle) | muzzles, used in turn |
+| `FireOffsetCount`, `FireOffset` | `+0x59`, pointer at `+0x5c` to an array of 12 bytes per muzzle (x, height, y), allocated by the loader | muzzles, used in turn |
 | `Height` | `+0x8c` (entity `+0x28`) | the point that other units aim at and look at is this high above the position |
 | `HeadTurnSpeed` a b | `+0xac` = a, `+0xa8` = b | turret yaw rate a, pitch rate b |
 | `ViewRange` | `+0xb4` | sight range |
@@ -246,7 +246,7 @@ The entity update (0x4fa1b0) runs the aimer update in every tick, after the move
 7. **Pitch within tolerance**, or a fixed pitch (mode 0) with a `Homing` or `Ballistic` weapon. Then the target test (0x4fb250):
    * A ground target always passes.
    * Direct weapons need the target in the visible list of this unit.
-   * `Homing` and `Ballistic` weapons pass a `StayVisibleWhenSeen` target unless the target or the shooter stands in any cloak screen. For other targets, a squad of a client passes when an allied client sees the target (0x4f55c0, through 0x4f6100). A computer squad, or a unit without a squad, needs the target in its own visible list.
+   * `Homing` and `Ballistic` weapons pass a `StayVisibleWhenSeen` target unless the target or the shooter stands in any cloak screen. For other targets, a squad of a client passes when an allied client sees the target (0x4f55c0, through 0x4f6100). 0x4f55c0 walks the server clients and applies the alliance test (0x4e6840) to the team byte of each client (`+0x7d`); 0x4f6100 looks for the entity in the list of entities that the client sees (list `+0x4c`, node: entity, next). A computer squad, or a unit without a squad, needs the target in its own visible list.
 
    Passing sets the in-sights flag `+0x18`.
 8. **Line of fire.** Most units fire without a test. Two cases test the collision map first:

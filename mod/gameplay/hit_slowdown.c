@@ -16,26 +16,34 @@
 typedef void(THISCALL *SpeedEffectsFunction)(void *entity);
 
 static SpeedEffectsFunction original_speed_effects;
+// The hook reads `disablehitslow` from the mod config at each call.
+static const ModConfig *slowdown_config;
 
 
-// `hook_speed_effects` runs the game speed effects with the slow timer run out, which leaves
-// out the slowdown. The timer then gets the value that the game countdown would have left;
-// any other reader still sees it count down (TODO: confirm which game code reads it).
+// `hook_speed_effects` runs the game speed effects with the slow timer run out while
+// `disablehitslow` is on, which leaves out the slowdown. The timer then gets the value that the
+// game countdown would have left.
 static void THISCALL hook_speed_effects(void *entity) {
+    if (!slowdown_config->is_hit_slowdown_disabled) {
+        original_speed_effects(entity);
+        return;
+    }
     float slow_seconds = read_float(entity, ENTITY_SLOW_SECONDS);
     write_float(entity, ENTITY_SLOW_SECONDS, RUN_OUT_SLOW_SECONDS);
     original_speed_effects(entity);
+
+    // Any other reader of the timer still sees it count down (TODO: confirm which game code
+    // reads it).
     float frame_seconds = *(const float *)GAME_FRAME_SECONDS_ADDRESS;
     float remaining_seconds = slow_seconds - frame_seconds;
     write_float(entity, ENTITY_SLOW_SECONDS, remaining_seconds < 0 ? 0 : remaining_seconds);
 }
 
 
-// `install_hit_slowdown_hook` hooks the game speed effects when the ini setting removes the
-// slowdown.
+// `install_hit_slowdown_hook` hooks the game speed effects, also while `disablehitslow` is off. A
+// change in the options then needs no game restart.
 void install_hit_slowdown_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    if (!config->is_hit_slowdown_disabled)
-        return;
+    slowdown_config = config;
     original_speed_effects = install_hook(SPEED_EFFECTS_ADDRESS, SPEED_EFFECTS_STOLEN_BYTES,
                                           (const void *)hook_speed_effects);
     if (!original_speed_effects)

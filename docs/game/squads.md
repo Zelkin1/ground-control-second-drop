@@ -6,7 +6,8 @@ This file lists the functions and fields of the server squad: orders, states, th
 
 * `Squad` (vtable **0x613330**; the third entry is `Squad::Update` 0x504950) is the squad of a player. The constructor 0x504220 builds the squads of a dropship with the client at `+0xa4`. `Squad::~Squad` is 0x504510. Slot 1 deletes the squad; a squad that loses its last member calls it at once.
 * `AiSquad` (vtable **0x613304**; the third entry is `AiSquad::Update` 0x502ae0) is a computer squad. Its destructor (0x502950) calls `Squad::~Squad`. The script action that creates units makes a 0x294-byte squad with the constructor 0x502880.
-* The vtable tells a computer squad (`AiSquad`) from the squad of a player, but not one player from another in multiplayer. A side field in the squad: TODO: confirm.
+* The vtable tells an `AiSquad` from a `Squad`, but not who controls it: the script action `PlayerControl` (case 0xf of `ScriptAction::PerformAction`, around 0x51ac00) gives an `AiSquad` to a player and back, and the vtable stays. With `ENABLE` it calls `AiSquad::TakeControl` (0x503b40, team byte): computer-control byte `+0x19` = 0, the team of the squad and its members set (*inferred*), `Squad::Stop`, owning client `+0xa4` = the `SV_GameClient` of the team (0x4f5aa0; "Couldn't get SV_GameClient for team %d" when none). With `DISABLE` it calls the release (0x503cc0): `+0x19` = 1, `+0xa4` = 0. It logs an error for `ENABLE` on a squad with `+0x19` = 0 and for `DISABLE` on one with `+0x19` = 1. Example: Order mission `W_MISSION6` adds the Crayven heavy tank squad "Crayven Annihilator Terradyne" (team 3) and later gives it to team 1.
+* Which player controls a squad in multiplayer: TODO: confirm (`+0xa4` is a candidate).
 
 ## Fields
 
@@ -17,7 +18,7 @@ The fields that the movement uses are in [movement.md](movement.md#squad-fields-
 | `+0x04` | name, a game string |
 | `+0x14` | member vector: begin `[0]`, count `[2]`, end `[3]`, iterator `[4]` (pointers to entities) |
 | `+0x18` | team byte, 0 to 9 |
-| `+0x19` | flag; set for computer squads (*inferred*); also tested by the damage functions |
+| `+0x19` | computer-control byte: 1 while the computer controls the squad (`AiSquad` constructor 0x502880), 0 for a player squad (`Squad` constructor 0x504220) and after `AiSquad::TakeControl` (see "Classes"); also tested by the damage functions |
 | `+0x2c` | enemy list: the union of the visible lists of the members, rebuilt every 0.5 to 1.5 s (0x509210; [aiming.md](aiming.md)) |
 | `+0x50` | id of the special equipment |
 | `+0x68` | cease-fire timer ([aiming.md](aiming.md)) |
@@ -59,7 +60,7 @@ All described in [movement.md](movement.md#orders-and-the-squad):
 
 * The queue item is 0x2c bytes. `QueueMove` appends an item of type 6 at the tail node `+0x40` (node: item, next, previous) and counts it in `+0x44`. It refuses an empty squad, the hold mode and a point whose cell blocks the first member. Its callers are `ParseStackMove` (0x4f3b20) and `ParseStackFaceMove` (0x4f3d60).
 * The queue pop (call at 0x506dd3) runs `OrderMove(item, item[2], item[3], quiet 1)`, so the destination pointer that `OrderMove` receives is the queued item itself.
-* State handlers of `Squad::Update`: 0 idle (0x506e50), 1 moving (0x507070), 3 attacking (0x507620), 13 calculating (0x50a6a0); 0x5082f0 ends state 6 (special weapon). The states 4, 8, 9, 10, 11 and 12 belong to other activities (0x507a10, 0x5086f0, 0x507a80, 0x509ea0, 0x50a270); which handler serves which state: TODO: confirm.
+* State handlers of `Squad::Update`: 0 idle (0x506e50), 1 moving (0x507070), 3 attacking (0x507620), 10 APC boarding (0x507a80, [entities.md](entities.md#apc-boarding)), 13 calculating (0x50a6a0); 0x5082f0 ends state 6 (special weapon). The states 4, 8, 9, 11 and 12 belong to other activities (0x507a10, 0x5086f0, 0x509ea0, 0x50a270); which handler serves which state: TODO: confirm.
 
 * Seen in game: the computer orders (`MoveDirect`) leave the search start `+0x204` and the destination `+0x1f4` at (0, 0).
 

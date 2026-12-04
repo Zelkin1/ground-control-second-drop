@@ -1,5 +1,5 @@
-// Builds the network inputs of one squad member. Each `put_*_inputs` helper writes one input
-// group from `input_index` on and returns the index after it. Positions and velocities are
+// This file builds the network inputs of one squad member. Each `put_*_inputs` helper writes one
+// input group from `input_index` on and returns the index after it. Positions and velocities are
 // relative to the unit, in its frame: x toward its right side, y ahead (`get_frame_offset()`).
 //
 //          y (ahead, along the heading)

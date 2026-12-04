@@ -13,6 +13,7 @@ This file lists the functions of the terrain grid, the ray cast and the path sea
 
 * A cell blocks a unit when its value is above the terrain class of the unit: 0 and 1 block nothing on the ground, 2 (hills) blocks vehicles (class 1) but not infantry (class 2), 3 (cliffs) blocks every ground unit. Aircraft have class 4.
 * `PathFinder::LoadGrid` (**0x4e8200**, thiscall: path finder, map name; `ret 4`) reads `<mission>/<mission>.SLP` (256 KB) and stores its rows in reverse order. The client (0x4a1640) and the server (0x4ef660) call it once per mission. Nothing else in the game writes the grid.
+* The .SLP files mark the ground under the buildings of a mission as blocking (3). On W_MISSION8, 64 of the 66 building places of the mission script (`AddEntity` with `building_*` types) lie on blocking cells, and the blocking cells form rectangles there. The other two, both `Building_cc_hangar_light`, have a value-2 cell at the center and blocking cells around it. Those cells have a median ground slope of 0.01, while the other blocking cells inside the playfield (cliffs) have a median slope of 1.54. Outside the playfield square of the .ENV file (see [drawing.md](drawing.md)), every cell blocks: 66 % of the W_MISSION8 grid.
 * The inverse cell size 1 / 6.25 is a float at `0x82f4ec`, set by the static initializer (0x4e8130). The cell size 6.25 is at `0x6130b8`.
 
 ## Functions

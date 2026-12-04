@@ -1,10 +1,10 @@
 #ifndef GAME_OBJECT_H
 #define GAME_OBJECT_H
 
-// Reads and writes fields of game objects, given the field's byte offset from the object start.
-// The copies go through `memcpy`; a pointer cast would be undefined behavior for fields that are
-// not aligned to their type, or that the compiler assumes are not aliased. The header also
-// defines `THISCALL`, the calling convention of the game methods.
+// These helpers read and write fields of game objects, given the field's byte offset from the
+// object start. The copies go through `memcpy`; a pointer cast would be undefined behavior for
+// fields that are not aligned to their type, or that the compiler assumes are not aliased. The
+// header also defines `THISCALL`, the calling convention of the game methods.
 
 #include <stdint.h>
 #include <string.h>

@@ -10,7 +10,7 @@ OUTPUT_DIRECTORY       = build/doxygen
 INPUT                  = mod/pathfinding simulator/src
 RECURSIVE              = YES
 # The bridge and the group order layout run only in the game mod.
-EXCLUDE                = mod/pathfinding/bridge.c mod/pathfinding/group_order.c
+EXCLUDE                = mod/pathfinding/bridge.c mod/pathfinding/groups/group_order.c
 FILE_PATTERNS          = *.c *.h
 OPTIMIZE_OUTPUT_FOR_C  = YES
 JAVADOC_AUTOBRIEF      = YES

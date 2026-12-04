@@ -9,10 +9,11 @@ The game runs a server (`SV_Session`), which simulates the mission, and a client
 
 | Session offset | Meaning |
 |---|---|
+| `+0` | pointer to the client table: client pointers from `+0` (null in empty slots) and the slot count byte at `+0x20`. The client lookup (0x4f6e20, thiscall: table, id byte) returns the client whose id byte `+0x40` matches, or NULL; it walks the slots with 0x4f6870 (first), 0x4f6890 (get) and 0x4f68b0 (next). A client holds its team at `+0x7d` and its state at `+0x60` |
 | `+0x24` | object whose `+8` is the session type; `CreateClientSquads` stops on an empty dropship unless the type is 2 (TODO: confirm that 2 means multiplayer) |
 | `+0x2c` | squad container: an iterator, then 200 squad pointers from `+0x30`; the squad with id `id` sits in slot `id % 200` |
 | `+0x350` | entity lists, an object inside the session (0x4f9320 removes one entity, 0x4f9500 kills those of a squad id). It holds three doubly linked lists (node: entity `+0`, next `+4`, previous `+8`), each as head, iterator, tail: entities with a mover at `+0x0c`, entities without a mover but with a weapon (entity `+0x5c`) at `+0x2c`, and the other entities, such as most buildings, at `+0x1c` |
-| `+0x3b8` | list of drop zones (zone: name `+0`, position x `+8`, y `+0xc`, direction `+0x10`, flag `+5` keeps the zone after use) |
+| `+0x3b8` | list of drop zones: head `+0x3b8`, tail `+0x3c0`, count `+0x3c4`; node: zone `+0`, next `+4`, previous `+8`. Zone (0x14 bytes, constructor 0x4fe4e0): name `+0`, team byte `+4` (0xff: every team), flag `+5` keeps the zone after use (0xff when the script value is below 1), position x `+8`, y `+0xc`, direction `+0x10`. `Script_AddDropzone` (0x4f1890) appends a zone and sends it to each client in state `+0x60` ≥ 4 whose team `+0x7d` equals the zone team, or to all of them for 0xff |
 
 * Squad container functions: 0x4f8500 adds, 0x4f8570 finds, 0x4f8490 hands out the next free id. The session update deletes a squad whose update returns 0 only when it has no client (`+0xa4`), so the empty squads of a player stay.
 * Order handlers (`SV_Session::Parse*`): [movement.md](movement.md#server-order-intake-sv_session). `SV_Session::ParseDropship` (0x4f4e50): [dropships.md](dropships.md).
@@ -43,6 +44,7 @@ The game runs a server (`SV_Session`), which simulates the mission, and a client
 | 0x54, 0x55 | force fire at a point accepted, refused |
 | 0x5c, 0x5d | drop accepted, no landing spot |
 | 0x5e | pop the waypoint marker (squad arrived) |
+| 0x5f, 0x60 | board order (`CLCMD_LOADAPC`) accepted, refused |
 | 0x61 | `SVCMD_ENTITYENTERAPC`: a unit boarded an APC |
 | 0x6d | mission soundtrack (`ParseSoundTrack` 0x4a30e0) |
 
@@ -87,6 +89,7 @@ The message layouts beyond these ids are not decoded.
 * Hit points: `CL_Session::ParsePowerUpdate` (0x4a2d80, message 0x47: team, entity id, hit points) and `CL_Entity::Create` call the hit point setter (**0x4bcce0**, thiscall: client entity, hit points in the low 16 bits; first bytes `push -1; push 0x5f9708`). It returns 1 when the value rose, −1 when it fell and 0 when it stayed, and `ParsePowerUpdate` passes a rise or a fall to 0x4b1820. While the hit points stay above 0, it starts the model animation `UNHURT` (model vtable slot 2, which takes a game string), then `HURT` when the hit points are at most half of the full hit points (0.5, 0x611380), then `HURT2` at most 0.3 of them (0x612004). It also sets two floats `+0x2c`, `+0x30` from the hit point fraction.
 * The damage look comes from these model animations. Aircraft models (`CC_ATTACKAERODYNE.MOD`, `CC_BOMBERAERODYNE.MOD`, `WC_ATTACKAERODYNE.MOD` in `graphics.sdf`, folder `PACKMOD/ENTMODELS/`) have `STAND` and `HURT`, with the smoke effects `HURT_STREAK_BLACK_1` or `SMOKE_WHITE`, but no `UNHURT`. So an aircraft whose hit points rise again keeps `HURT` and its smoke. Ground models such as `CC_LIGHTTANK.MOD` and `CC_APC.MOD` have `UNHURT`, `HURT` and `HURT2`. In the base game, healers never heal aircraft (see [entities.md](entities.md#healers)).
 * `CL_Entity::Interpolate` (**0x4bbe10**): dead-reckoning plus exponential error correction. The rate is the console variable `movement_smoothing` (float `@0x67af84`, default 4.0/s; alpha = rate·dt, clamped to 1). This is cosmetic only: the server simulates all movement, and the client only interpolates.
+  * It moves the dead-reckoned position `+0x38` by a velocity times the frame time (settings `+0x1a0`), then adds alpha × (`+0x38` − `+0x44`) to the shown position `+0x44`. The shown position gets no velocity term. So at a steady speed v, the shown position and the drawn model trail the dead-reckoned position by about v / rate: 5 m at 20 m/s.
 
 ### Client squads (`CL_Squad`)
 

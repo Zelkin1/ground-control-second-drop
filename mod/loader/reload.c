@@ -1,5 +1,5 @@
-// Loading the core (gcsd_core.dll) and loading it again whenever its file changes, while the
-// game runs. The loader runs a copy of the file in the temporary folder; the original file then
+// The loader loads the core (gcsd_core.dll), and loads it again whenever its file changes while
+// the game runs. It runs a copy of the file in the temporary folder; the original file then
 // stays unlocked, and a new build can replace it. Before each reload, the loader stops the old
 // core, removes its hooks, and frees its memory.
 #include <stdio.h>
@@ -13,8 +13,8 @@
 #define MAP_NAME_BYTES 64                             // Longer map names are cut.
 
 // The most hooks that one core may install; `install_core_hook()` refuses and logs any hook
-// beyond it. With every feature on, the core installs 35 hooks; the limit leaves room for more.
-#define MAX_CORE_HOOKS 64
+// beyond it. With every feature on, the core installs 67 hooks; the limit leaves room for more.
+#define MAX_CORE_HOOKS 128
 
 // A hook that the core installed, with what `remove_hook()` needs to restore the game code.
 typedef struct {

@@ -1,5 +1,6 @@
-// Function hooks by code patching in memory. The first bytes of a game function become a jump to
-// the hook, and a trampoline runs those bytes, then jumps back into the function:
+// This file installs function hooks by patching code in memory. The first bytes of a game
+// function become a jump to the hook, and a trampoline runs those bytes, then jumps back into
+// the function:
 //
 //   game function:  [jmp hook][nop...][rest of the function]
 //                                     ^

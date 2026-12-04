@@ -1,5 +1,5 @@
-// The loader's start, its log file gcsd.log, and the game folder path. The core writes to the
-// same log through `CoreHost.write_log_line`.
+// This file starts the loader, writes its log file gcsd.log, and finds the game folder path. The
+// core writes to the same log through `CoreHost.write_log_line`.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>

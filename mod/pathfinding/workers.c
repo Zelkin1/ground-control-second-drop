@@ -1,4 +1,4 @@
-// Pool of worker threads for the route set-ups and route plans that run in parallel. Jobs go
+// A pool of worker threads runs the route set-ups and route plans in parallel. Jobs go
 // into a ring buffer; each thread, and the thread that waits for the jobs, claims the next
 // unclaimed job with an atomic compare-and-swap. A semaphore wakes the sleeping threads.
 #include <stdbool.h>
@@ -165,18 +165,18 @@ double read_clock_seconds(void) {
 }
 
 
-// `get_core_count` returns the number of logical processors that Windows reports.
-static int get_core_count(void) {
+// `get_processor_count` returns the number of logical processors that Windows reports.
+int get_processor_count(void) {
     SYSTEM_INFO system_info;
     GetSystemInfo(&system_info);
     return (int)system_info.dwNumberOfProcessors;
 }
 
 
-// `start_workers` starts one thread per processor core but one, since the thread that waits
+// `start_workers` starts one thread per logical processor but one, since the thread that waits
 // for the jobs runs jobs too, and installs the handlers that stop the threads.
 static void start_workers(void) {
-    worker_count = get_core_count() - 1;
+    worker_count = get_processor_count() - 1;
 
     // `worker_threads` holds `MAXIMUM_WAIT_OBJECTS` threads, the most that one call to
     // `WaitForMultipleObjects` in `stop_workers` waits for. Without the cap, a machine with

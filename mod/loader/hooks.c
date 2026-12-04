@@ -1,6 +1,6 @@
-// Game hooks of the loader DLL. They stay in place for the whole game session and forward each
-// event to the reloadable core through `CoreApi`. Without a loaded core, the game code runs as
-// in the base game.
+// This file holds the game hooks of the loader DLL. They stay in place for the whole game
+// session and forward each event to the reloadable core through `CoreApi`. Without a loaded
+// core, the game code runs as in the base game.
 #include <windows.h>
 #include <string.h>
 

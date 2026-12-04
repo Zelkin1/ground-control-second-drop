@@ -1,11 +1,12 @@
-// Unit types of the three factions, and the table that maps each Crayven type to the type
-// with the same role in another faction. Scenarios are written with the Crayven types, and
-// `--faction` swaps them for the chosen faction.
+// This file defines the unit types of the three factions, and the table that maps each Crayven
+// type to the type with the same role in another faction. Scenarios are written with the
+// Crayven types, and `--faction` swaps them for the chosen faction. Only `bigsquads` uses an
+// Order type directly.
 //
 // The `name` fields are the game's unit names. The values come from the unit files
 // `ENTFILES/*.ENT` in the game archives, where DATA2.sdf overrides Data0.sdf;
-// `tools/common/sdf.py` extracts them. A unit file without `TurnOffset` gets the game's default close range of 5
-// (NOTES.md, "Unit data").
+// `tools/common/sdf.py` extracts them. A unit file without `TurnOffset` gets the game's default
+// close range of 5 (NOTES.md, "Unit data").
 
 #include "sim.h"
 #include "simulator.h"
@@ -223,6 +224,21 @@ static const UnitType ORDER_TEMPLAR = {
     .close_range = 5,
     .terrain_class = 2,
     .units_per_squad = 4,
+};
+
+// The Faithful type is public, unlike the other Order types: no Crayven type has squads of 12
+// members, and `get_faction_unit_type()` could not reach it. The `bigsquads` scenario uses it.
+const UnitType FAITHFUL = {
+    .name = "wc_faithful",
+    .faction = FACTION_ORDER,
+    .radius = 1.3f,
+    .top_speed = 10,
+    .acceleration = 110,
+    .friction = 100,
+    .turn_rate = 4.0f,
+    .close_range = 5,
+    .terrain_class = 2,
+    .units_per_squad = 12,
 };
 
 // Phoenix types, reached only through `get_faction_unit_type()`.

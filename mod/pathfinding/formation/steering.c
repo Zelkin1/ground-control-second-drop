@@ -1,7 +1,8 @@
-// Steers each squad member for one tick while its squad moves in formation. Each member follows
-// its slot, which moves with the squad anchor along the route. When the slot is far or out of
-// sight, the member drives back to its lane instead. ORCA avoidance, detours, bend speed limits,
-// and the final approach to the parking position are applied on top.
+// This file steers each squad member for one tick while its squad moves in formation. Each
+// member follows its slot, and the slot moves with the squad anchor along the route. When the
+// slot is far or out of sight, the member drives back to its lane instead. ORCA avoidance,
+// detours, bend speed limits, and the final approach to the parking position are applied on
+// top.
 
 #include <string.h>
 

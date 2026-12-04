@@ -9,11 +9,14 @@
 # `-msse2 -mfpmath=sse` makes the float math of the simulator itself use SSE, not the x87 unit.
 # TODO: confirm why. Code hooked into the game needs SSE to keep full precision, because the game
 # sets the x87 precision mode, but it is not known whether the simulator needs it too.
+# `-msse4.1` matches the mod build (mod/build.sh), where `floorf` compiles to one `roundss`
+# instruction in place of a library call. sim.exe then needs a processor with SSE4.1.
 #
 # Sources: the script compiles the mod's squad movement code from mod/pathfinding/: sim.h, the
-# switches, the map clearance fields, the worker threads and the clock, the matching of squads to
-# the target positions of a group order, the base game steps in game/, formation following with the coordination between squads in formation/, and neural
-# pathing in neural/.
+# switches, the map clearance fields, the worker threads and the clock; the matching of squads to
+# the target positions of a group order in groups/; the base game steps in game/; the path search
+# and route following in route/; the coordination between squads in coordination/; formation
+# following in formation/; and neural pathing in neural/.
 # simulator/src/ holds the simulator alone: the main loop, the unit types, the scenarios, the
 # metrics, the training rollouts and orders, the path search check, and in
 # simulator/src/game/ the rebuilt movement of the original game and the mapping of gc.exe.
@@ -27,9 +30,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 COMPILER=tools/toolchain/llvm-mingw/bin/i686-w64-mingw32-clang
-COMPILE_FLAGS=(-std=c11 -O2 -msse2 -mfpmath=sse -Wall -Wextra)
+COMPILE_FLAGS=(-std=c11 -O2 -msse2 -msse4.1 -mfpmath=sse -Wall -Wextra)
 PATHFINDING_DIR=mod/pathfinding
 INCLUDE_FLAGS=(-I"$PATHFINDING_DIR" -I"$PATHFINDING_DIR/game" -I"$PATHFINDING_DIR/formation"
+    -I"$PATHFINDING_DIR/route" -I"$PATHFINDING_DIR/groups"
     -I"$PATHFINDING_DIR/neural" -Isimulator/src)
 LINK_FLAGS=(-static -Wl,--image-base,0x10000 -Wl,--disable-dynamicbase)
 SOURCES=(
@@ -38,18 +42,19 @@ SOURCES=(
     simulator/src/metrics.c simulator/src/game/movement.c
     simulator/src/game/physics.c simulator/src/game/squad.c simulator/src/game/boarding.c
     "$PATHFINDING_DIR/maps.c" "$PATHFINDING_DIR/workers.c" "$PATHFINDING_DIR/switches.c"
-    "$PATHFINDING_DIR/group_places.c"
+    "$PATHFINDING_DIR/groups/group_places.c"
     "$PATHFINDING_DIR/game/game.c" "$PATHFINDING_DIR/game/mover_steps.c"
-    "$PATHFINDING_DIR/game/reroute.c" "$PATHFINDING_DIR/game/moving_ahead.c"
-    "$PATHFINDING_DIR/formation/avoidance.c" "$PATHFINDING_DIR/formation/route.c"
-    "$PATHFINDING_DIR/formation/smoothing.c" "$PATHFINDING_DIR/formation/lanes.c"
+    "$PATHFINDING_DIR/coordination/reroute.c" "$PATHFINDING_DIR/coordination/moving_ahead.c"
+    "$PATHFINDING_DIR/formation/avoidance.c" "$PATHFINDING_DIR/route/route.c"
+    "$PATHFINDING_DIR/route/smoothing.c" "$PATHFINDING_DIR/formation/lanes.c"
     "$PATHFINDING_DIR/formation/formation.c" "$PATHFINDING_DIR/formation/steering.c"
-    "$PATHFINDING_DIR/formation/coordination.c" "$PATHFINDING_DIR/formation/tuning.c"
-    "$PATHFINDING_DIR/formation/stamping.c" "$PATHFINDING_DIR/formation/detour.c"
+    "$PATHFINDING_DIR/coordination/coordination.c" "$PATHFINDING_DIR/formation/tuning.c"
+    "$PATHFINDING_DIR/coordination/stamping.c" "$PATHFINDING_DIR/formation/detour.c"
+    "$PATHFINDING_DIR/formation/permutation_solver.c"
     "$PATHFINDING_DIR/neural/neural_net.c" "$PATHFINDING_DIR/neural/neural_inputs.c"
     "$PATHFINDING_DIR/neural/neural_driving.c" "$PATHFINDING_DIR/neural/distance_field.c"
     simulator/src/rollout.c simulator/src/training_orders.c simulator/src/search_check.c
-    "$PATHFINDING_DIR/game/path_search.c"
+    "$PATHFINDING_DIR/route/path_search.c"
 )
 OBJECT_DIR=build/obj
 mkdir -p "$OBJECT_DIR"
@@ -61,7 +66,8 @@ is_object_current() {
     local object=$2
     [ -f "$object" ] && [ "$object" -nt "$source" ] || return 1
     for header in "$PATHFINDING_DIR"/*.h "$PATHFINDING_DIR"/game/*.h \
-        "$PATHFINDING_DIR"/formation/*.h "$PATHFINDING_DIR"/neural/*.h simulator/src/*.h; do
+        "$PATHFINDING_DIR"/formation/*.h "$PATHFINDING_DIR"/route/*.h \
+        "$PATHFINDING_DIR"/groups/*.h "$PATHFINDING_DIR"/neural/*.h simulator/src/*.h; do
         [ "$object" -nt "$header" ] || return 1
     done
 }

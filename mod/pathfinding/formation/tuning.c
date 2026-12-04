@@ -1,4 +1,4 @@
-// Driving parameters per faction. The field meanings are listed in `FactionTuning`.
+// This file sets the driving parameters per faction. `FactionTuning` lists the field meanings.
 
 #include "formation.h"
 

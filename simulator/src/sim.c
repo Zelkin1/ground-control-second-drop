@@ -1,7 +1,7 @@
-// Entry point of the simulator. It parses the command line, then runs each chosen scenario once
-// per chosen avoidance mode. Each run ticks the simulated game until all squads have been idle
-// for a few seconds, then prints the results and the compute time per tick. With `--trace`,
-// it also writes the runs as one JSON file:
+// sim.c is the entry point of the simulator. It parses the command line, then runs each chosen
+// scenario once per chosen avoidance mode. Each run ticks the simulated game until all squads
+// have been idle for a few seconds, then prints the results and the compute time per tick. With
+// `--trace`, it also writes the runs as one JSON file:
 //
 //   {"dt": tick, "frame_dt": frame interval, "runs": [
 //       {...run header..., frames..., "squads": [...], grid}, ...]}

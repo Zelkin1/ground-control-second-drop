@@ -7,9 +7,9 @@
 #include "distance_field.h"
 #include "path_search.h"
 
-// Squad orders: the route search at an order, the set-up of the move (final parking positions
-// and the routes of the members), and the arrival. It copies the game's squad (see
-// docs/game/movement.md) and adds the set-ups of the formation modes and of neural pathing.
+// Squad orders: this file runs the route search at an order, sets up the move (final parking
+// positions and the routes of the members), and handles the arrival. It copies the game's squad
+// (see docs/game/movement.md) and adds the set-ups of the formation modes and of neural pathing.
 
 #define SQUAD_SEARCH_BUDGET 60                 // expansions per tick, as in the game
 #define SQUAD_SEARCH_TOLERANCE_METERS 0.0f     // the route ends exactly at the destination
@@ -618,6 +618,17 @@ void update_squad(Squad *squad) {
     bool is_hand_made = is_hand_made_planning_active();
     if (is_hand_made)
         advance_anchor(squad);
+    // WHY: with `--formationboarding`, the mod gives a squad back to the game chase once its
+    // anchor reaches the carrier or the carrier leaves the order point; the members keep their
+    // speed.
+    if (is_carrier_chase_due(squad)) {
+        squad->state = SQUAD_ARRIVED;
+        squad->arrive_time_seconds = now_seconds;
+        squad->is_settled = false;
+        if (!is_neural_planning_active())
+            reroute_around_parked(squad);
+        return;
+    }
     if (!update_arrival(squad)) {
         if (is_hand_made) {
             update_settled(squad);

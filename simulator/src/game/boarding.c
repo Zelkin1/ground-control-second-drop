@@ -59,6 +59,22 @@ void aim_at_carrier(Unit *unit) {
 }
 
 
+bool is_carrier_chase_due(const Squad *squad) {
+    if (!is_formation_boarding_on || squad->unit_count == 0)
+        return false;
+    int carrier_index = units[squad->first_unit_index].target_unit_index;
+    if (carrier_index == NO_TARGET_UNIT)
+        return false;
+    float end_distance = squad->route_length - ROUTE_END_EPSILON_METERS;
+    if (squad->anchor_distance >= end_distance)
+        return true;
+    const Unit *carrier = &units[carrier_index];
+    float boarding_distance = BOARDING_RADII * carrier->unit_type->radius;
+    float distance_squared = length_squared(sub(carrier->position, squad->destination));
+    return distance_squared > boarding_distance * boarding_distance;
+}
+
+
 // ride_in_carrier keeps a boarded unit at the position and heading of its carrier, stopped.
 void ride_in_carrier(Unit *unit) {
     const Unit *carrier = &units[unit->target_unit_index];

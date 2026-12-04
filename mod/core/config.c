@@ -1,9 +1,9 @@
-// Reads gcsd_settings.ini, the settings file in the game folder, at each load of the core, and
-// rewrites its lines for the game options: each changed setting of the "second drop" tab
-// (mod_options.c), the "resolution" line when the video menu applies a modern size, and the
-// "ai_voice_volume" line when the player accepts the options with the AI voice slider moved.
-// Each line is "name = value", and text after '#' is a comment. While the file is missing, the
-// core keeps the default settings.
+// The core reads gcsd_settings.ini, the settings file in the game folder, at each of its loads,
+// and rewrites lines of the file for the game options: each changed setting of the "second
+// drop" tab (mod_options.c), the "resolution" line when the video menu applies a modern size,
+// and the "ai_voice_volume" line when the player accepts the options with the AI voice slider
+// moved. Each line is "name = value", and text after '#' is a comment. While the file is
+// missing, the core keeps the default settings.
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,6 +135,22 @@ static bool apply_ai_voice_volume(const char *value, ModConfig *config) {
 }
 
 
+// `apply_grass_mip_bias` stores "grass_mip_bias", the mipmap level bias of the grass texture
+// under trilinear filtering, from `GRASS_MIP_BIAS_MIN` to `GRASS_MIP_BIAS_MAX`. Returns false,
+// after a log line, for a value outside that range.
+static bool apply_grass_mip_bias(const char *value, ModConfig *config) {
+    float bias;
+    bool is_number = read_number(value, &bias);
+    if (is_number && bias >= GRASS_MIP_BIAS_MIN && bias <= GRASS_MIP_BIAS_MAX) {
+        config->grass_mip_bias = bias;
+        write_log("grass_mip_bias %.2f", bias);
+        return true;
+    }
+    write_log(CONFIG_FILE_NAME ": grass_mip_bias '%s' is not a number from %.0f to %.0f", value,
+              GRASS_MIP_BIAS_MIN, GRASS_MIP_BIAS_MAX);
+    return false;
+}
+
 
 // `apply_music_loop_pause` stores "music_loop_pause", the pause in seconds between two plays of
 // the music. Returns false, after a log line, for a value that is not a whole number of 0 or more.
@@ -145,6 +161,113 @@ static bool apply_music_loop_pause(const char *value, ModConfig *config) {
     }
     write_log(CONFIG_FILE_NAME ": music_loop_pause '%s' is not a whole number of 0 or more",
               value);
+    return false;
+}
+
+
+// A setting of `ModConfig` whose value is a whole number within limits.
+typedef struct {
+    const char *name;                  // name in the settings file
+    int *number;                       // field of `ModConfig` that the value sets
+    int min_value;                     // lowest valid value
+    int max_value;                     // highest valid value
+} WholeSetting;
+
+
+// `find_whole_setting` copies the whole-number setting `name` of `ModConfig` into `setting`,
+// with its field in `config`. Returns false for other names.
+static bool find_whole_setting(const char *name, ModConfig *config, WholeSetting *setting) {
+    const WholeSetting settings[] = {
+        {
+            .name = "grass_density",
+            .number = &config->grass_density_percent,
+            .min_value = GRASS_DENSITY_MIN_PERCENT,
+            .max_value = GRASS_DENSITY_MAX_PERCENT,
+        },
+        {
+            .name = "grass_distance",
+            .number = &config->grass_distance_meters,
+            .min_value = GRASS_DISTANCE_MIN_METERS,
+            .max_value = GRASS_DISTANCE_MAX_METERS,
+        },
+        {
+            .name = "grass_size",
+            .number = &config->grass_size_percent,
+            .min_value = GRASS_SIZE_MIN_PERCENT,
+            .max_value = GRASS_SIZE_MAX_PERCENT,
+        },
+        {
+            .name = "grass_brightness",
+            .number = &config->grass_brightness_percent,
+            .min_value = GRASS_BRIGHTNESS_MIN_PERCENT,
+            .max_value = GRASS_BRIGHTNESS_MAX_PERCENT,
+        },
+        {
+            .name = "grass_wind",
+            .number = &config->grass_wind_percent,
+            .min_value = GRASS_WIND_MIN_PERCENT,
+            .max_value = GRASS_WIND_MAX_PERCENT,
+        },
+        {
+            .name = "grass_gust_sheen",
+            .number = &config->grass_gust_sheen_percent,
+            .min_value = GRASS_GUST_SHEEN_MIN_PERCENT,
+            .max_value = GRASS_GUST_SHEEN_MAX_PERCENT,
+        },
+        {
+            .name = "grass_gust_sheen_fog",
+            .number = &config->grass_gust_sheen_fog_percent,
+            .min_value = GRASS_GUST_SHEEN_MIN_PERCENT,
+            .max_value = GRASS_GUST_SHEEN_MAX_PERCENT,
+        },
+        {
+            .name = "grass_sparsity",
+            .number = &config->grass_sparsity_percent,
+            .min_value = GRASS_SPARSITY_MIN_PERCENT,
+            .max_value = GRASS_SPARSITY_MAX_PERCENT,
+        },
+        {
+            .name = "tree_wind",
+            .number = &config->tree_wind_percent,
+            .min_value = TREE_WIND_MIN_PERCENT,
+            .max_value = TREE_WIND_MAX_PERCENT,
+        },
+        {
+            .name = "tree_leaf_grass_color",
+            .number = &config->tree_leaf_grass_color_percent,
+            .min_value = TREE_LEAF_GRASS_COLOR_MIN_PERCENT,
+            .max_value = TREE_LEAF_GRASS_COLOR_MAX_PERCENT,
+        },
+        {
+            .name = "grass_edge_softness",
+            .number = &config->grass_edge_softness_percent,
+            .min_value = GRASS_EDGE_SOFTNESS_MIN_PERCENT,
+            .max_value = GRASS_EDGE_SOFTNESS_MAX_PERCENT,
+        },
+    };
+    int setting_count = sizeof settings / sizeof settings[0];
+    for (int setting_index = 0; setting_index < setting_count; setting_index++) {
+        if (!strcmp(name, settings[setting_index].name)) {
+            *setting = settings[setting_index];
+            return true;
+        }
+    }
+    return false;
+}
+
+
+// `apply_whole_setting` sets the field of `setting` from a whole number within its limits. Any
+// other value is logged, keeps the current number, and makes the function return false.
+static bool apply_whole_setting(const WholeSetting *setting, const char *value) {
+    int number;
+    bool is_whole = read_whole_number(value, &number);
+    if (is_whole && number >= setting->min_value && number <= setting->max_value) {
+        *setting->number = number;
+        write_log("%s %d", setting->name, number);
+        return true;
+    }
+    write_log(CONFIG_FILE_NAME ": %s '%s' is not a whole number from %d to %d", setting->name,
+              value, setting->min_value, setting->max_value);
     return false;
 }
 
@@ -205,6 +328,76 @@ static bool find_on_off_setting(const char *name, ModConfig *config, OnOffSettin
             .flag = &config->is_dropship_reinforce_on,
             .is_logged = true,
         },
+        {
+            .name = "dropship_call_explored",
+            .flag = &config->is_dropship_call_explored_on,
+            .is_logged = true,
+        },
+        {
+            .name = "camera_zoom_range",
+            .flag = &config->is_camera_zoom_range_on,
+            .is_logged = true,
+        },
+        {
+            .name = "borderless",
+            .flag = &config->is_borderless_on,
+            .is_logged = true,
+        },
+        {
+            .name = "grass",
+            .flag = &config->is_grass_on,
+            .is_logged = true,
+        },
+        {
+            .name = "grass_trample",
+            .flag = &config->is_grass_trample_on,
+            .is_logged = true,
+        },
+        {
+            .name = "grass_soft_edges",
+            .flag = &config->is_grass_soft_edges_on,
+            .is_logged = true,
+        },
+        {
+            .name = "grass_trilinear",
+            .flag = &config->is_grass_trilinear_on,
+            .is_logged = true,
+        },
+        {
+            .name = "fog_of_war",
+            .flag = &config->is_fog_of_war_on,
+            .is_logged = true,
+        },
+        {
+            .name = "fog_of_war_gray",
+            .flag = &config->is_fog_of_war_gray_on,
+            .is_logged = true,
+        },
+        {
+            .name = "fog_of_war_gray_only",
+            .flag = &config->is_fog_of_war_gray_only_on,
+            .is_logged = true,
+        },
+        {
+            .name = "fog_of_war_fade",
+            .flag = &config->is_fog_of_war_fade_on,
+            .is_logged = true,
+        },
+        {
+            .name = "terrain_renderer",
+            .flag = &config->is_terrain_renderer_on,
+            .is_logged = true,
+        },
+        {
+            .name = "grass_hide_game_weeds",
+            .flag = &config->is_game_weeds_hidden,
+            .is_logged = true,
+        },
+        {
+            .name = "detailed_trees",
+            .flag = &config->is_detailed_trees_on,
+            .is_logged = true,
+        },
     };
     int setting_count = sizeof settings / sizeof settings[0];
     for (int setting_index = 0; setting_index < setting_count; setting_index++) {
@@ -236,12 +429,15 @@ static bool apply_switch(const char *name, const char *value) {
 }
 
 
-// `apply_config_setting` looks for `name` first among the settings of `ModConfig` and the route
-// set-up budget, and last among the on/off switches of formation following.
+// `apply_config_setting` looks for `name` first among the settings of `ModConfig`, and last
+// among the on/off switches of formation following.
 bool apply_config_setting(const char *name, const char *value, ModConfig *config) {
     OnOffSetting on_off_setting;
     if (find_on_off_setting(name, config, &on_off_setting))
         return apply_on_off(&on_off_setting, value);
+    WholeSetting whole_setting;
+    if (find_whole_setting(name, config, &whole_setting))
+        return apply_whole_setting(&whole_setting, value);
     if (!strcmp(name, "reverse_key"))
         return apply_reverse_key(value, config);
     if (!strcmp(name, "resolution"))
@@ -254,6 +450,8 @@ bool apply_config_setting(const char *name, const char *value, ModConfig *config
         return apply_music_loop_pause(value, config);
     if (!strcmp(name, "ai_voice_volume"))
         return apply_ai_voice_volume(value, config);
+    if (!strcmp(name, "grass_mip_bias"))
+        return apply_grass_mip_bias(value, config);
     return apply_switch(name, value);
 }
 

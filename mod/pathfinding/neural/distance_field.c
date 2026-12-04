@@ -1,11 +1,11 @@
-// Distance fields of the neural pathing: for each squad, the travel cost from each cell near
-// its route to the destination cell. The fields cover only a band around the route that the
-// base game search found, which makes them much faster to compute than fields over the whole
-// grid.
+// Distance fields of the neural pathing: for each squad, a field holds the travel cost from each
+// cell near its route to the destination cell. The fields cover only a band around the route
+// that the base game search found. They are then much faster to compute than fields over the
+// whole grid.
 //
-// Costs are counted in thirds of a cell side. A straight step costs 3 and a diagonal step 4,
-// whose ratio approximates sqrt(2) with small whole numbers. Entering a cell near blocking
-// terrain adds up to `WALL_COST_THIRDS`, which makes ways along walls cost more.
+// Costs are counted in thirds of a cell side. A straight step costs 3 and a diagonal step 4; the
+// ratio 4 / 3 approximates sqrt(2) with small whole numbers. Entering a cell near blocking
+// terrain adds up to `WALL_COST_THIRDS`; ways along walls then cost more.
 //
 //   Step costs from the cell C to its 8 neighbors:
 //

@@ -1,6 +1,7 @@
-// Pool of worker threads (workers.c) that runs jobs in parallel, and the clock that measures
-// computation time. sim.h includes this header, and so does workers.c, which includes windows.h
-// instead of sim.h; otherwise, the two would need separate copies of the `WorkerJob` typedef.
+// This header declares a pool of worker threads (workers.c) that runs jobs in parallel, and the
+// clock that measures computation time. Both sim.h and workers.c include this header, and
+// workers.c includes windows.h instead of sim.h. Without the shared header, the two would need
+// separate copies of the `WorkerJob` typedef.
 #ifndef WORKERS_H
 #define WORKERS_H
 
@@ -13,7 +14,7 @@ typedef void WorkerJob(void *argument);
 void stop_workers(void);
 
 // `submit_job` queues `job` to run with `argument`, and at the first call starts one worker
-// thread per processor core but one. The job runs with the floating-point modes of the calling
+// thread per logical processor but one. The job runs with the floating-point modes of the calling
 // thread. At most 128 jobs may be queued between two calls to `wait_for_jobs`; more could
 // overwrite jobs that have not run yet.
 void submit_job(WorkerJob *job, void *argument);
@@ -25,5 +26,8 @@ void wait_for_jobs(void);
 // arbitrary start, and is meant for measuring computation time. Only differences between two
 // readings are meaningful.
 double read_clock_seconds(void);
+
+// `get_processor_count` returns the number of logical processors that Windows reports.
+int get_processor_count(void);
 
 #endif

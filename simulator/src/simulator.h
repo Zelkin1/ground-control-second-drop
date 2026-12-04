@@ -1,6 +1,6 @@
-// Declarations that only the simulator uses: map tools, unit types and profiles, scenarios,
+// Only the simulator uses these declarations: map tools, unit types and profiles, scenarios,
 // rollout recording, the result table, the replay trace, and the clock. They are kept out of
-// sim.h, which the game mod also compiles.
+// sim.h, because the game mod also compiles sim.h.
 #ifndef SIMULATOR_H
 #define SIMULATOR_H
 
@@ -31,7 +31,8 @@ extern const char *FACTION_NAME[FACTION_COUNT];
 extern const char *PROFILE_NAME[PROFILE_COUNT];
 extern const float PROFILE_SPEED_MODIFIER[PROFILE_COUNT];
 
-// Crayven unit types that the scenarios use. The types of the other factions are reached
+// Unit types that the scenarios use: Crayven types, and the Order type `FAITHFUL`, which has no
+// Crayven type of the same squad size. The other types of the other factions are reached
 // through `get_faction_unit_type`.
 extern const UnitType MEDIUM_TANK;
 extern const UnitType LIGHT_TANK;
@@ -41,13 +42,14 @@ extern const UnitType COMMAND_APC;
 extern const UnitType SCOUT_VEHICLE;
 extern const UnitType ARTILLERY_VEHICLE;
 extern const UnitType JAEGER;
+extern const UnitType FAITHFUL;
 
 // `get_faction_unit_type` returns the unit type of `faction` that has the same role as the
 // Crayven type `unit_type`. A type that is not a Crayven type is returned unchanged.
 const UnitType *get_faction_unit_type(const UnitType *unit_type, int faction);
 
 // Number of scenarios, and number of those that run when no scenario is named.
-#define SCENARIO_COUNT 18
+#define SCENARIO_COUNT 19
 #define RUN_ORDER_COUNT 15
 
 // Formation layouts of the scenario squads (`--layout`).

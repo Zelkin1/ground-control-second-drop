@@ -1,8 +1,8 @@
 #ifndef GAME_H
 #define GAME_H
 
-// Access to the game's terrain grid and to the game functions for path search, ray casts, and
-// formation layout. These functions use `gc.exe` code and data at fixed addresses. They work
+// These functions access the game's terrain grid and call the game functions for path search,
+// ray casts, and formation layout. They use `gc.exe` code and data at fixed addresses. They work
 // inside the game, and in another process after `gc_load()` has mapped `gc.exe` into it.
 
 #include <stdbool.h>

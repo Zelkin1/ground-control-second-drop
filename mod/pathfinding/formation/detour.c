@@ -1,6 +1,6 @@
-// Detours for formation members that get stuck behind terrain. When a member stops making
-// progress and its target is out of sight, a short path search finds a way to a point ahead on
-// its lane, and the member follows that path until its target is in sight again.
+// This file plans detours for formation members that get stuck behind terrain. When a member
+// stops making progress and its target is out of sight, a short path search finds a way to a
+// point ahead on its lane, and the member follows that path until its target is in sight again.
 
 #include "sim.h"
 #include "formation.h"

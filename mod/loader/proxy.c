@@ -1,6 +1,6 @@
-// The entry point of the loader, a proxy of the system wsock32.dll. gc.exe loads this DLL from
-// its own folder in place of the system one, and the export stubs that tools/mod/gen_proxy.py
-// writes pass every call on to the real DLL.
+// This file is the entry point of the loader, a proxy of the system wsock32.dll. gc.exe loads
+// this DLL from its own folder in place of the system one, and the export stubs that
+// tools/mod/gen_proxy.py writes pass every call on to the real DLL.
 #include <windows.h>
 
 #include "mod.h"

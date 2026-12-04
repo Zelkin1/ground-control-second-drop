@@ -7,18 +7,11 @@
 #include "sim.h"
 
 // Entity fields.
-#define ENTITY_RADIUS 0x24
 #define ENTITY_ALIVE 0x3c
 #define ENTITY_SQUAD_ID 0x3e
 #define ENTITY_INVULNERABLE 0xa8
 #define ENTITY_KILLER_SQUAD_ID 0xb8                 // read by the game for the kill credit
 #define ENTITY_KILLER_CLIENT 0xbc                   // client of the killer squad
-
-// Mover type of a unit type (int field of the type object).
-#define TYPE_MOVER_TYPE 0x38
-#define MOVER_TYPE_FOOT 1
-#define MOVER_TYPE_VEHICLE 3
-#define MOVER_TYPE_HOVER 4
 
 // The game damage function hits a unit only when the byte at `DAMAGE_LIMIT_ADDRESS` is 0 or
 // the unit's squad has its `SQUAD_DAMAGE_FLAG` byte set. TODO: confirm what both bytes mean.
@@ -41,7 +34,7 @@
 // before they overlapped in nearly every contact. Its contact test most likely uses larger
 // bodies (TODO: confirm the radius at +0xc of the collision object, which the physics reads).
 #define CRUSH_MIN_SPEED_METERS_PER_SECOND 1.0f
-#define CRUSH_CONTACT_MARGIN_METERS 0.6f            // added to the sum of both radii
+#define CRUSH_CONTACT_MARGIN_METERS 0.5f            // added to the sum of both radii
 
 typedef void(THISCALL *KillUnitFunction)(void *entity, uint8_t with_effect);
 typedef uint8_t(THISCALL *PhysicsFunction)(void *mover, void *old_position);
@@ -127,17 +120,6 @@ static CrushUnit make_crush_unit(void *entity, const void *squad_object, int slo
 }
 
 
-// `is_on_ground` tells whether a unit can take part in run-overs: it is alive, active, has a
-// mover, and is not carried by another unit.
-static bool is_on_ground(const void *entity) {
-    bool is_alive = read_byte(entity, ENTITY_ALIVE) != 0;
-    bool is_active = read_byte(entity, ENTITY_ACTIVE) != 0;
-    bool is_carried = read_pointer(entity, ENTITY_CARRIER) != NULL;
-    bool has_mover = read_pointer(entity, ENTITY_MOVER) != NULL;
-    return is_alive && is_active && has_mover && !is_carried;
-}
-
-
 // `list_crush_units` fills the vehicle and foot unit lists from the members of all squads,
 // for the contact tests of the next frame. Ground vehicles and hovercraft both count as
 // vehicles; units of other mover types are left out.
@@ -154,9 +136,8 @@ static void list_crush_units(void) {
             void *entity = members[member_index];
             if (!is_on_ground(entity))
                 continue;
-            const void *type_object = read_pointer(entity, ENTITY_TYPE);
-            int mover_type = read_int(type_object, TYPE_MOVER_TYPE);
-            bool is_vehicle = mover_type == MOVER_TYPE_VEHICLE || mover_type == MOVER_TYPE_HOVER;
+            int mover_type = read_mover_type(entity);
+            bool is_vehicle = is_vehicle_mover_type(mover_type);
             CrushUnit unit = make_crush_unit(entity, squad_object, slot_index);
 
             // Units beyond `MAX_UNITS` in a list are left out for this frame.
@@ -312,10 +293,9 @@ void note_crush_frame(bool is_active) {
 }
 
 
-// `install_crush_hook` hooks the game physics step when `--crush` is on.
+// `install_crush_hook` hooks the game physics step, also while `--crush` is off. The hook then
+// tests no contacts: `note_crush_frame` keeps the unit lists empty.
 void install_crush_hook(InstallHookFunction install_hook) {
-    if (!is_crush_on)
-        return;
     original_physics = install_hook(PHYSICS_ADDRESS, PHYSICS_STOLEN_BYTES,
                                     (const void *)hook_physics);
     if (!original_physics)

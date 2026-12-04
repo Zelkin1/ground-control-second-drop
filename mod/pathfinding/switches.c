@@ -1,5 +1,5 @@
-// On/off switches of the mod features and their command line names. docs/SWITCHES.md
-// describes what each switch changes. The values below are the defaults.
+// This file defines the on/off switches of the mod features and their command line names.
+// docs/SWITCHES.md describes what each switch changes. The values below are the defaults.
 #include <string.h>
 
 #include "sim.h"
@@ -10,6 +10,7 @@ bool is_full_search_on = true;
 bool is_set_up_threads_on = true;
 bool is_orca_on = true;
 bool is_squad_boarding_on = false;
+bool is_formation_boarding_on = false;
 bool is_parked_push_on = true;
 bool is_squad_friend_on = true;
 bool is_game_layout_on = true;
@@ -50,6 +51,10 @@ static const OnOffSwitch ON_OFF_SWITCHES[] = {
     {
         .name = "--squadboarding",
         .value = &is_squad_boarding_on,
+    },
+    {
+        .name = "--formationboarding",
+        .value = &is_formation_boarding_on,
     },
     {
         .name = "--parkedpush",

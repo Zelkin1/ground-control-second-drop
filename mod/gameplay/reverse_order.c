@@ -27,7 +27,9 @@ typedef uint8_t(THISCALL *QueueMoveFunction)(void *squad_object, const void *poi
 
 static OrderMoveFunction original_order_move;
 static QueueMoveFunction original_queue_move;
-static int reverse_key;                             // virtual key code from gcsd_settings.ini
+// Each key check reads `reverse_key` from the mod config. A change in the options then needs no
+// game restart.
+static const ModConfig *reverse_config;
 
 // Addresses of the queued items that were queued with the reverse key held, oldest first.
 static const void *reverse_items[MAX_REVERSE_ITEMS];
@@ -36,7 +38,7 @@ static int reverse_item_count;
 
 // `is_reverse_key_down` tells whether the reverse key is held at the time of the call.
 static bool is_reverse_key_down(void) {
-    return (GetAsyncKeyState(reverse_key) & KEY_DOWN_BIT) != 0;
+    return (GetAsyncKeyState(reverse_config->reverse_key) & KEY_DOWN_BIT) != 0;
 }
 
 
@@ -100,10 +102,10 @@ static uint8_t THISCALL hook_queue_move(void *squad_object, const void *point,
 }
 
 
-// `install_reverse_order_hook` hooks the game move order and move queue, and reads the reverse
-// key from `config`.
+// `install_reverse_order_hook` hooks the game move order and move queue, and keeps `config`, from
+// which the hooks read the reverse key.
 void install_reverse_order_hook(InstallHookFunction install_hook, const ModConfig *config) {
-    reverse_key = config->reverse_key;
+    reverse_config = config;
     reverse_item_count = 0;
     original_order_move = install_hook(ORDER_MOVE_ADDRESS, ORDER_MOVE_STOLEN_BYTES,
                                        (const void *)hook_order_move);

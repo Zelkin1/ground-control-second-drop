@@ -69,6 +69,7 @@ The values come from the game's unit files (the .ENT files in Data0.sdf, with th
 | `ORDER_SCOUT_VEHICLE` (wc_scoutvehicle) | Order | 3.0 | 37 | 125 | 105 | 2.6 | 100 | 3 |
 | `ORDER_ARTILLERY_VEHICLE` (wc_artilleryvehicle) | Order | 4.5 | 21 | 27 | 15 | 2.2 | 5 | 1 |
 | `ORDER_TEMPLAR` (wc_templar) | Order | 1.3 | 13 | 110 | 100 | 4.0 | 5 | 4 |
+| `FAITHFUL` (wc_faithful) | Order | 1.3 | 10 | 110 | 100 | 4.0 | 5 | 12 |
 | `PHOENIX_MEDIUM_TANK` (px_mediumtank) | Phoenix | 5.6 | 23 | 70 | 68.5 | 1.1 | 5 | 4 |
 | `PHOENIX_LIGHT_TANK` (px_lighttank) | Phoenix | 5.1 | 29 | 87 | 84 | 1.1 | 10 | 4 |
 | `PHOENIX_HEAVY_TANK` (px_heavytank) | Phoenix | 6.1 | 19 | 87 | 86 | 1.1 | 12 | 2 |
