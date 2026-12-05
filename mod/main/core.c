@@ -210,14 +210,13 @@ static void stop_core(void) {
 
 
 // `note_map_loaded_in_core` prepares the features for the new map: the Mod options that wait for
-// a mission start, the grass, the fog of war, the game weed count, the trees, the dropship calls,
-// and the group focus. It then passes the map load to `bridge_note_map_loaded`.
+// a mission start, the grass, the fog of war, the game weed count, the dropship calls, and the
+// group focus. It then passes the map load to `bridge_note_map_loaded`.
 static void note_map_loaded_in_core(const char *map_name) {
     mod_options_apply_mission_start();
     grass_note_map_loaded(map_name);
     fog_note_map_loaded();
     grass_note_game_weeds_map_loaded();
-    trees_note_map_loaded();
     dropship_reset_calls();
     group_focus_reset();
     bridge_note_map_loaded(map_name);
@@ -273,8 +272,6 @@ __declspec(dllexport) const CoreApi *start_core(const CoreHost *core_host) {
     crush_install_hook(host->install_hook);
     hit_slowdown_install_hook(host->install_hook, &mod_config);
     search_budget_install_hook(host->install_hook);
-    tree_removal_install_hook(host->install_hook, &mod_config);
-    procedural_trees_install_hook(host->install_hook, &mod_config);
     apc_exit_install_hooks(host->install_hook);
     dropship_install_call_hooks(host->install_hook, &mod_config);
     dropship_install_heal_hook(host->install_hook);

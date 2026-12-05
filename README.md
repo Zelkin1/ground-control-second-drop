@@ -37,7 +37,6 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 - Units under fire are no longer slowed down.
 - Holding the force-fire key shows the firing range of selected artillery squads.
 - Fog of war, scouts are finally good to something!
-- The trees that the maps place can be removed, and the mod can fill the map with new trees, in woods with empty plains between them.
 
 ## Display and interface
 
@@ -48,7 +47,6 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 ## Graphics
 - Grass now covers the ground. It sways in the wind, with gusts that sweep across it, and vehicles flatten it as they drive over it.
 - A dropship that lands or takes off blows the grass outward, up to 120 m around it.
-- The large leafy trees and the mangroves have new detailed models that move in the wind.
 - Higher frame rate: the graphics card places the triangles, and the mod draws the ground with far fewer draw calls.
 - The "Terrain detail" slider goes up to 1500 m.
 

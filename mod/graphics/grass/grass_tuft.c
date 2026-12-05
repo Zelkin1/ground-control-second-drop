@@ -50,14 +50,13 @@
 // ground that the fog of war hides; neither scales the sheen of trampled tufts.
 #define STEADY_LEAN 0.03f
 #define GUST_LEAN 0.3f
-// At a dropship downwash push of 1, the tuft top leans by `DOWNWASH_LEAN`, twice the gust lean at
-// full gust strength and 100 % `grass_wind`. The `grass_wind` setting leaves this lean alone, and
-// `dropship_downwash` scales the push. The value is a first guess. TODO: confirm the look.
-// STALE: now 2.4, 8 times the full gust lean
+// At a dropship downwash push of 1, the tuft top leans by `DOWNWASH_LEAN`, 8 times the gust lean
+// at full gust strength and 100 % `grass_wind`. The `grass_wind` setting leaves this lean alone,
+// and `dropship_downwash` scales the push. TODO: confirm the look.
 #define DOWNWASH_LEAN 2.4f
-// STALE: the downwash lean now reaches 4.8 at a push of 2
-// WHY: the downwash lean alone reaches 2.4 at a push of 2; past about 1.4, the second-order top
-// lowering below would put the top under the root. At 1.2, the top keeps 28% of the tuft height.
+// `find_tuft_top` limits the whole tuft lean to `MAX_TUFT_LEAN`. The downwash lean alone reaches
+// 4.8 at the largest push of 2. Past a lean of about 1.4, the second-order lowering of the top
+// would put the top below the root. At 1.2, the top keeps 28 % of the tuft height.
 #define MAX_TUFT_LEAN 1.2f
 #define FLUTTER_LEAN 0.02f
 #define CALM_FLUTTER_SHARE 0.3f

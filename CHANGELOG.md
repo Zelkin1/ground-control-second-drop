@@ -2,6 +2,28 @@
 
 Each release has one section here, newest first. Each GitHub release has the same notes as its section.
 
+## v1.5 (2026-12-05)
+
+### Display
+
+- A dropship that lands or takes off blows the grass outward, up to 120 m around it. The dropships at the start of a mission do it too.
+- Vehicles flatten the grass a little farther ahead of them.
+- The detailed models of the large leafy trees and the mangroves were removed. The game draws its own trees again.
+
+### Fixes
+
+- The game no longer stops after about 20 minutes of a mission with the message "More than 4096 textures loaded".
+- The game no longer stops at start with the message "Key::Create():Acquire() failed" when another window is in front.
+
+### Diagnostics
+
+- The mod checks the `gc.exe` build at start. With another build, it writes a line to `gcsd.log`. When the `exe_check` setting is on, it then makes no change to the game.
+- The frame time log is a setting on the "second drop" tab.
+
+### Install
+
+- Replace both `wsock32.dll` and `gcsd_core.dll`. The `wsock32.dll` of v1.4 does not load the `gcsd_core.dll` of v1.5.
+
 ## v1.4 (2026-12-03)
 
 ### Settings

@@ -25,12 +25,6 @@ float fog_find_light_factor(float x, float y);
 // mission.
 float fog_find_cloudless_light(float x, float y);
 
-// `fog_find_static_model_light_share` returns the share of full light, from 0 to 1, that
-// `fog_draw_dimmed_static_models` gives a static model at the map position (`x`, `y`), including
-// the fade of the `fog_of_war_fade` setting. Models drawn by the mod use it to match the static
-// props. It returns 1 while the `fog_of_war` setting is off, and outside a mission.
-float fog_find_static_model_light_share(float x, float y);
-
 // `fog_find_seen_share` returns the seen level of the map position (`x`, `y`) in the current
 // frame, from 0 on ground that no unit of the local player's team or its allies sees, to 1 on
 // seen ground. It returns 0 while the `fog_of_war` setting is off, and outside a mission.

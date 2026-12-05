@@ -5,7 +5,7 @@
 // gray rock and roads stay bare. The other functions find the ground height, the slope and the
 // light at a map position, and whether the terrain grid of the path search blocks it. The light
 // follows the terrain draw: the lightmap, darkened by the scrolling cloud shadows, plus the
-// added light. The tree draw (trees.c) also reads the mission light.
+// added light.
 //
 // The gc.exe addresses and the shared object offsets are in the gc_*.h headers (mod/game/). The
 // hexadecimal numbers below are byte offsets in game objects that only this file reads. The
@@ -101,14 +101,6 @@
 #define ENVIRONMENT_PLAYFIELD_X 0x40           // float, playfield origin x
 #define ENVIRONMENT_PLAYFIELD_Y 0x44           // float, playfield origin y
 #define ENVIRONMENT_PLAYFIELD_SIDE 0x48        // float, playfield side length
-// The .ENV ambient and sun colors, 3 floats each from 0 to 1 (docs/game/drawing.md, "Sky").
-#define ENVIRONMENT_AMBIENT 0x0        // red, green, blue
-#define ENVIRONMENT_SUN 0xc
-// The .ENV sun direction vector, 3 floats (same section). TODO: confirm the axis order, and
-// whether the vector points toward the sun or away from it.
-#define ENVIRONMENT_SUN_DIRECTION 0x18
-#define SUN_DIRECTION_AXES 3
-#define FLOAT_BYTES 4
 
 // Ground color limits of `find_ground_density`, for colors from 0 to 1. Each pair bounds a smooth
 // transition from no grass to full grass (or the reverse). The tile textures have mean hues of
@@ -710,17 +702,6 @@ void grass_find_cloud_level_range(const GroundTables *ground, float *lowest_leve
 }
 
 
-// `grass_find_highest_ground` returns the highest height byte over all heightmap cells of the map.
-float grass_find_highest_ground(const GroundTables *ground) {
-    int highest = 0;
-    for (int cell_index = 0; cell_index < MAP_SIDE_CELLS * MAP_SIDE_CELLS; cell_index++) {
-        int height = ground->heightmap[cell_index * MAP_CELL_BYTES + CELL_HEIGHT];
-        highest = height > highest ? height : highest;
-    }
-    return (float)highest;
-}
-
-
 // `find_session_environment` returns the environment object of the client session, or NULL
 // without a session. The object holds the .ENV values of the mission.
 static const void *find_session_environment(void) {
@@ -731,35 +712,6 @@ static const void *find_session_environment(void) {
     if (!session)
         return NULL;
     return gc_get_field_address(session, SESSION_ENVIRONMENT);
-}
-
-
-// `grass_read_environment_light` stores the red, green and blue levels of the mission's ambient
-// and sun colors in `ambient` and `sun`. It returns false without a session, and leaves both
-// unchanged.
-bool grass_read_environment_light(float ambient[3], float sun[3]) {
-    const void *environment = find_session_environment();
-    if (!environment)
-        return false;
-    for (int channel = 0; channel < COLOR_CHANNELS; channel++) {
-        ambient[channel] = gc_read_float(environment, ENVIRONMENT_AMBIENT + channel * FLOAT_BYTES);
-        sun[channel] = gc_read_float(environment, ENVIRONMENT_SUN + channel * FLOAT_BYTES);
-    }
-    return true;
-}
-
-
-// `grass_read_environment_sun_direction` stores the mission's sun direction vector in `direction`.
-// Returns false without a session, and leaves it unchanged.
-bool grass_read_environment_sun_direction(float direction[3]) {
-    const void *environment = find_session_environment();
-    if (!environment)
-        return false;
-    for (int axis = 0; axis < SUN_DIRECTION_AXES; axis++) {
-        int offset = ENVIRONMENT_SUN_DIRECTION + axis * FLOAT_BYTES;
-        direction[axis] = gc_read_float(environment, offset);
-    }
-    return true;
 }
 
 
@@ -782,13 +734,6 @@ static void read_playfield(GroundTables *ground) {
     if (!environment)
         return;
     read_environment_playfield(ground, environment);
-}
-
-
-// `grass_read_session_playfield` reads the playfield square from the environment object inside
-// the given `session`, without the client session pointer that `read_playfield` follows.
-void grass_read_session_playfield(GroundTables *ground, const void *session) {
-    read_environment_playfield(ground, gc_get_field_address(session, SESSION_ENVIRONMENT));
 }
 
 

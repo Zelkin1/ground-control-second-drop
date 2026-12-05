@@ -181,7 +181,7 @@ bool dropship_is_landed(const void *type, const float *position);
 
 // `dropship_install_visual_hook` hooks the client dropship visual update. The hook keeps called
 // dropships on the ground and removes them once they are destroyed. It also notes the downwash of
-// each landing or departing ship for the grass and trees, scaled by the `dropship_downwash`
+// each landing or departing ship for the grass, scaled by the `dropship_downwash`
 // setting in `config`. The hook keeps reading `config`. Returns false if the hook fails.
 bool dropship_install_visual_hook(InstallHookFunction install_hook, const ModConfig *config);
 

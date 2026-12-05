@@ -1028,12 +1028,11 @@ static GrassVertexSlice order_edge_vertices(const SceneView *scene) {
 }
 
 
-// `hook_draw_lit_models` draws the grass while the `grass` setting is on, then the detailed trees,
-// the procedural trees (procedural_tree_draw.c), and the lit models, and then, with the
-// `grass_soft_edges` setting on, the soft tuft edges. At this point of the scene draw, the terrain
-// is already drawn, and the unit shadows of the frame are still to come; the grass tests the
-// shadows of the last frame. The terrain grid copy is taken even while the grass is off
-// (grass_ground.h).
+// `hook_draw_lit_models` draws the grass while the `grass` setting is on, then the lit models,
+// and then, with the `grass_soft_edges` setting on, the soft tuft edges. At this point of the
+// scene draw, the terrain is already drawn, and the unit shadows of the frame are still to come;
+// the grass tests the shadows of the last frame. The terrain grid copy is taken even while the
+// grass is off (grass_ground.h).
 static void hook_draw_lit_models(void *view) {
     // A pending build ahead is finished first. Its jobs read the shadows that
     // `grass_start_shadow_frame` replaces; otherwise, they could read them during the replacement.
@@ -1046,17 +1045,6 @@ static void hook_draw_lit_models(void *view) {
     GrassDraw draw;
     bool is_drawn = grass_config->is_grass_on && draw_grass(view, &draw);
     profiler_add(PROFILE_GRASS, profile_start);
-
-    // With the `detailed_trees` setting on, `trees_draw` (trees.c) draws the trees and takes
-    // their models out of the static model list. Called after the game's draw below, it would
-    // leave the game's tree models drawn as well.
-    profile_start = profiler_now();
-    trees_draw(view, grass_config);
-    profiler_add(PROFILE_TREES, profile_start);
-    // The procedural tree list is empty unless the map load planted trees.
-    profile_start = profiler_now();
-    trees_draw_procedural_trees(view, grass_config);
-    profiler_add(PROFILE_PROCEDURAL_TREES, profile_start);
 
     // With the `fog_of_war` setting on, the static models are darkened by the fog light, and the
     // buildings on unexplored ground are left out (fog_of_war.c). The fog of war changes the

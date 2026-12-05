@@ -58,7 +58,7 @@ static inline float grass_next_signed_random(uint32_t *state) {
 
 // `grass_find_patch_noise` returns the value noise at (`x`, `y`), in lattice cells, for the
 // pattern `salt`: a level from 0 to 1 that changes smoothly over the map. The grass tufts take
-// their color and size patches from it, and the detailed trees (trees.c) their color patches.
+// their color and size patches from it.
 static inline float grass_find_patch_noise(float x, float y, uint32_t salt) {
     // The random levels at the four lattice corners around the point are blended with smooth
     // steps. `corners[row_index][column_index]` holds the level at the corner `row_index` cells

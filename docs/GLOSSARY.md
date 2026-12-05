@@ -89,7 +89,7 @@ This file defines the project terms. Code, comments, and docs use each term with
 | Term | Meaning |
 |---|---|
 | tuft | One grass plant drawn by the mod. |
-| gust | A moving area of stronger wind on the grass and trees. |
+| gust | A moving area of stronger wind on the grass. |
 | trample | Grass that vehicles bend down as they drive over it. |
 | explored level; seen level | For each map cell, how far the player's units have explored it, and how far they see it now. |
 | light step | One of the fog-of-war light levels for models. |

@@ -17,7 +17,6 @@ The game area describes gc.exe 1.0.1.1 for the rest of the mod: function address
 | `gc_markers.h` | ground rings and outlines drawn with the game marker, and game texture loads (`gc_markers.c`) |
 | `gc_movement.h` | unit movement functions |
 | `gc_path_search.h` | path search functions and data |
-| `gc_props.h` | the mission prop list: its load, nodes, and records |
 | `gc_screen.h` | screen, renderer, and movie functions |
 | `gc_sessions.h` | client and server session functions and fields |
 | `gc_sound.h` | sound and music functions and data |

@@ -796,19 +796,6 @@ static void find_ground_light_step(float x, float y, bool *is_explored, uint8_t 
 }
 
 
-// `fog_find_static_model_light_share` returns the light step of `find_ground_light_step` as a
-// share of full light. It ignores the explored state, as only buildings are left out on
-// unexplored ground.
-float fog_find_static_model_light_share(float x, float y) {
-    if (!is_fog_active())
-        return 1;
-    bool is_explored;
-    uint8_t light_step;
-    find_ground_light_step(x, y, &is_explored, &light_step);
-    return (float)light_step / FULL_LIGHT_STEP;
-}
-
-
 // `find_model_light_step` returns the light step of `model` from the fog state of the ground
 // under it, faded from the nearest map cell with `fog_of_war_fade` on, or `NO_LIGHT_STEP` for a
 // hidden model. `is_scene_list` tells whether the model is in the scene model list.

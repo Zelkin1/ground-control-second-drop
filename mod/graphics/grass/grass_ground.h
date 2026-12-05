@@ -64,12 +64,6 @@ static inline float grass_smooth_step(float edge_start, float edge_end, float va
 // returns false when no map is loaded or a terrain table is missing.
 bool grass_read_ground_tables(GroundTables *ground);
 
-// `grass_read_session_playfield` overwrites the playfield square in `ground` with the one of
-// `session`, a `CL_Session` object. Unlike `grass_read_ground_tables`, it does not need the client
-// session global; during `CL_Session::SetupWorld` (0x4a1640), that global may not be set yet. The
-// square is valid only after the game has read the .ENV file.
-void grass_read_session_playfield(GroundTables *ground, const void *session);
-
 // `grass_prepare_ground_samples` averages the tile textures when the map changed since the last
 // call, or after `grass_note_ground_map_loaded`.
 void grass_prepare_ground_samples(const GroundTables *ground);
@@ -128,8 +122,7 @@ float grass_find_ground_height(const GroundTables *ground, float x, float y, flo
 // or a cliff. Outside the playfield, where every cell blocks, it returns false.
 bool grass_is_blocked_ground(const GroundTables *ground, float x, float y);
 
-// The next functions read the cloud map, the heightmap, and the mission environment. The tree
-// draw (trees.c) reads the environment light and sun direction with them.
+// The next functions read the cloud map.
 
 // `grass_find_cloud_level` returns the cloud level, from 0 to 1, that the terrain draw multiplies
 // with the lightmap of the heightmap cell (`cell_x`, `cell_y`), with the cloud map scrolled by
@@ -140,17 +133,5 @@ float grass_find_cloud_level(const GroundTables *ground, int cell_x, int cell_y)
 // from 0 to 1. It reads `cloud_map`, and the pointer must be set.
 void grass_find_cloud_level_range(const GroundTables *ground, float *lowest_level,
                                   float *highest_level);
-
-// `grass_find_highest_ground` returns the height of the highest heightmap cell, in meters.
-float grass_find_highest_ground(const GroundTables *ground);
-
-// `grass_read_environment_light` writes the ambient and sun colors of the map environment, red,
-// green, and blue from 0 to 1. It returns false, with both unchanged, when there is no client
-// session.
-bool grass_read_environment_light(float ambient[3], float sun[3]);
-// `grass_read_environment_sun_direction` writes the sun direction vector of the map environment,
-// as the 3 floats of the .ENV file. It returns false, with `direction` unchanged, when there is
-// no client session.
-bool grass_read_environment_sun_direction(float direction[3]);
 
 #endif

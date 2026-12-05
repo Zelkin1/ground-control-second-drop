@@ -114,14 +114,17 @@ function selectRun(hash) {
 const buildHash = (name, modeName) => modeName === DEFAULT_MODE ? name : name + "-" + modeName;
 
 
-// STALE: the faction is fixed per page; it shows the run that `hash` names
+// `showAddress` shows the run that the page address `hash` names, or the default scenario when
+// the address names none. Each faction has its own page, and the address names no faction.
 function showAddress(hash) {
   selectRun(hash || DEFAULT_SCENARIO);
 }
 
 
-// WHY: one published file may hold at most 16 MB, so the runs of a page lie in data files beside it.
-// WHY: a republish keeps the file names, and a cached file of an older version would lack runs.
+// `loadRuns` adds the runs of the page data files to `TRACE.runs`. A published file may hold at
+// most 16 MB; the runs of a page then lie in data files beside the page. A republish keeps the
+// file names, and the fetch skips the browser cache; otherwise, a cached file of an older
+// version could lack runs.
 async function loadRuns() {
   for (const file of PAGE.data_files) {
     const response = await fetch(file, { cache: "no-cache" });
@@ -177,15 +180,13 @@ function advancePlayback(nowMilliseconds) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// STALE: no faction tabs any more; each faction has its own page
-// `initialize` builds the faction and scenario tabs, connects every control, and shows the run
-// that the page address names.
+// `initialize` builds the scenario tabs, connects every control, and shows the run that the page
+// address names.
 // ------------------------------------------------------------------------------------------------
 function initialize() {
   readColors();
 
-  // STALE: no faction tabs any more
-  // Make the faction tabs, the scenario tabs and the mode buttons change the page address. The
+  // Make the scenario tabs and the mode buttons change the page address. The
   // `hashchange` handler below then shows the run.
   const appendTabRow = (names) => {
     const row = document.createElement("div");

@@ -26,9 +26,10 @@ typedef struct {
     int circle_count;
 } BlockGusts;
 
-// Dropship downwash sources kept at a time; the downwash of further ships is dropped.
-// WHY: at a mission start, the script dropships of the computer teams land with the player's
-// ships; 8 slots could all go to them. TODO: confirm the most dropships that land at once.
+// Dropship downwash sources kept at a time; the downwash of further ships is dropped. At a
+// mission start, the dropships of the computer teams land at the same time as the player's ships.
+// With fewer slots, they could take all of them. TODO: confirm the most dropships that land at
+// once.
 #define MAX_DOWNWASH_SOURCES 32
 
 // One dropship downwash in the wind of a frame. `strength` is the push under the ship, faded
@@ -52,7 +53,7 @@ typedef struct {
 } GrassWind;
 
 // Downwash push at one map position, as a map direction scaled by the push strength. The grass
-// and tree draws multiply it by their downwash lean.
+// draw multiplies it by the downwash lean of the tufts.
 typedef struct {
     float x;
     float y;
@@ -71,8 +72,8 @@ void grass_pick_block_gusts(const GrassWind *wind, BlockGusts *gusts, float bloc
 // block that holds the position.
 float grass_find_gust(const GrassWind *wind, const BlockGusts *gusts, float x, float y);
 // `grass_find_downwash` returns the downwash push of the sources in `wind` at the map position
-// (`x`, `y`). The push points away from each ship, fades to 0 at 30 m, and its length is at most
-// 2. It is 0 when no source lies within 30 m.
+// (`x`, `y`). The push points away from each ship, fades to 0 at 120 m, and its length is at most
+// 2. It is 0 when no source lies within 120 m.
 DownwashPush grass_find_downwash(const GrassWind *wind, float x, float y);
 
 #endif

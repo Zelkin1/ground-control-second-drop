@@ -84,9 +84,4 @@ typedef struct {
 // matrix of a `SceneView`.
 ClipPoint scene_view_find_clip_point(const float *world_to_clip, WorldPoint point);
 
-// `scene_view_find_depth_fog` returns the entry of the game's fog table for the clip depth
-// `depth`, the `w` of a `ClipPoint`. Negative depths take the first entry, and depths past the end
-// of the table take its last entry.
-D3DCOLOR scene_view_find_depth_fog(const SceneView *view, float depth);
-
 #endif

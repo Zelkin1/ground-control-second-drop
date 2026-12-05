@@ -1,6 +1,6 @@
 # gameplay
 
-The gameplay area changes the rules of a mission: the dropship call (with reinforcement, healing, and a guard order), run-over kills, backward moves, the APC exit side, squad boarding, the route search budget, the hit slowdown setting, the removal of the map trees, and the procedural trees that replace them.
+The gameplay area changes the rules of a mission: the dropship call (with reinforcement, healing, and a guard order), run-over kills, backward moves, the APC exit side, squad boarding, the route search budget, and the hit slowdown setting.
 
 ## Folders and files
 
@@ -8,7 +8,7 @@ The gameplay area changes the rules of a mission: the dropship call (with reinfo
 |---|---|
 | `dropship/dropship_call.c` | the player side of the dropship call: the call button, the landing point checks, and the pathfinding map cells that it blocks under the dropship |
 | `dropship/dropship_server.c` | the server side of a called dropship: it stays on the ground, gets hit points, and is removed once destroyed |
-| `dropship/dropship_visual.c` | the client side: the dropship visual lands and stays; the downwash of landing and departing ships for the grass and trees |
+| `dropship/dropship_visual.c` | the client side: the dropship visual lands and stays; the downwash of landing and departing ships for the grass |
 | `dropship/dropship_reinforce.c` | reinforcement of player squads near a called dropship |
 | `dropship/dropship_heal.c` | healing near a called dropship |
 | `dropship/dropship_guard.c` | the guard order on a called dropship |
@@ -19,8 +19,6 @@ The gameplay area changes the rules of a mission: the dropship call (with reinfo
 | `squad_boarding.c` | the whole squad boards an APC (`squadboarding`) |
 | `search_budget.c` | the node budget of the game's squad route search |
 | `hit_slowdown.c` | units that take damage keep their speed (`disablehitslow`) |
-| `tree_removal.c` | the map trees, and the pathfinding map cells that they block, removed at map load (`remove_map_trees`) |
-| `procedural_trees.c` | trees placed from the map ground in woods with empty plains between them, alone or in clumps, off the roads, while the map trees are removed (`procedural_trees`, `procedural_tree_density`, `procedural_tree_clumps`); `mod/graphics/trees/procedural_tree_draw.c` draws them |
 
 ## Public header
 
@@ -41,8 +39,6 @@ The gameplay area changes the rules of a mission: the dropship call (with reinfo
 | `squad_boarding_` | `squad_boarding.c` |
 | `search_budget_` | `search_budget.c` |
 | `hit_slowdown_` | `hit_slowdown.c` |
-| `tree_removal_` | `tree_removal.c` |
-| `procedural_trees_` | `procedural_trees.c` |
 
 ## Set-up and teardown
 

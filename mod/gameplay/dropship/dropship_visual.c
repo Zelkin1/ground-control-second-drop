@@ -7,7 +7,7 @@
 // dropship is a `building_cc_dropship` entity for every faction, as no Order or Phoenix version
 // exists; without the hook, every destroyed called dropship would leave the Crayven dropship
 // wreck. The visual update hook also notes the downwash of each landing or departing dropship,
-// and the grass and trees bend outward from it.
+// and the grass bends outward from it.
 
 #include <math.h>
 #include <stdbool.h>
@@ -38,8 +38,7 @@
 #define TAKEOFF_START_SECONDS 12.0f
 // The downwash grows over the last `DOWNWASH_RAMP_SECONDS` before touchdown, and fades over the
 // first `DOWNWASH_RAMP_SECONDS` of the takeoff. This time guesses how long the ship flies low.
-// TODO: confirm with the descent height curve of the game.
-// STALE: descent formula now in docs/game/dropships.md; the TODO is the values of its factors
+// docs/game/dropships.md gives the descent formula. TODO: confirm the values of its factors.
 #define DOWNWASH_RAMP_SECONDS 2.0f
 #define PERCENT 100.0f
 
@@ -264,7 +263,7 @@ static void fade_engine_sound(void *visual, float visual_seconds, bool is_touchd
 }
 
 
-// `note_downwash` notes the downwash under the ship `model` of `visual` for the grass and trees.
+// `note_downwash` notes the downwash under the ship `model` of `visual` for the grass.
 // Its strength ramps up to the `dropship_downwash` setting before touchdown, holds while the ship
 // is on the ground, and ramps down to 0 after the takeoff starts.
 static void note_downwash(const void *visual, const void *model) {

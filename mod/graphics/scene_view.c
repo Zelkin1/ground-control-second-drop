@@ -214,15 +214,6 @@ ClipPoint scene_view_find_clip_point(const float *matrix, WorldPoint point) {
 }
 
 
-// `scene_view_find_depth_fog` scales the clip depth by `fog_scale` into a fog level, the index of
-// a fog table entry.
-D3DCOLOR scene_view_find_depth_fog(const SceneView *view, float depth) {
-    long fog_level = lrintf(view->fog_scale * fmaxf(depth, 0));
-    long table_index = fog_level > LAST_FOG_LEVEL ? LAST_FOG_LEVEL : fog_level;
-    return view->fog_table[table_index];
-}
-
-
 // `scene_view_is_box_visible` returns false when the box from `low_corner` to `high_corner` lies
 // wholly outside one of the view planes. Each plane is tested with the box corner farthest along
 // its normal, toward the inner side. A box near a corner of the view can still pass without being

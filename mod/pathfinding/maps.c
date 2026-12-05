@@ -52,16 +52,6 @@
 #define FNV_OFFSET_BASIS 2166136261u
 #define FNV_PRIME 16777619u
 
-// Marks of `maps_unblock_map_rects`: a covered cell has its center inside a freed rectangle.
-#define CELL_UNCOVERED 0
-#define CELL_COVERED 1
-
-// Half sides, in cells, of the square windows that `find_nearby_value` tries in turn, from the
-// smallest. The first window reaches past the 2 x 2 and 3 x 3 tree squares. The doubled windows
-// serve cells deep in woods or in the 8 x 8 squares. In the 57 mission grids, every covered cell
-// finds an uncovered one within 24 cells.
-static const int NEARBY_WINDOW_RADII[] = {3, 6, 12, 24};
-
 const char *maps_dir = "build/sdf/Missions";
 char maps_map_name[MAP_NAME_SIZE];
 
@@ -92,9 +82,6 @@ typedef struct {
 } BlockedDisc;
 
 static BlockedDisc blocked_discs[MAX_BLOCKED_DISCS];
-
-// One mark per grid cell, stored row by row from cell (0, 0), with rows `GC_GRID_SIZE` long.
-static uint8_t cell_marks[GC_GRID_SIZE * GC_GRID_SIZE];
 
 static int min_int(int first, int second) {
     return first < second ? first : second;
@@ -189,8 +176,9 @@ static uint32_t hash_grid(void) {
 // current game grid, matched by name and grid hash. Without a match, it builds new fields from
 // the grid; when the cache is full, they replace the fields of the last cached map.
 static MapClearance *get_or_build_map_clearance(void) {
-    // The name alone could match fields of another grid: `tree_removal.c` frees cells of a map
-    // after the grid load, and the same map can load again with its setting off.
+    // The grid hash must match too; otherwise, a map that loads with another grid under the same
+    // name would get the fields of the old grid. No mod code changes the grid at map load.
+    // TODO: confirm that a map can still load with another grid.
     uint32_t grid_hash = hash_grid();
     for (int cache_index = 0; cache_index < cached_map_count; cache_index++) {
         MapClearance *cached = &map_clearances[cache_index];
@@ -432,111 +420,6 @@ bool maps_unblock_map_disc(V2 center) {
                               FIRST_CLEARANCE_CLASS + class_offset, disc->min_x, disc->min_y,
                               disc->max_x, disc->max_y);
     return true;
-}
-
-
-// `get_mark_index` returns the index of a grid cell in `cell_marks`.
-static int get_mark_index(int cell_x, int cell_y) {
-    return cell_y * GC_GRID_SIZE + cell_x;
-}
-
-
-// `get_first_center_cell` returns the lowest cell coordinate with a cell center at or above
-// `min_meters`. The center of cell `i` lies at (`i` + 0.5) cells.
-static int get_first_center_cell(float min_meters) {
-    return (int)ceilf(min_meters / GC_CELL_METERS - 0.5f);
-}
-
-
-// `get_last_center_cell` returns the highest cell coordinate with a cell center at or below
-// `max_meters`.
-static int get_last_center_cell(float max_meters) {
-    return (int)floorf(max_meters / GC_CELL_METERS - 0.5f);
-}
-
-
-// `mark_rect_cells` marks the cells with centers inside `rect` as covered.
-static void mark_rect_cells(MapRect rect) {
-    // Each bound may lie one cell past the grid: a first cell up to `GC_GRID_SIZE`, a last cell
-    // down to -1. Clamped to the edges, a rectangle outside the grid would mark an edge row.
-    int min_x = sim_clamp_int(get_first_center_cell(rect.min_corner.x), 0, GC_GRID_SIZE);
-    int min_y = sim_clamp_int(get_first_center_cell(rect.min_corner.y), 0, GC_GRID_SIZE);
-    int max_x = sim_clamp_int(get_last_center_cell(rect.max_corner.x), -1, GC_GRID_SIZE - 1);
-    int max_y = sim_clamp_int(get_last_center_cell(rect.max_corner.y), -1, GC_GRID_SIZE - 1);
-    for (int cell_y = min_y; cell_y <= max_y; cell_y++) {
-        for (int cell_x = min_x; cell_x <= max_x; cell_x++)
-            cell_marks[get_mark_index(cell_x, cell_y)] = CELL_COVERED;
-    }
-}
-
-
-// `find_nearby_value` returns the most common value of the uncovered cells around a cell. It
-// tries the square windows of `NEARBY_WINDOW_RADII` and stops at the first window that holds
-// any. When even the largest window holds none, it returns the cell value unchanged.
-static int find_nearby_value(int cell_x, int cell_y) {
-    int radius_count = sizeof NEARBY_WINDOW_RADII / sizeof NEARBY_WINDOW_RADII[0];
-    for (int radius_index = 0; radius_index < radius_count; radius_index++) {
-        // Uncovered cells in the window, counted per cell value from 0 to `GC_CELL_CLIFF`.
-        int radius = NEARBY_WINDOW_RADII[radius_index];
-        int value_counts[GC_CELL_CLIFF + 1] = {0};
-        bool has_uncovered_cell = false;
-        int max_near_x = clamp_cell_coordinate(cell_x + radius);
-        int max_near_y = clamp_cell_coordinate(cell_y + radius);
-        for (int near_y = clamp_cell_coordinate(cell_y - radius); near_y <= max_near_y; near_y++) {
-            for (int near_x = clamp_cell_coordinate(cell_x - radius); near_x <= max_near_x;
-                 near_x++) {
-                if (cell_marks[get_mark_index(near_x, near_y)] != CELL_UNCOVERED)
-                    continue;
-                value_counts[gc_get_cell(near_x, near_y)]++;
-                has_uncovered_cell = true;
-            }
-        }
-        if (!has_uncovered_cell)
-            continue;
-
-        // A tie goes to the lower value. A lower value never blocks more terrain classes.
-        int common_value = 0;
-        for (int value = 1; value <= GC_CELL_CLIFF; value++) {
-            if (value_counts[value] > value_counts[common_value])
-                common_value = value;
-        }
-        return common_value;
-    }
-
-    // A test of the tree removal rules over the 57 mission grids never reached this case.
-    return gc_get_cell(cell_x, cell_y);
-}
-
-
-// `maps_unblock_map_rects` gives each cell with its center inside one of `rects` the most common
-// value of the nearby cells outside all of them, when that value blocks less. It returns the
-// number of changed cells.
-int maps_unblock_map_rects(const MapRect *rects, int rect_count) {
-    memset(cell_marks, CELL_UNCOVERED, sizeof cell_marks);
-    for (int rect_index = 0; rect_index < rect_count; rect_index++)
-        mark_rect_cells(rects[rect_index]);
-
-    // Only covered cells change, and `find_nearby_value` reads only uncovered cells. The new
-    // values then do not depend on the order of the cell scan.
-    int changed_count = 0;
-    for (int cell_y = 0; cell_y < GC_GRID_SIZE; cell_y++) {
-        for (int cell_x = 0; cell_x < GC_GRID_SIZE; cell_x++) {
-            if (cell_marks[get_mark_index(cell_x, cell_y)] != CELL_COVERED)
-                continue;
-            int old_value = gc_get_cell(cell_x, cell_y);
-            int target_value = min_int(old_value, find_nearby_value(cell_x, cell_y));
-            if (target_value == old_value)
-                continue;
-            gc_set_cell(cell_x, cell_y, target_value);
-            changed_count++;
-        }
-    }
-
-    // The changed grid has a new hash and gets its own fields. The fields of the unchanged grid
-    // stay cached for a later load of the map with the tree removal off.
-    if (changed_count > 0)
-        current_clearance = get_or_build_map_clearance();
-    return changed_count;
 }
 
 

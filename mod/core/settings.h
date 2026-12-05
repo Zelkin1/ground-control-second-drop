@@ -10,8 +10,8 @@
 
 #include "core_api.h"
 
-// Value ranges of the grass, tree, and music settings, in gcsd_settings.ini and on the sliders of
-// the options tab.
+// Value ranges of the grass, dropship downwash, and music settings, in gcsd_settings.ini and on
+// the sliders of the options tab.
 #define GRASS_DENSITY_MIN_PERCENT 0
 #define GRASS_DENSITY_MAX_PERCENT 200
 #define GRASS_DISTANCE_MIN_METERS 100
@@ -28,22 +28,6 @@
 #define GRASS_SPARSITY_MAX_PERCENT 100
 #define GRASS_EDGE_SOFTNESS_MIN_PERCENT 0
 #define GRASS_EDGE_SOFTNESS_MAX_PERCENT 100
-#define TREE_WIND_MIN_PERCENT 0
-#define TREE_WIND_MAX_PERCENT 200
-#define TREE_LEAF_GRASS_COLOR_MIN_PERCENT 0
-#define TREE_LEAF_GRASS_COLOR_MAX_PERCENT 100
-#define PROCEDURAL_TREE_DENSITY_MIN_PERCENT 10
-#define PROCEDURAL_TREE_DENSITY_MAX_PERCENT 300
-#define PROCEDURAL_TREE_SIZE_MIN_PERCENT 50
-#define PROCEDURAL_TREE_SIZE_MAX_PERCENT 400
-#define PROCEDURAL_TREE_SIZE_VARIETY_MIN_PERCENT 0
-#define PROCEDURAL_TREE_SIZE_VARIETY_MAX_PERCENT 50
-#define PROCEDURAL_TREE_GRASS_COLOR_MIN_PERCENT 0
-#define PROCEDURAL_TREE_GRASS_COLOR_MAX_PERCENT 100
-#define PROCEDURAL_TREE_BRIGHTNESS_MIN_PERCENT 50
-#define PROCEDURAL_TREE_BRIGHTNESS_MAX_PERCENT 200
-#define PROCEDURAL_TREE_WIND_MIN_PERCENT 0
-#define PROCEDURAL_TREE_WIND_MAX_PERCENT 200
 #define DROPSHIP_DOWNWASH_MIN_PERCENT 0
 #define DROPSHIP_DOWNWASH_MAX_PERCENT 200
 #define GRASS_MIP_BIAS_MIN -1.0f        // in mipmap levels; positive values blur the tufts
@@ -84,33 +68,16 @@ typedef struct {
     bool is_fog_of_war_fade_on;         // model light changes under the fog of war fade over 0.5 s
     bool is_terrain_renderer_on;        // terrain drawn by the mod, one draw per tile texture
     bool is_game_weeds_hidden;          // weed props of the mission maps left out at map load
-    bool is_detailed_trees_on;          // tree props drawn as detailed trees built by the mod
-    int tree_wind_percent;              // wind strength on tree leaves, as a share of the default
-    int tree_leaf_grass_color_percent;        // leaf color share taken from the grass under the
-                                              // tree
-    bool is_map_trees_removed;          // trees, and the map cells they block, removed at map load
-    bool is_procedural_trees_on;        // texture-only trees placed at map load, in woods with
-                                        // plains between them; only with `is_map_trees_removed`
-    int procedural_tree_density_percent;             // tree share scale, as a share of the default
-    bool is_procedural_tree_clumps_on;               // trees planted in clumps of 4 to 8
-    int procedural_tree_width_percent;               // tree width, as a share of the model width
-    int procedural_tree_height_percent;              // tree height, as a share of the model height
-    int procedural_tree_size_variety_percent;        // largest random change of the tree size
-    int procedural_tree_grass_color_percent;         // tree color share taken from the grass
-                                                     // under the tree
-    int procedural_tree_brightness_percent;          // tree brightness, as a share of the default
-    int procedural_tree_wind_percent;                // tree lean in the wind, as a share of the
-                                                     // default; the downwash keeps its strength
-    float ui_scale_factor;          // at least 1; 0: the interface keeps its size in pixels
-    float menu_scale_factor;        // for menus; at least 1; 0: `ui_scale_factor`
-    bool is_music_loop_on;          // loading music kept playing in the mission (music_loop.c)
+    float ui_scale_factor;              // at least 1; 0: the interface keeps its size in pixels
+    float menu_scale_factor;            // for menus; at least 1; 0: `ui_scale_factor`
+    bool is_music_loop_on;              // loading music kept playing in the mission (music_loop.c)
     bool is_hit_slowdown_disabled;        // units that take damage keep their speed
     int music_loop_pause_seconds;         // silence before the kept music starts again; 0: none
     bool is_dropship_reinforce_on;        // dropship call, and reinforcement and heal near called
                                           // dropships
     bool is_dropship_call_explored_on;        // dropships called only onto explored ground
-    int dropship_downwash_percent;            // outward push on the grass and trees around
-                                              // landing and departing dropships; 0: none
+    int dropship_downwash_percent;            // outward push on the grass around landing and
+                                              // departing dropships; 0: none
     bool is_camera_zoom_range_on;             // zoom heights limited to 15 to 130 m
     float ai_voice_volume;                    // 0 to 1, for the computer's voice announcements
     bool is_profiler_on;                      // frame time log (profiler.c)

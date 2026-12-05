@@ -40,8 +40,6 @@ static const char *const SECTION_NAMES[PROFILE_SECTION_COUNT] = {
     "  grass solid draw",
     "    solid draw calls",
     "    solid slowest call",
-    "detailed trees build and draw",
-    "procedural trees build and draw",
     "static models draw (game)",
     "grass soft edges",
     "  edge draw calls",

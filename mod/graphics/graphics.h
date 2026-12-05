@@ -32,10 +32,10 @@ void grass_finish_build(void);
 // frame. Outside a mission (`is_mission` false), it only forgets the last unit positions.
 void grass_note_trample_frame(bool is_mission);
 // `grass_note_downwash` records a downwash at the map position (`x`, `y`) (grass/grass_wind.c).
-// The grass, the detailed trees, and the procedural trees bend outward from it, strongest under
-// it and not at all past 30 m. `source` only identifies the downwash between calls, and
-// `strength` scales the push (1: default push). Each downwash fades out over 1.5 s after its last
-// call. At most 8 are kept, and a new one is dropped while all 8 are active.
+// The grass bends outward from it, strongest under it and not at all past 120 m. `source` only
+// identifies the downwash between calls, and `strength` scales the push (1: default push). Each
+// downwash fades out over 1.5 s after its last call. At most 32 are kept. A new one is dropped
+// when its strength is 0 or less, or while all 32 are active. Each new one is logged.
 void grass_note_downwash(const void *source, float x, float y, float strength);
 
 // Fog of war (fog/fog_of_war.c and fog_minimap.c).
@@ -98,7 +98,7 @@ void terrain_install_renderer(InstallHookFunction install_hook, const ModConfig 
 void hardware_transform_install(void);
 void hardware_transform_stop(void);
 
-// Game weeds (grass/game_weeds.c) and detailed trees (trees/trees.c).
+// Game weeds (grass/game_weeds.c).
 
 // `grass_install_game_weed_hook` hooks the prop creation (0x4a4280). While the
 // `grass_hide_game_weeds` setting is on, the hooked creation then leaves out the weed props of the
@@ -107,53 +107,6 @@ void grass_install_game_weed_hook(InstallHookFunction install_hook, const ModCon
 // `grass_note_game_weeds_map_loaded` logs how many weed props were left out since its last call,
 // and resets the count. It runs at each map load.
 void grass_note_game_weeds_map_loaded(void);
-// `trees_draw` draws the tree models of the frame's static model list as detailed trees, built by
-// the mod, and takes those models out of the list, while the `detailed_trees` setting in
-// `config` is on. It runs in the lit model draw hook (grass.c), before the game draws the list.
-void trees_draw(const void *game_view, const ModConfig *config);
-// `trees_note_map_loaded` makes the next frame with trees log how many tree models it replaced.
-// It runs at each map load.
-void trees_note_map_loaded(void);
-
-// Procedural trees (trees/procedural_tree_draw.c). At each map load, the planting in
-// mod/gameplay/procedural_trees.c clears the tree list, adds its trees, and sorts the list. The
-// list is a static array: it needs no teardown, and it is empty after a core reload.
-
-// The texture-only tree models of the base game that the procedural trees copy. The draw uses
-// the texture and the size that each model file gives.
-typedef enum {
-    PROCEDURAL_TREE_D_TREE_02,
-    PROCEDURAL_TREE_D_TREE_03,
-    PROCEDURAL_TREE_D_TREE_14,
-    PROCEDURAL_TREE_D_TREE_15,
-    PROCEDURAL_TREE_D_BUSH_01,
-    PROCEDURAL_TREE_MODEL_COUNT
-} ProceduralTreeModel;
-
-// One procedural tree, as `trees_add_procedural_tree` takes it.
-typedef struct {
-    float x;                     // map x of the tree foot
-    float height;                // ground height at the tree foot
-    float y;                     // map y of the tree foot
-    float angle_radians;         // rotation around the vertical axis
-    float size_deviation;        // -1 to 1, times `procedural_tree_size_variety`
-    ProceduralTreeModel model;
-} ProceduralTree;
-
-// `trees_clear_procedural_trees` empties the tree list before a new map is planted.
-void trees_clear_procedural_trees(void);
-// `trees_add_procedural_tree` copies `tree` to the list. It returns false when the list already
-// holds its limit of 200,000 trees.
-bool trees_add_procedural_tree(const ProceduralTree *tree);
-// `trees_sort_procedural_trees` sorts the list by blocks of 64 m and by model, and finds the
-// height range of each block. It must run after the last `trees_add_procedural_tree` call of a
-// map; otherwise, the draw would skip the unsorted trees.
-void trees_sort_procedural_trees(void);
-// `trees_draw_procedural_trees` draws the trees in view, at most 30,000 per frame, with the size,
-// grass color, brightness, and wind settings in `config`. The trees bend in the grass gusts and
-// the dropship downwash. It runs in the lit model draw hook (grass.c), after `trees_draw` and
-// before the game draws the static models.
-void trees_draw_procedural_trees(const void *game_view, const ModConfig *config);
 
 // `textures_install_large` patches the gc.exe texture load (0x44e010). The patched load then
 // loads 3D textures of up to 2048 pixels per side. The game limit is 256, and a larger image

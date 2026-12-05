@@ -230,6 +230,8 @@ typedef struct {
 // `noted_downwash` is written only on the main thread, by `grass_note_downwash`. The grass build
 // worker threads read only the copy that `grass_read_wind` makes in `GrassWind`.
 static NotedDownwash noted_downwash[MAX_DOWNWASH_SOURCES];
+// The message about full slots is logged once. Without this flag, it would repeat at each update
+// of each ship left out.
 static bool is_slot_limit_logged;
 
 
@@ -240,8 +242,8 @@ static double find_downwash_age(const NotedDownwash *noted, double game_seconds)
 }
 
 
-// `is_downwash_fresh` returns true when `noted` holds a source noted less than
-// `DOWNWASH_FADE_SECONDS` ago. A negative age could come from a game clock that went back, and
+// `is_downwash_fresh` returns true when `noted` holds a source, and its age `age_seconds` is
+// below `DOWNWASH_FADE_SECONDS`. A negative age could come from a game clock that went back, and
 // the slot then counts as free. TODO: confirm when the game clock goes back.
 static bool is_downwash_fresh(const NotedDownwash *noted, double age_seconds) {
     return noted->source && age_seconds >= 0 && age_seconds < DOWNWASH_FADE_SECONDS;
@@ -277,22 +279,26 @@ static float wrap_gust_period(double cells) {
 }
 
 
-// STALE: new sources need a positive strength; new sources and full slots are logged
 // `grass_note_downwash` stores the downwash of `source` at the map position (`x`, `y`), in the
-// slot of `source` or else in a free slot. The downwash of a source is dropped while all
-// `MAX_DOWNWASH_SOURCES` slots hold other fresh sources.
+// slot of `source` or else in a free slot, and logs each new source. A new source needs a positive
+// strength. It is dropped while all `MAX_DOWNWASH_SOURCES` slots hold other fresh sources.
 void grass_note_downwash(const void *source, float x, float y, float strength) {
+    // Find the slot that `source` already holds, if any.
     double game_seconds = gc_get_game_clock();
     NotedDownwash *slot = NULL;
     for (int slot_index = 0; slot_index < MAX_DOWNWASH_SOURCES && !slot; slot_index++) {
         if (noted_downwash[slot_index].source == source)
             slot = &noted_downwash[slot_index];
     }
-    // WHY: every dropship visual notes its downwash from the start of its 400 m descent. Without
-    // this test, the ships still high up would fill the slots before the ships near the ground.
+
+    // Each dropship visual notes its downwash from the start of its 400 m descent
+    // (docs/game/dropships.md), with strength 0 until the ramp before touchdown. Without this
+    // test, the ships still high up would fill the slots before the ships near the ground.
     bool is_new_source = !slot;
     if (is_new_source && strength <= 0)
         return;
+
+    // A new source takes the first slot that holds no fresh source.
     for (int slot_index = 0; slot_index < MAX_DOWNWASH_SOURCES && !slot; slot_index++) {
         NotedDownwash *noted = &noted_downwash[slot_index];
         if (!is_downwash_fresh(noted, find_downwash_age(noted, game_seconds)))

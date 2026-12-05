@@ -29,7 +29,7 @@ Each folder in `mod/` is one area. The simulator, the tests, and the tools have 
 | loader | `mod/loader` | `wsock32.dll`: the proxy for the system DLL, the hooks, the core reload | [README](../mod/loader/README.md) |
 | pathfinding | `mod/pathfinding` | formation movement, routes, squad coordination, group orders, neural pathing | [README](../mod/pathfinding/README.md) |
 | interface | `mod/interface` | camera, menus, options pages, in-game interface | [README](../mod/interface/README.md) |
-| graphics | `mod/graphics` | grass, trees, terrain, fog of war, textures, fonts, effects | [README](../mod/graphics/README.md) |
+| graphics | `mod/graphics` | grass, terrain, fog of war, textures, fonts, effects | [README](../mod/graphics/README.md) |
 | gameplay | `mod/gameplay` | dropship calls and the other gameplay changes | [README](../mod/gameplay/README.md) |
 | sound | `mod/sound` | music loop and voice volume | [README](../mod/sound/README.md) |
 | main | `mod/main` | start and stop of the core, the settings table and the settings file | [README](../mod/main/README.md) |
@@ -93,7 +93,7 @@ Each public function and global starts with the prefix of its module, such as `g
 | pathfinding, gameplay, interface, and sound | 1.0 ms | part of the 1.2 ms outside the scene |
 | reserve | 0.5 ms | |
 
-The grass took more than its share in that log. The detailed trees (0.4 ms) count in the reserve.
+The grass took more than its share in that log.
 
 **Build time.** The budgets are about twice the times measured on the development computer:
 

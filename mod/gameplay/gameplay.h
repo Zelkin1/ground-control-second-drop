@@ -15,22 +15,6 @@ void reverse_order_install_hook(InstallHookFunction install_hook, const ModConfi
 void crush_install_hook(InstallHookFunction install_hook);
 void hit_slowdown_install_hook(InstallHookFunction install_hook, const ModConfig *config);
 void search_budget_install_hook(InstallHookFunction install_hook);
-// `tree_removal_install_hook` hooks the prop list load. While `remove_map_trees` is on, the hook
-// removes the map trees, keeps the other plants without collision, and frees the map cells that
-// all of them block. A changed setting applies at the next mission start.
-void tree_removal_install_hook(InstallHookFunction install_hook, const ModConfig *config);
-// `procedural_trees_install_hook` hooks the client world set-up. While `remove_map_trees` and
-// `procedural_trees` are both on, the hook plants trees in woods and clearings, and hands them to
-// the procedural tree draw (graphics.h). These trees have no collision. A change to these two
-// settings, `procedural_tree_density`, or `procedural_tree_clumps` applies at the next mission
-// start.
-void procedural_trees_install_hook(InstallHookFunction install_hook, const ModConfig *config);
-// `procedural_trees_clear_map_prop_counts` and `procedural_trees_count_map_prop` count the map
-// props of each texture-only tree model. The planted trees use the models in the same proportions,
-// or a default mix when the map has none. While `tree_removal.c` removes the map trees, it clears
-// the counts first, then passes the upper-case model name of each plant prop.
-void procedural_trees_clear_map_prop_counts(void);
-void procedural_trees_count_map_prop(const char *upper_name);
 // `apc_exit_install_hooks` makes infantry leave a Command APC toward its move destination or
 // attack target: first 45 degrees to one side of that direction, then 45 degrees to the other
 // side, with the two back diagonals as fallbacks.

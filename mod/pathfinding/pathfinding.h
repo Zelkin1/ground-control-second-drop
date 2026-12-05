@@ -68,18 +68,6 @@ bool maps_unblock_map_disc(V2 center);
 // reload; the caller may overwrite it only with a copy of the same size.
 void *maps_get_blocked_disc_table(size_t *byte_count);
 
-// Rectangle on the map, aligned with the map axes, in meters. `min_corner` holds the smallest x
-// and y, and `max_corner` the largest.
-typedef struct {
-    V2 min_corner;
-    V2 max_corner;
-} MapRect;
-
-// `maps_unblock_map_rects` lowers each grid cell with its center in one of `rects` to the most
-// common value of the nearby cells outside all rectangles, when that value is lower. It updates
-// the clearance fields when a cell changes, and returns the number of changed cells.
-int maps_unblock_map_rects(const MapRect *rects, int rect_count);
-
 // `maps_is_circle_clear` tells whether a circle overlaps no cell that blocks `terrain_class`.
 bool maps_is_circle_clear(V2 point, float radius, int terrain_class);
 

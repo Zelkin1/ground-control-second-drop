@@ -160,8 +160,8 @@
 #define DEPTH_SCALE_ADDRESS 0x6116c8             // double 0.98: tile depth = 0.98 z / w
 // The draw passes reach a model only through slot 1 of the model class vtable.
 #define MODEL_VTABLE_ADDRESS 0x611744
-// WHY: a model keeps its transform at `+0x3c`, with the position (x, height, y) at transform
-// `+0x34` (setter 0x43e450); this offset adds up the two.
+// Model field: the position (x, height, y). A model keeps its transform at `+0x3c`, and the
+// position setter (0x43e450) writes the position at transform `+0x34`; this offset is their sum.
 #define MODEL_POSITION 0x70
 #define LIST_VTABLE_ADDRESS 0x611af0        // list widget vtable
 // The quadtree walk and the subdivision vertices (0x43b290) index the heightmap and the tile

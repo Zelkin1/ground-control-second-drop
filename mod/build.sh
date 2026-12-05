@@ -26,12 +26,11 @@
 #   the camera follow of a group on a double press of its key, the rings drawn on the ground,
 #   the artillery range rings shown while the force-fire key is held, and the Mod options page.
 # - mod/gameplay/: backward moves, run-over kills, the hit slowdown, the dropship call, squad
-#   boarding, the exit side of infantry leaving a Command APC, and the removal of the map trees.
+#   boarding, and the exit side of infantry leaving a Command APC.
 # - mod/sound/: the music on repeat and the AI voice volume slider.
 # - mod/graphics/: one subfolder for each feature: the grass drawn on the ground near the camera
-#   (grass/), the detailed trees (trees/), the fog of war over unexplored ground (fog/), the
-#   terrain detail range (terrain/), the large textures and the texture switch key (textures/),
-#   and the large fonts (fonts/).
+#   (grass/), the fog of war over unexplored ground (fog/), the terrain detail range (terrain/),
+#   the large textures and the texture switch key (textures/), and the large fonts (fonts/).
 # mod/loader/ holds the loader, and mod/game/ the gc.exe addresses (gc_*.h) and the readers of
 # game objects. mod/base/ holds the log, the vector math, and the interface between the loader
 # and the core. mod/main/ holds the start of the core, the settings table (settings.c), and the
