@@ -30,14 +30,13 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 ## Gameplay
 
 - You can call a dropship that heals nearby squads and brings back lost members. **Command APCs no longer heal.**
-- While the fog of war is on, a called dropship lands only on ground that your units have explored.
 - Hold Alt while giving a move order to make vehicles drive backward.
 - When one infantry unit boards an APC, its whole squad boards.
 - Infantry leaves an APC toward its move or attack target.
 - Fast vehicles run over enemy infantry.
 - Units under fire are no longer slowed down.
 - Holding the force-fire key shows the firing range of selected artillery squads.
-- Fog of war: ground that your units have not explored yet is drawn darker.
+- Fog of war, scouts are finally good to something!
 
 ## Display and interface
 
