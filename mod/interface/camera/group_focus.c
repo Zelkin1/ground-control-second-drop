@@ -19,61 +19,39 @@
 #include <windows.h>
 
 #include "mod.h"
-#include "game_entity.h"
+#include "interface.h"
 #include "game_object.h"
-#include "sim.h"
+#include "gc_application.h"
+#include "gc_entities.h"
+#include "gc_input.h"
+#include "gc_interface.h"
+#include "gc_path_search.h"
+#include "gc_camera.h"
+#include "gc_sessions.h"
+#include "gc_squads.h"
+#include "vector.h"
 
-// Selects a group. Its only caller is the key handler (0x4d04d0), for keys 1 to 0 without the
-// group-assign modifier. `is_new_selection` is 1 when Shift is not held, and 0 adds the group to
-// the selection. The stolen bytes are push ebx, push esi, and mov esi, [esp+0xc].
-#define SELECT_GROUP_ADDRESS 0x4b8520
-#define SELECT_GROUP_STOLEN_BYTES 6
-
-// Squad member functions
-#define HAS_MEMBERS_ADDRESS 0x4c6920          // nonzero when the member list is not empty
-#define GET_FIRST_MEMBER_ADDRESS 0x4c6930     // 16-bit entity id, 600 for an empty list
-
-// Game functions that move the camera without turning or zooming it. The game calls them with
-// the same flags when the player clicks an object in a side panel list.
-#define FREE_CAMERA_ADDRESS 0x4aee50
-#define SET_CAMERA_TARGET_ADDRESS 0x4c0d00
-#define INTERFACE_CAMERA 0x1c4                // camera object in the game interface
+// Flags that the mod passes to the camera target setter (gc_camera.h). The game passes the same
+// flags when the player clicks an object in a side panel list.
 #define IS_TARGET_MOVE_SMOOTH 0
 #define IS_CAMERA_HEIGHT_ADDED 1
 #define MIN_FOCUS_DISTANCE_METERS 5.0f        // mod choice that keeps the orbit distance positive
-// Easing rate of the follow distance, the rate of the game's camera point easing (float at
-// 0x6120d4).
+// The follow distance eases at the same rate as the game's camera point (float at 0x6120d4).
 #define ZOOM_EASE_PER_SECOND 3.2f
-// Game settings block, and its frame time in seconds, a double that the camera code reads. The
-// timing function (0x428670) stores it.
-#define GAME_SETTINGS_POINTER_ADDRESS 0x6a8094
-#define SETTINGS_FRAME_SECONDS 0x1a8
-#define GROUND_HEIGHT_ADDRESS 0x4e5e60        // ground height at (x, y), not a camera move
 
-// Camera update: a thiscall on the camera, whose only caller (0x4afc00) passes the interface
-// camera. The hook runs before it. The stolen bytes are mov eax, fs:[0].
-#define CAMERA_UPDATE_ADDRESS 0x4c09d0
-#define CAMERA_UPDATE_STOLEN_BYTES 6
-// WHY: the key camera (0x4b0060) reads the wheel direction that the mouse update (0x418fc0)
-// stored at mouse +0x30 (1 wheel up, 2 wheel down) and calls the zoom level step up (0x4b5e00)
-// or down (0x4b5e50); the zoom keys call the same steps, so only that byte is swapped.
-#define KEY_CAMERA_ADDRESS 0x4b0060
-#define KEY_CAMERA_STOLEN_BYTES 6
-#define MOUSE_POINTER_ADDRESS 0x69b694
-#define MOUSE_WHEEL_DIRECTION 0x30
-#define WHEEL_UP 1
-#define WHEEL_DOWN 2
+// Camera fields: the camera mode, and the camera target point.
 #define CAMERA_MODE 0x654
-#define FREE_CAMERA_MODE 1                    // other modes include the game's squad tracking
+#define FREE_CAMERA_MODE 1        // other modes include the game's squad tracking
 #define CAMERA_TARGET_X 0x680
 #define CAMERA_TARGET_Y 0x688
 // Largest target shift since the mod set the target that still counts as no camera move.
 #define FOLLOW_TARGET_TOLERANCE_METERS 0.01f
 
-// Free camera fields: the camera height above the ground, and the free tilt and yaw in radians,
-// which the free camera update (0x4c1380) eases the shown angles toward. In free mode, the update
-// keeps the camera `CAMERA_HEIGHT` above the ground at its target point. The camera height is
-// also the game's zoom: it is the interface field at +0x808 that the zoom pick (0x4b5ea0) sets.
+// Free camera fields: the camera height above the ground, and the free tilt and yaw in radians.
+// The free camera update (0x4c1380) eases the shown angles toward the free angles. In free mode,
+// the update keeps the camera `CAMERA_HEIGHT` above the ground at its target point. The camera
+// height is also the game's zoom: it is the interface field at +0x808 that the zoom pick
+// (0x4b5ea0) sets.
 // The mouse wheel zoom steps (0x4b5e00 up, 0x4b5e50 down) set it to the next level above or
 // below the present height, in the table at interface +0x9bc to +0x9cc (2.5, 10, 50, 100, 180 m).
 //
@@ -87,7 +65,7 @@
 // (0x4c0fd0) puts the camera at the tracked point plus (sin(yaw), cos(yaw)) times the tracking
 // distance, and then looks back at that point. Both modes build the view matrix from the yaw plus
 // pi (a double at 0x611fb0), and the free mode start (0x4c0c70) copies the tracking angles into
-// the free ones, which gives both modes the same yaw convention.
+// the free ones. Both modes therefore use the same yaw convention.
 //
 //   Map view, north up:
 //
@@ -120,11 +98,11 @@
 // Tracking distance: the tracking update (0x4c0fd0) puts the camera point `CAMERA_HEIGHT` above
 // the tracked unit, and the eye a further distance (camera +0x6e4) away from it along
 // (sin(shown yaw), cos(shown yaw)). The camera update (0x4c09d0) eases that distance toward
-// `CAMERA_TRACKING_DISTANCE`, which the zoom pick (0x4b5ea0) copies from interface +0x80c. A
-// tracking distance below 5 m is raised to 5 m. The zoom level tables at interface +0x9bc and
-// +0x9d0 hold five heights (2.5, 10, 50, 100, 180 m) and five tracking distances (5, 20, 50,
-// 100, 120 m), with the largest level last. With `camera_zoom_range` on, `apply_zoom_levels`
-// writes the close levels into both tables.
+// `CAMERA_TRACKING_DISTANCE`, and the zoom pick (0x4b5ea0) copies this field from interface
+// +0x80c. A tracking distance below 5 m is raised to 5 m. The zoom level tables at interface
+// +0x9bc and +0x9d0 hold five heights (2.5, 10, 50, 100, 180 m) and five tracking distances
+// (5, 20, 50, 100, 120 m), with the largest level last. With `camera_zoom_range` on,
+// `apply_zoom_levels` writes the close levels into both tables.
 #define CAMERA_TRACKING_DISTANCE 0x648
 #define INTERFACE_LARGEST_ZOOM_HEIGHT 0x9cc
 #define INTERFACE_LARGEST_TRACKING_DISTANCE 0x9e0
@@ -137,34 +115,18 @@ static const float GAME_TRACKING_DISTANCES[ZOOM_LEVEL_COUNT] = {5, 20, 50, 100, 
 // Close zoom levels of `camera_zoom_range`. The heights 15, 50, and 130 m are a mod choice. The
 // game zoom steps always walk all 5 table entries, and a step never stops on a repeated level.
 // The repeated end levels therefore leave three levels. The interface init (0x4a98b0) starts the
-// zoom at level 2, which is 50 m in both tables. Each close tracking distance is the game value
+// zoom at level 2 (50 m in both tables). Each close tracking distance is the game value
 // at that height, interpolated linearly between the two nearest game levels.
 static const float CLOSE_ZOOM_HEIGHTS[ZOOM_LEVEL_COUNT] = {15, 15, 50, 130, 130};
 static const float CLOSE_TRACKING_DISTANCES[ZOOM_LEVEL_COUNT] = {23.75f, 23.75f, 50, 107.5f,
                                                                  107.5f};
 
-// Client entities: 600 pointers indexed by the 16-bit entity id. The shown position is the one
-// that the tracking camera (0x4c20c0) reads for the tracked unit.
-#define CLIENT_ENTITY_TABLE_ADDRESS 0x6e6320
-#define ENTITY_SHOWN_X 0x44
+// Height in the shown position of a client entity (`CLIENT_ENTITY_SHOWN_POSITION`,
+// gc_sessions.h). The tracking camera (0x4c20c0) reads this position for the tracked unit.
 #define ENTITY_SHOWN_HEIGHT 0x48
-#define ENTITY_SHOWN_Y 0x4c
 
-// Interface squad list: each node holds a squad pointer and the next node.
-#define INTERFACE_SQUAD_LIST 0x1a4
-#define SQUAD_NODE_SQUAD 0
-#define SQUAD_NODE_NEXT 4
-#define SQUAD_NUMBER 0x28                     // byte that the squad search (0x4aee70) matches
-
-// Carrying APC: only the server entity of a member points to the APC that carries it
-// (`ENTITY_CARRIER`, docs/game/entities.md, section "APC boarding"). The carrier is therefore
-// found through the server squad (`find_server_squad`, game_entity.h), which exists only where
-// this game runs the server, as in single player. The client squad holds the 16-bit id of its
-// server squad at `+2`. Server and client entities share their ids, at `+0x4c` of the server
-// entity.
-#define CLIENT_SQUAD_ID 2
-#define SERVER_ENTITY_ID 0x4c
-#define NO_ENTITY 600                         // entity id of no entity, as for an empty list
+// Squad number in a client squad of the interface squad list (`INTERFACE_SQUAD_LIST`).
+#define SQUAD_NUMBER 0x28        // byte that the squad search (0x4aee70) matches
 
 // Group lists: one `GROUP_BYTES` entry per group index, starting with its first node. The entry
 // also holds a game iterator at +4 and the squad count at +0xc. Each node holds a squad number
@@ -173,23 +135,17 @@ static const float CLOSE_TRACKING_DISTANCES[ZOOM_LEVEL_COUNT] = {23.75f, 23.75f,
 #define GROUP_BYTES 0x10
 #define GROUP_NODE_SQUAD_NUMBER 0
 #define GROUP_NODE_NEXT 4
-#define MAX_GROUP_SQUADS 64                   // bound of the local array; game limit unknown
+#define MAX_GROUP_SQUADS 64        // bound of the local array; game limit unknown
 
-// Byte per squad number: the group selection (0x4b8520) and the click selection (0x4b6de0)
-// select a squad only when its byte is set. TODO: confirm what the byte means.
-#define SELECTABLE_SQUADS_ADDRESS 0x6eb09c
+#define NO_GROUP (-1)                        // no group key pressed yet
+#define DOUBLE_PRESS_MILLISECONDS 300        // longest time between the presses of a double press
 
-// Script flags: `EnableCameraMovement`, `EnableTrackSquad`, and `EnableSelect` set them, and
-// only tutorial scripts are known to clear them.
-#define CAMERA_MOVE_ALLOWED_ADDRESS 0x67d0c4
-#define SQUAD_TRACKING_ALLOWED_ADDRESS 0x67d0c7
-#define SELECT_ALLOWED_ADDRESS 0x67d0c8
-
-#define NO_GROUP -1                           // no group key pressed yet
-#define DOUBLE_PRESS_MILLISECONDS 300         // longest time between the presses of a double press
-
+// `SelectGroupFunction` is the group selection (`SELECT_GROUP_ADDRESS`). Its only caller is the
+// key handler (0x4d04d0), for keys 1 to 0 without the group-assign modifier. `is_new_selection`
+// is 1 when Shift is not held, and 0 adds the group to the selection. The stolen bytes are
+// push ebx, push esi, and mov esi, [esp+0xc].
 typedef void(THISCALL *SelectGroupFunction)(void *game_interface, unsigned group_index,
-                                             int is_new_selection);
+                                            int is_new_selection);
 // `FreeCameraFunction` puts the camera in free mode 1 and clears the tracked entity id at
 // interface +0x810 (600 means none). A tracking camera gets its tracking angles copied into the
 // free angles; otherwise, the view would jump.
@@ -202,13 +158,19 @@ typedef void(THISCALL *SetCameraTargetFunction)(void *camera, float x, float hei
                                                 int is_smooth, int is_camera_height_added);
 // `GroundHeightFunction` is a cdecl function that returns the ground height at (x, y) in st0.
 typedef float (*GroundHeightFunction)(float x, float y);
+// `CameraUpdateFunction` is the camera update (`CAMERA_UPDATE_ADDRESS`). Its only caller
+// (0x4afc00) passes the interface camera. The stolen bytes are mov eax, fs:[0].
 typedef void(THISCALL *CameraUpdateFunction)(void *camera);
+// `KeyCameraFunction` is the key camera (`KEY_CAMERA_ADDRESS`). It reads the wheel direction that
+// the mouse update (0x418fc0) stored at `MOUSE_WHEEL_DIRECTION`, and calls the zoom level step up
+// (0x4b5e00) or down (0x4b5e50). The zoom keys call the same steps; a hook of the steps would
+// invert the zoom keys too, and `hook_key_camera` swaps only the stored direction.
 typedef void(THISCALL *KeyCameraFunction)(void *game_interface);
 
 // Camera follow of a centered squad. The camera orbits the first squad member at `distance` along
-// the line of sight, and `distance` eases toward `target_distance`, which zoom steps change. The
-// `last_target_*` fields hold the target that the mod set last, and `zoom_height` holds the
-// camera height that the game's zoom set.
+// the line of sight, and `distance` eases toward `target_distance`. Zoom steps change
+// `target_distance`. The `last_target_*` fields hold the target that the mod set last, and
+// `zoom_height` holds the camera height that the game's zoom set.
 typedef struct {
     bool is_on;
     void *game_interface;
@@ -228,14 +190,15 @@ static SelectGroupFunction original_select_group;
 static CameraUpdateFunction original_camera_update;
 static KeyCameraFunction original_key_camera;
 static CameraFollow follow;
-static const ModConfig *zoom_config;          // read at each key camera call
+static const ModConfig *zoom_config;        // read at each key camera call
 
 // The last group key press, timed with `GetTickCount`.
 static int last_group_index = NO_GROUP;
 static DWORD last_press_milliseconds;
 
-// The group whose squads the double presses cycle through, and the index of the squad that the
-// next double press moves the camera to, in the list from `list_group_squads`.
+// The double presses cycle through the squads of group `focused_group_index`. `next_squad_index`
+// is the index of the squad that the next double press moves the camera to, in the list from
+// `list_group_squads`.
 static int focused_group_index = NO_GROUP;
 static int next_squad_index;
 
@@ -250,6 +213,8 @@ static bool is_game_flag_set(uintptr_t address) {
 // tracking. The game's double click follows a squad only with the last two flags set, and the
 // group selection (0x4b8520) selects a group only with the first one set.
 static bool can_focus_squad(void) {
+    // `EnableCameraMovement`, `EnableTrackSquad`, and `EnableSelect` set these script flags, and
+    // only tutorial scripts are known to clear them.
     bool can_select = is_game_flag_set(SELECT_ALLOWED_ADDRESS);
     bool can_move_camera = is_game_flag_set(CAMERA_MOVE_ALLOWED_ADDRESS);
     bool can_track_squad = is_game_flag_set(SQUAD_TRACKING_ALLOWED_ADDRESS);
@@ -260,29 +225,31 @@ static bool can_focus_squad(void) {
 // `find_squad` returns the squad with the number `squad_number` in the interface squad list, or
 // NULL when there is none.
 static void *find_squad(const void *game_interface, uint8_t squad_number) {
-    const void *node = read_pointer(game_interface, INTERFACE_SQUAD_LIST);
+    const void *node = gc_read_pointer(game_interface, INTERFACE_SQUAD_LIST);
     while (node) {
-        void *squad = read_pointer(node, SQUAD_NODE_SQUAD);
-        if (read_byte(squad, SQUAD_NUMBER) == squad_number)
+        void *squad = gc_read_pointer(node, NODE_OBJECT);
+        if (gc_read_byte(squad, SQUAD_NUMBER) == squad_number)
             return squad;
-        node = read_pointer(node, SQUAD_NODE_NEXT);
+        node = gc_read_pointer(node, NODE_NEXT);
     }
     return NULL;
 }
 
 
 // `list_group_squads` fills `squads` with the squads of group `group_index`, in the group list
-// order, and returns their count. Like the game, it skips squads whose byte is not set at
-// `SELECTABLE_SQUADS_ADDRESS`, as the group selection (0x4b8520) does, and squads without
-// members, as the squad search (0x4aee70) does.
+// order, and returns their count. Like the group selection (0x4b8520), it skips a squad when its
+// byte at `SELECTABLE_SQUADS_ADDRESS` is not set. Like the squad search (0x4aee70), it skips
+// squads without members.
 static int list_group_squads(const void *game_interface, int group_index, void **squads) {
+    // One byte per squad number. The click selection (0x4b6de0) also skips a squad when its byte
+    // is not set. TODO: confirm what the byte means.
     const uint8_t *selectable = (const uint8_t *)SELECTABLE_SQUADS_ADDRESS;
     HasMembersFunction has_members = (HasMembersFunction)HAS_MEMBERS_ADDRESS;
     int group_offset = INTERFACE_GROUPS + group_index * GROUP_BYTES;
-    const void *node = read_pointer(game_interface, group_offset);
+    const void *node = gc_read_pointer(game_interface, group_offset);
     int squad_count = 0;
     while (node && squad_count < MAX_GROUP_SQUADS) {
-        uint8_t squad_number = read_byte(node, GROUP_NODE_SQUAD_NUMBER);
+        uint8_t squad_number = gc_read_byte(node, GROUP_NODE_SQUAD_NUMBER);
         void *squad = NULL;
         if (selectable[squad_number])
             squad = find_squad(game_interface, squad_number);
@@ -290,7 +257,7 @@ static int list_group_squads(const void *game_interface, int group_index, void *
             squads[squad_count] = squad;
             squad_count++;
         }
-        node = read_pointer(node, GROUP_NODE_NEXT);
+        node = gc_read_pointer(node, GROUP_NODE_NEXT);
     }
     return squad_count;
 }
@@ -298,19 +265,19 @@ static int list_group_squads(const void *game_interface, int group_index, void *
 
 // `stop_camera_motion` freezes the view at the angles on screen and drops the pending scroll.
 // Without it, the free camera update (0x4c1380) would keep easing the shown tilt and yaw toward
-// the free ones and add the scroll input to the target, which would move the view off the unit.
+// the free ones. It would also add the scroll input to the target and move the view off the unit.
 static void stop_camera_motion(void *camera) {
-    write_float(camera, CAMERA_TILT, read_float(camera, CAMERA_SHOWN_TILT));
-    write_float(camera, CAMERA_YAW, read_float(camera, CAMERA_SHOWN_YAW));
-    write_float(camera, CAMERA_MOVE_X, 0);
-    write_float(camera, CAMERA_MOVE_Y, 0);
+    gc_write_float(camera, CAMERA_TILT, gc_read_float(camera, CAMERA_SHOWN_TILT));
+    gc_write_float(camera, CAMERA_YAW, gc_read_float(camera, CAMERA_SHOWN_YAW));
+    gc_write_float(camera, CAMERA_MOVE_X, 0);
+    gc_write_float(camera, CAMERA_MOVE_Y, 0);
 }
 
 
 // `get_view_tilt` returns the camera tilt at `tilt_offset`, the free or the shown tilt, raised to
 // `MIN_VIEW_TILT_RADIANS` when the tilt does not look down at the ground.
 static float get_view_tilt(const void *camera, int tilt_offset) {
-    float tilt = read_float(camera, tilt_offset);
+    float tilt = gc_read_float(camera, tilt_offset);
 
     // The game's tilt limit (0x4c2330) keeps the tilt in [0, 2 pi) and moves tilts in
     // (pi/2, 3 pi/2) to pi/2 or 3 pi/2. Tilts from 0 to pi/2 look down, and tilts from 3 pi/2 up
@@ -330,15 +297,15 @@ static float measure_view_distance(const void *camera, float yaw, float tilt) {
     // the view center as it would be on flat ground.
     GroundHeightFunction get_ground_height = (GroundHeightFunction)GROUND_HEIGHT_ADDRESS;
     float tilt_sine = sinf(tilt);
-    float flat_distance = read_float(camera, CAMERA_HEIGHT) / tilt_sine;
+    float flat_distance = gc_read_float(camera, CAMERA_HEIGHT) / tilt_sine;
     float ahead_distance = flat_distance * cosf(tilt);
-    float center_x = read_float(camera, CAMERA_POINT_X) - sinf(yaw) * ahead_distance;
-    float center_y = read_float(camera, CAMERA_POINT_Y) - cosf(yaw) * ahead_distance;
+    float center_x = gc_read_float(camera, CAMERA_POINT_X) - sinf(yaw) * ahead_distance;
+    float center_y = gc_read_float(camera, CAMERA_POINT_Y) - cosf(yaw) * ahead_distance;
 
     // The drop from the camera point to the ground there gives the distance. Without the lower
     // limit, a view center on higher ground than the camera would give a negative distance.
     float center_ground_height = get_ground_height(center_x, center_y);
-    float drop = read_float(camera, CAMERA_POINT_ALTITUDE) - center_ground_height;
+    float drop = gc_read_float(camera, CAMERA_POINT_ALTITUDE) - center_ground_height;
     return fmaxf(drop, MIN_CAMERA_HEIGHT_METERS) / tilt_sine;
 }
 
@@ -356,8 +323,8 @@ static float get_tracking_view_distance(float zoom_height, float tracking_distan
 // 216 m (about 169 m with `camera_zoom_range` on), from the zoom level tables in the game
 // interface.
 static float get_max_view_distance(const void *game_interface) {
-    float zoom_height = read_float(game_interface, INTERFACE_LARGEST_ZOOM_HEIGHT);
-    float tracking_distance = read_float(game_interface, INTERFACE_LARGEST_TRACKING_DISTANCE);
+    float zoom_height = gc_read_float(game_interface, INTERFACE_LARGEST_ZOOM_HEIGHT);
+    float tracking_distance = gc_read_float(game_interface, INTERFACE_LARGEST_TRACKING_DISTANCE);
     return get_tracking_view_distance(zoom_height, tracking_distance);
 }
 
@@ -372,19 +339,23 @@ static const void *find_entity(uint16_t entity_id) {
 // `find_carrier_id` returns the id of the APC that carries the member `member_id` of
 // `client_squad`, or `NO_ENTITY` when the member is not carried or this game runs no server.
 static uint16_t find_carrier_id(const void *client_squad, uint16_t member_id) {
-    const void *squad = find_server_squad(read_u16(client_squad, CLIENT_SQUAD_ID));
+    // Only the server entity of a member points to the APC that carries it (`ENTITY_CARRIER`,
+    // docs/game/entities.md, section "APC boarding"). The server squad exists only where this
+    // game runs the server, as in single player.
+    const void *squad = gc_find_server_squad(gc_read_u16(client_squad, CLIENT_SQUAD_ID));
     if (!squad)
         return NO_ENTITY;
 
-    // The server member with the same id holds the carrier.
+    // Server and client entities share their ids, and the server member with the same id holds
+    // the carrier.
     int member_count;
-    void **members = get_members(squad, &member_count);
+    void **members = gc_get_members(squad, &member_count);
     for (int member_index = 0; member_index < member_count; member_index++) {
         const void *member = members[member_index];
-        if (read_u16(member, SERVER_ENTITY_ID) != member_id)
+        if (gc_read_u16(member, ENTITY_ID) != member_id)
             continue;
-        const void *carrier = read_pointer(member, ENTITY_CARRIER);
-        return carrier ? read_u16(carrier, SERVER_ENTITY_ID) : NO_ENTITY;
+        const void *carrier = gc_read_pointer(member, ENTITY_CARRIER);
+        return carrier ? gc_read_u16(carrier, ENTITY_ID) : NO_ENTITY;
     }
     return NO_ENTITY;
 }
@@ -413,9 +384,9 @@ static void start_follow(void *game_interface, void *camera, uint8_t squad_numbe
         .entity_id = entity_id,
         .distance = view_distance,
         .target_distance = view_distance,
-        .last_target_x = read_float(camera, CAMERA_TARGET_X),
-        .last_target_y = read_float(camera, CAMERA_TARGET_Y),
-        .zoom_height = read_float(camera, CAMERA_HEIGHT),
+        .last_target_x = gc_read_float(camera, CAMERA_TARGET_X),
+        .last_target_y = gc_read_float(camera, CAMERA_TARGET_Y),
+        .zoom_height = gc_read_float(camera, CAMERA_HEIGHT),
     };
 }
 
@@ -423,7 +394,7 @@ static void start_follow(void *game_interface, void *camera, uint8_t squad_numbe
 // `stop_follow` ends the camera follow and logs `reason`.
 static void stop_follow(const char *reason) {
     follow.is_on = false;
-    write_log("group camera follow stopped: %s", reason);
+    mod_write_log("group_focus: group camera follow stopped: %s", reason);
 }
 
 
@@ -431,10 +402,10 @@ static void stop_follow(const char *reason) {
 // key camera (0x4b0060) fills the scroll input. A minimap click, the map edge limit in the camera
 // update (0x4c09d0), or other callers of the target setter (0x4c0d00) move the target.
 static bool is_camera_moved_elsewhere(const void *camera) {
-    bool is_scrolled_x = read_float(camera, CAMERA_MOVE_X) != 0;
-    bool is_scrolled_y = read_float(camera, CAMERA_MOVE_Y) != 0;
-    float target_shift_x = read_float(camera, CAMERA_TARGET_X) - follow.last_target_x;
-    float target_shift_y = read_float(camera, CAMERA_TARGET_Y) - follow.last_target_y;
+    bool is_scrolled_x = gc_read_float(camera, CAMERA_MOVE_X) != 0;
+    bool is_scrolled_y = gc_read_float(camera, CAMERA_MOVE_Y) != 0;
+    float target_shift_x = gc_read_float(camera, CAMERA_TARGET_X) - follow.last_target_x;
+    float target_shift_y = gc_read_float(camera, CAMERA_TARGET_Y) - follow.last_target_y;
     bool is_target_x_moved = fabsf(target_shift_x) > FOLLOW_TARGET_TOLERANCE_METERS;
     bool is_target_y_moved = fabsf(target_shift_y) > FOLLOW_TARGET_TOLERANCE_METERS;
     bool is_scrolled = is_scrolled_x || is_scrolled_y;
@@ -446,8 +417,8 @@ static bool is_camera_moved_elsewhere(const void *camera) {
 // `read_frame_seconds` returns the frame time from the game settings block, the value that the
 // camera code uses.
 static float read_frame_seconds(void) {
-    const void *settings = *(void *const *)GAME_SETTINGS_POINTER_ADDRESS;
-    return (float)read_double(settings, SETTINGS_FRAME_SECONDS);
+    const void *settings = *(void *const *)SETTINGS_POINTER_ADDRESS;
+    return (float)gc_read_double(settings, SETTINGS_FRAME_SECONDS);
 }
 
 
@@ -463,18 +434,19 @@ static float compute_camera_height(float camera_altitude, float target_ground_he
 // given by `yaw` and `tilt`, with the unit in the view center. The camera point moves at once.
 static void move_follow_camera(void *camera, const void *entity, float yaw, float tilt) {
     GroundHeightFunction get_ground_height = (GroundHeightFunction)GROUND_HEIGHT_ADDRESS;
-    SetCameraTargetFunction set_camera_target =
-        (SetCameraTargetFunction)SET_CAMERA_TARGET_ADDRESS;
+    SetCameraTargetFunction set_camera_target = (SetCameraTargetFunction)SET_CAMERA_TARGET_ADDRESS;
     float ground_distance = follow.distance * cosf(tilt);
-    float target_x = read_float(entity, ENTITY_SHOWN_X) + sinf(yaw) * ground_distance;
-    float target_y = read_float(entity, ENTITY_SHOWN_Y) + cosf(yaw) * ground_distance;
+    float unit_x = gc_read_float(entity, CLIENT_ENTITY_SHOWN_POSITION);
+    float target_x = unit_x + sinf(yaw) * ground_distance;
+    float target_y = gc_read_float(entity, CLIENT_ENTITY_SHOWN_Y) + cosf(yaw) * ground_distance;
     float target_ground_height = get_ground_height(target_x, target_y);
-    float camera_altitude = read_float(entity, ENTITY_SHOWN_HEIGHT) + follow.distance * sinf(tilt);
+    float camera_altitude =
+        gc_read_float(entity, ENTITY_SHOWN_HEIGHT) + follow.distance * sinf(tilt);
 
-    // The target setter adds the camera height to the target ground height, which puts the
+    // The target setter adds the camera height to the target ground height, and the sum puts the
     // camera at `camera_altitude`.
     float camera_height = compute_camera_height(camera_altitude, target_ground_height);
-    write_float(camera, CAMERA_HEIGHT, camera_height);
+    gc_write_float(camera, CAMERA_HEIGHT, camera_height);
     set_camera_target(camera, target_x, target_ground_height, target_y, IS_TARGET_MOVE_SMOOTH,
                       IS_CAMERA_HEIGHT_ADDED);
 
@@ -490,7 +462,7 @@ static void move_follow_camera(void *camera, const void *entity, float yaw, floa
 static void follow_squad(void *camera) {
     // A mode other than free mode means, for example, that a double click on a squad started the
     // game's tracking.
-    if (read_int(camera, CAMERA_MODE) != FREE_CAMERA_MODE) {
+    if (gc_read_int(camera, CAMERA_MODE) != FREE_CAMERA_MODE) {
         stop_follow("the game camera mode changed");
         return;
     }
@@ -520,17 +492,17 @@ static void follow_squad(void *camera) {
 
     // The shown angles are those of the view on screen. With them, the unit stays in the view
     // center while the view turns.
-    float yaw = read_float(camera, CAMERA_SHOWN_YAW);
+    float yaw = gc_read_float(camera, CAMERA_SHOWN_YAW);
     float tilt = get_view_tilt(camera, CAMERA_SHOWN_TILT);
 
     // A camera height change since the last frame is a zoom input: a wheel step to the next zoom
-    // level, or the zoom keys, which change only the height.
-    float zoom_height = read_float(camera, CAMERA_HEIGHT);
+    // level, or the zoom keys. The zoom keys change only the height.
+    float zoom_height = gc_read_float(camera, CAMERA_HEIGHT);
     if (zoom_height != follow.zoom_height) {
         // The target is the game's tracking camera distance at the new height, and the tilt and
         // turn stay as the player set them. A step added to the present distance would depend on
         // the start distance, and at a low tilt it could go far past the largest zoom level.
-        float tracking_distance = read_float(camera, CAMERA_TRACKING_DISTANCE);
+        float tracking_distance = gc_read_float(camera, CAMERA_TRACKING_DISTANCE);
         float level_distance = get_tracking_view_distance(zoom_height, tracking_distance);
         follow.target_distance = fmaxf(level_distance, MIN_FOCUS_DISTANCE_METERS);
     }
@@ -555,13 +527,13 @@ static void THISCALL hook_camera_update(void *camera) {
     // sits a little off a level, and a step from it could go only to the nearest level, a change
     // too small to see.
     if (follow.is_on && camera == follow.camera)
-        write_float(camera, CAMERA_HEIGHT, follow.zoom_height);
+        gc_write_float(camera, CAMERA_HEIGHT, follow.zoom_height);
 }
 
 
-// `reset_group_focus` ends the follow. The stored interface and squad number belong to the
+// `group_focus_reset` ends the follow. The stored interface and squad number belong to the
 // mission before the map load.
-void reset_group_focus(void) {
+void group_focus_reset(void) {
     follow.is_on = false;
 }
 
@@ -578,16 +550,15 @@ static void center_camera(void *game_interface, uint8_t squad_number, uint16_t e
     // Free mode ends any squad tracking; otherwise, the camera would keep moving with the
     // tracked unit.
     FreeCameraFunction free_camera = (FreeCameraFunction)FREE_CAMERA_ADDRESS;
-    SetCameraTargetFunction set_camera_target =
-        (SetCameraTargetFunction)SET_CAMERA_TARGET_ADDRESS;
+    SetCameraTargetFunction set_camera_target = (SetCameraTargetFunction)SET_CAMERA_TARGET_ADDRESS;
     free_camera(game_interface);
 
     // `stop_camera_motion` sets the free angles to the angles on screen, and the angles are read
-    // after it. It runs after `free_camera`, whose free mode start (0x4c0c70) would otherwise
-    // overwrite the free angles of a tracking camera with its tracking angles.
-    void *camera = get_field_address(game_interface, INTERFACE_CAMERA);
+    // after it. It runs after `free_camera`; otherwise, the free mode start (0x4c0c70) in
+    // `free_camera` would overwrite the free angles of a tracking camera with its tracking angles.
+    void *camera = gc_get_field_address(game_interface, INTERFACE_CAMERA);
     stop_camera_motion(camera);
-    float yaw = read_float(camera, CAMERA_YAW);
+    float yaw = gc_read_float(camera, CAMERA_YAW);
     float tilt = get_view_tilt(camera, CAMERA_TILT);
 
     // The free camera looks along -(sin(yaw), cos(yaw)) and down by the tilt. A camera
@@ -610,9 +581,10 @@ static void center_camera(void *game_interface, uint8_t squad_number, uint16_t e
     float current_distance = measure_view_distance(camera, yaw, tilt);
     float view_distance = fminf(current_distance, get_max_view_distance(game_interface));
     float ground_distance = view_distance * cosf(tilt);
-    float target_x = read_float(entity, ENTITY_SHOWN_X) + sinf(yaw) * ground_distance;
-    float unit_height = read_float(entity, ENTITY_SHOWN_HEIGHT);
-    float target_y = read_float(entity, ENTITY_SHOWN_Y) + cosf(yaw) * ground_distance;
+    float unit_x = gc_read_float(entity, CLIENT_ENTITY_SHOWN_POSITION);
+    float target_x = unit_x + sinf(yaw) * ground_distance;
+    float unit_height = gc_read_float(entity, ENTITY_SHOWN_HEIGHT);
+    float target_y = gc_read_float(entity, CLIENT_ENTITY_SHOWN_Y) + cosf(yaw) * ground_distance;
 
     // The free camera update (0x4c1380) keeps the camera altitude at the ground height at the
     // target plus the camera height. With the old camera height, the camera would not stay at
@@ -621,13 +593,13 @@ static void center_camera(void *game_interface, uint8_t squad_number, uint16_t e
     float target_ground_height = get_ground_height(target_x, target_y);
     float camera_altitude = unit_height + view_distance * tilt_sine;
     float camera_height = compute_camera_height(camera_altitude, target_ground_height);
-    write_float(camera, CAMERA_HEIGHT, camera_height);
+    gc_write_float(camera, CAMERA_HEIGHT, camera_height);
 
     // A new camera height changes the zoom. TODO: confirm whether the game later snaps the height
     // back to a zoom level, for example at the next zoom input. Near a map edge, the camera
-    // update (0x4c09d0) keeps the camera inside the map limits at camera +0x6e8 to +0x6f4, which
-    // could put it closer to the unit or off the line of sight. That target shift would also stop
-    // the follow. TODO: confirm.
+    // update (0x4c09d0) keeps the camera inside the map limits at camera +0x6e8 to +0x6f4. This
+    // limit could put the camera closer to the unit or off the line of sight. That target shift
+    // would also stop the follow. TODO: confirm.
     set_camera_target(camera, target_x, target_ground_height, target_y, IS_TARGET_MOVE_SMOOTH,
                       IS_CAMERA_HEIGHT_ADDED);
     start_follow(game_interface, camera, squad_number, entity_id, view_distance);
@@ -650,17 +622,17 @@ static void focus_group_squad(void *game_interface, int group_index) {
     focused_group_index = group_index;
     next_squad_index = squad_index + 1;
 
-    // `list_group_squads` keeps only squads with members, which rules out the empty-list id 600.
+    // `list_group_squads` keeps only squads with members. This rules out the empty-list id 600.
     uint16_t entity_id = find_focus_entity_id(squads[squad_index]);
-    uint8_t squad_number = read_byte(squads[squad_index], SQUAD_NUMBER);
+    uint8_t squad_number = gc_read_byte(squads[squad_index], SQUAD_NUMBER);
     center_camera(game_interface, squad_number, entity_id);
-    write_log("group %d double press: camera on squad %d of %d", group_index, squad_index + 1,
-              squad_count);
+    mod_write_log("group_focus: group %d double press: camera on squad %d of %d", group_index,
+                  squad_index + 1, squad_count);
 }
 
 
 // `hook_select_group` replaces the game's group selection (0x4b8520). It runs that selection
-// first, which keeps the selection as in the base game, and then moves the camera to a squad on a
+// first and keeps the selection as in the base game. Then it moves the camera to a squad on a
 // double press.
 static void THISCALL hook_select_group(void *game_interface, unsigned group_index,
                                        int is_new_selection) {
@@ -668,8 +640,8 @@ static void THISCALL hook_select_group(void *game_interface, unsigned group_inde
 
     // A double press is two presses of the same key within `DOUBLE_PRESS_MILLISECONDS`, and a
     // third quick press counts as another double press. The time is shorter than the 500 ms
-    // Windows double-click time that the game's double click uses, which could move the camera
-    // on two presses meant as separate selections.
+    // Windows double-click time that the game's double click uses. A 500 ms time could move the
+    // camera on two presses meant as separate selections.
     DWORD now_milliseconds = GetTickCount();
     bool is_same_group = (int)group_index == last_group_index;
     bool is_quick = now_milliseconds - last_press_milliseconds <= DOUBLE_PRESS_MILLISECONDS;
@@ -688,9 +660,9 @@ static void apply_zoom_levels(void *game_interface) {
     bool is_close_range = zoom_config && zoom_config->is_camera_zoom_range_on;
     const float *heights = is_close_range ? CLOSE_ZOOM_HEIGHTS : GAME_ZOOM_HEIGHTS;
     const float *distances = is_close_range ? CLOSE_TRACKING_DISTANCES : GAME_TRACKING_DISTANCES;
-    memcpy(get_field_address(game_interface, INTERFACE_ZOOM_HEIGHTS), heights,
+    memcpy(gc_get_field_address(game_interface, INTERFACE_ZOOM_HEIGHTS), heights,
            sizeof GAME_ZOOM_HEIGHTS);
-    memcpy(get_field_address(game_interface, INTERFACE_TRACKING_DISTANCES), distances,
+    memcpy(gc_get_field_address(game_interface, INTERFACE_TRACKING_DISTANCES), distances,
            sizeof GAME_TRACKING_DISTANCES);
     if (!is_close_range)
         return;
@@ -698,19 +670,19 @@ static void apply_zoom_levels(void *game_interface) {
     // The key camera keeps the height that the continuous zoom keys set only between 0 and the
     // largest level, and a mission can start at a height outside the close levels. Without this
     // limit, the camera could stay closer or farther than the close levels.
-    void *camera = get_field_address(game_interface, INTERFACE_CAMERA);
-    float height = read_float(camera, CAMERA_HEIGHT);
+    void *camera = gc_get_field_address(game_interface, INTERFACE_CAMERA);
+    float height = gc_read_float(camera, CAMERA_HEIGHT);
     float lowest_height = heights[0];
     float highest_height = heights[ZOOM_LEVEL_COUNT - 1];
     float limited_height = fminf(fmaxf(height, lowest_height), highest_height);
     if (limited_height != height)
-        write_float(camera, CAMERA_HEIGHT, limited_height);
+        gc_write_float(camera, CAMERA_HEIGHT, limited_height);
 }
 
 
 // `hook_key_camera` replaces the game's key camera (0x4b0060). It applies the zoom levels of
-// `camera_zoom_range`, and swaps the stored wheel direction around the game call, which inverts
-// the mouse wheel zoom.
+// `camera_zoom_range`. It also inverts the mouse wheel zoom: it swaps the stored wheel direction
+// around the game call.
 static void THISCALL hook_key_camera(void *game_interface) {
     apply_zoom_levels(game_interface);
     uint8_t *mouse = *(uint8_t **)MOUSE_POINTER_ADDRESS;
@@ -728,24 +700,27 @@ static void THISCALL hook_key_camera(void *game_interface) {
 }
 
 
-// `install_group_focus_hook` hooks the key camera, which inverts the mouse wheel zoom in every
-// camera mode and applies the zoom levels that `config` picks, then the group selection, and the
-// camera update for the squad follow. The camera update hook is skipped when the group selection
-// hook fails.
-void install_group_focus_hook(InstallHookFunction install_hook, const ModConfig *config) {
+// `group_focus_install_hook` hooks the key camera, then the group selection, and the camera
+// update for the squad follow. The key camera hook inverts the mouse wheel zoom in every camera
+// mode and applies the zoom levels that `config` picks. The camera update hook is skipped when
+// the group selection hook fails.
+void group_focus_install_hook(InstallHookFunction install_hook, const ModConfig *config) {
     zoom_config = config;
-    original_key_camera = install_hook(KEY_CAMERA_ADDRESS, KEY_CAMERA_STOLEN_BYTES,
-                                       (const void *)hook_key_camera);
+    original_key_camera =
+        install_hook(KEY_CAMERA_ADDRESS, KEY_CAMERA_STOLEN_BYTES, (const void *)hook_key_camera);
     if (!original_key_camera)
-        write_log("hook of the key camera failed: the mouse wheel keeps the game's zoom direction");
+        mod_write_log("group_focus: hook of the key camera failed: the mouse wheel keeps the "
+                      "game's zoom direction");
     original_select_group = install_hook(SELECT_GROUP_ADDRESS, SELECT_GROUP_STOLEN_BYTES,
                                          (const void *)hook_select_group);
     if (!original_select_group) {
-        write_log("hook of the group selection failed: group keys keep the game behavior");
+        mod_write_log(
+            "group_focus: hook of the group selection failed: group keys keep the game behavior");
         return;
     }
     original_camera_update = install_hook(CAMERA_UPDATE_ADDRESS, CAMERA_UPDATE_STOLEN_BYTES,
                                           (const void *)hook_camera_update);
     if (!original_camera_update)
-        write_log("hook of the camera update failed: the camera does not follow the squad");
+        mod_write_log(
+            "group_focus: hook of the camera update failed: the camera does not follow the squad");
 }

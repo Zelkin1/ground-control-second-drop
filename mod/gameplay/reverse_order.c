@@ -5,19 +5,17 @@
 #include <windows.h>
 
 #include "mod.h"
-#include "game_entity.h"
-#include "sim.h"
+#include "gameplay.h"
+#include "game_object.h"
+#include "gc_squads.h"
+#include "pathfinding.h"
 
-// Game functions that start a squad move and append a move to the squad order queue. The
-// player move orders (with or without a facing) start a move directly; the queue starts its
-// next move as a quiet order.
-#define ORDER_MOVE_ADDRESS 0x50ab30
-#define ORDER_MOVE_STOLEN_BYTES 6
-#define QUEUE_MOVE_ADDRESS 0x505110
-#define QUEUE_MOVE_STOLEN_BYTES 6
-#define SQUAD_QUEUE_TAIL 0x40                       // last node of the order queue
-#define NODE_ITEM 0x00                              // queued item of a queue node
-#define KEY_DOWN_BIT 0x8000                         // `GetAsyncKeyState` bit: key held now
+// The player move orders (with or without a facing) start a squad move directly with the game
+// function at `ORDER_MOVE_ADDRESS`. The function at `QUEUE_MOVE_ADDRESS` appends a move to the
+// squad order queue, and the queue starts its next move as a quiet order.
+#define SQUAD_QUEUE_TAIL 0x40        // last node of the order queue
+#define NODE_ITEM 0x00               // queued item of a queue node
+#define KEY_DOWN_BIT 0x8000          // `GetAsyncKeyState` bit: key held now
 #define MAX_REVERSE_ITEMS 256
 
 typedef void(THISCALL *OrderMoveFunction)(void *squad_object, const void *destination,
@@ -38,7 +36,7 @@ static int reverse_item_count;
 
 // `is_reverse_key_down` tells whether the reverse key is held at the time of the call.
 static bool is_reverse_key_down(void) {
-    return (GetAsyncKeyState(reverse_config->reverse_key) & KEY_DOWN_BIT) != 0;
+    return ((uint16_t)GetAsyncKeyState(reverse_config->reverse_key) & KEY_DOWN_BIT) != 0;
 }
 
 
@@ -49,7 +47,7 @@ static bool take_reverse_item(const void *item) {
         if (reverse_items[item_index] != item)
             continue;
         int later_count = reverse_item_count - item_index - 1;
-        memmove(&reverse_items[item_index], &reverse_items[item_index + 1],
+        memmove((void *)&reverse_items[item_index], (const void *)&reverse_items[item_index + 1],
                 (size_t)later_count * sizeof reverse_items[0]);
         reverse_item_count--;
         return true;
@@ -79,7 +77,7 @@ static void THISCALL hook_order_move(void *squad_object, const void *destination
     // first field; the key state recorded at queue time replaces the current one.
     if (is_quiet)
         is_reverse_order = take_reverse_item(destination);
-    note_move_order(squad_object, is_reverse_order);
+    bridge_note_move_order(squad_object, is_reverse_order);
 }
 
 
@@ -90,8 +88,8 @@ static uint8_t THISCALL hook_queue_move(void *squad_object, const void *point,
     uint8_t is_queued = original_queue_move(squad_object, point, facing);
     if (!is_queued)
         return is_queued;
-    const void *tail = read_pointer(squad_object, SQUAD_QUEUE_TAIL);
-    const void *item = read_pointer(tail, NODE_ITEM);
+    const void *tail = gc_read_pointer(squad_object, SQUAD_QUEUE_TAIL);
+    const void *item = gc_read_pointer(tail, NODE_ITEM);
 
     // The game could place the new item at the address of an older item that was never
     // started; that stale entry would make a forward order drive backward.
@@ -102,17 +100,18 @@ static uint8_t THISCALL hook_queue_move(void *squad_object, const void *point,
 }
 
 
-// `install_reverse_order_hook` hooks the game move order and move queue, and keeps `config`, from
-// which the hooks read the reverse key.
-void install_reverse_order_hook(InstallHookFunction install_hook, const ModConfig *config) {
+// `reverse_order_install_hook` hooks the game move order and move queue. It keeps `config`, and
+// the hooks read the reverse key from it.
+void reverse_order_install_hook(InstallHookFunction install_hook, const ModConfig *config) {
     reverse_config = config;
     reverse_item_count = 0;
-    original_order_move = install_hook(ORDER_MOVE_ADDRESS, ORDER_MOVE_STOLEN_BYTES,
-                                       (const void *)hook_order_move);
+    original_order_move =
+        install_hook(ORDER_MOVE_ADDRESS, ORDER_MOVE_STOLEN_BYTES, (const void *)hook_order_move);
     if (!original_order_move)
-        write_log("hook of the move order failed: no backward moves");
-    original_queue_move = install_hook(QUEUE_MOVE_ADDRESS, QUEUE_MOVE_STOLEN_BYTES,
-                                       (const void *)hook_queue_move);
+        mod_write_log("reverse_order: hook of the move order failed: no backward moves");
+    original_queue_move =
+        install_hook(QUEUE_MOVE_ADDRESS, QUEUE_MOVE_STOLEN_BYTES, (const void *)hook_queue_move);
     if (!original_queue_move)
-        write_log("hook of the queued move order failed: queued orders drive forward");
+        mod_write_log(
+            "reverse_order: hook of the queued move order failed: queued orders drive forward");
 }

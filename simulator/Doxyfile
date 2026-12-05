@@ -1,8 +1,8 @@
 # This file configures Doxygen for the C sources of the simulator. Doxygen uses its defaults for
 # every setting that this file does not set. Run it with
 # `python -I tools/simulator/run_doxygen.py` from the project root: the script adds the input
-# filter, which turns the plain comments into Doxygen comments, and the path of Graphviz. Paths
-# here are relative to the project root.
+# filter and the path of Graphviz. The input filter turns the plain comments into Doxygen
+# comments. Paths here are relative to the project root.
 
 PROJECT_NAME           = "Ground Control movement simulator"
 PROJECT_BRIEF          = "Offline simulator of squad pathfinding and movement"

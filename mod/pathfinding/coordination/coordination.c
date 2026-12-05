@@ -4,13 +4,13 @@
 #include "sim.h"
 #include "formation.h"
 
-#define CAP_WAIT_SPEED 0.2f      // a lower speed cap counts as waiting
-#define GIVE_UP_SECONDS 15.0f    // longer waits suspend coordination
-#define IGNORE_SECONDS 5.0f      // how long coordination then stays suspended
+#define CAP_WAIT_SPEED 0.2f          // a lower speed cap counts as waiting
+#define GIVE_UP_SECONDS 15.0f        // longer waits suspend coordination
+#define IGNORE_SECONDS 5.0f          // how long coordination then stays suspended
 
 
-// `measure_shape` measures the squad extent from its member slots and route progress: the
-// front edge and the half width in the formation frame, the rear edge as a route distance, and
+// `coordination_measure_shape` measures the squad extent from its member slots and route progress:
+// the front edge and the half width in the formation frame, the rear edge as a route distance, and
 // the lowest member top speed. Each edge includes the member radius.
 //
 //   Formation frame, facing along the route, with the anchor A at the origin:
@@ -21,7 +21,7 @@
 //         o      |      o
 //      |<------->|<------->|   half_width: largest |slot x| + r, on either side
 //
-FormationShape measure_shape(const Squad *squad) {
+FormationShape coordination_measure_shape(const Squad *squad) {
     FormationShape shape = {
         .front_meters = 0,
         .half_width = 0,
@@ -30,7 +30,7 @@ FormationShape measure_shape(const Squad *squad) {
     };
     int end_index = squad->first_unit_index + squad->unit_count;
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
-        const Unit *unit = &units[unit_index];
+        const Unit *unit = &sim_units[unit_index];
         float r = unit->unit_type->radius;        // member radius
         V2 slot = unit->slot_position;
         float front = slot.y + r;
@@ -50,7 +50,7 @@ FormationShape measure_shape(const Squad *squad) {
 // each other could block each other forever.
 static void update_give_up(Squad *squad) {
     if (squad->speed_cap < CAP_WAIT_SPEED)
-        squad->speed_cap_wait_seconds += tick_seconds;
+        squad->speed_cap_wait_seconds += sim_tick_seconds;
     else
         squad->speed_cap_wait_seconds = 0;
     if (squad->speed_cap_wait_seconds > GIVE_UP_SECONDS) {
@@ -60,15 +60,15 @@ static void update_give_up(Squad *squad) {
 }
 
 
-// `coordinate_squads` sets each squad speed cap for this tick, which `advance_anchor()` applies
-// to the anchor speed. The cap comes from yielding to other squads with the move-ahead switch,
-// and is lifted while coordination is suspended.
-void coordinate_squads(void) {
-    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-        Squad *squad = &squads[squad_index];
-        squad->ignore_coordination_seconds -= tick_seconds;
+// `coordination_coordinate_squads` sets each squad speed cap for this tick, and
+// `formation_advance_anchor()` applies the cap to the anchor speed. The cap comes from yielding to
+// other squads with the move-ahead switch, and is lifted while coordination is suspended.
+void coordination_coordinate_squads(void) {
+    for (int squad_index = 0; squad_index < sim_squad_count; squad_index++) {
+        Squad *squad = &sim_squads[squad_index];
+        squad->ignore_coordination_seconds -= sim_tick_seconds;
         squad->speed_cap = NO_LIMIT;
-        if (is_squad_coordination_on)
+        if (switches_is_squad_coordination_on)
             squad->speed_cap = squad->yield_speed_cap;
 
         // The wait timer runs on the yield cap even while coordination is suspended.

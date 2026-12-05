@@ -1,6 +1,6 @@
-// Vehicles and hovercraft leave tracks in the grass. At each frame, `note_trample_frame` stamps
-// the path that each of them covered since its last stamp, and the ground under its body, into a
-// grid of cells over the map. The grass draw (grass.c) bends the tufts on the stamped cells
+// Vehicles and hovercraft leave tracks in the grass. At each frame, `grass_note_trample_frame`
+// stamps the path that each of them covered since its last stamp, and the ground under its body,
+// into a grid of cells over the map. The grass draw (grass.c) bends the tufts on the stamped cells
 // toward the travel direction stored there, and the grass under a still vehicle stays flat. The
 // grass of a cell stands up again over `RECOVERY_SECONDS` after the last pass, and a grid tile
 // is freed once all its grass stands. All tracks are cleared at the next map load or
@@ -12,11 +12,15 @@
 #include <string.h>
 
 #include "mod.h"
-#include "game_entity.h"
-#include "sim.h"
+#include "graphics.h"
+#include "gc_application.h"
+#include "gc_entities.h"
+#include "gc_sessions.h"
+#include "gc_squads.h"
+#include "pathfinding.h"
 #include "grass_ground.h"
 #include "grass_trample.h"
-#include "../fog/fog_of_war.h"
+#include "fog_of_war.h"
 
 // The trample grid covers the terrain grid, 1024 cells of 6.25 m along each side
 // (docs/game/path_search.md), with cells of `TRAMPLE_CELL_METERS`. It is split into square
@@ -29,18 +33,18 @@
 #define TRAMPLE_CELL_METERS 0.5f
 #define TILE_CELLS 16
 #define MAP_METERS (1024 * 6.25f)
-#define TILE_GRID_SIDE 800                    // tiles along each map side
+#define TILE_GRID_SIDE 800        // tiles along each map side
 #define MAP_CELLS (TILE_GRID_SIDE * TILE_CELLS)
 #define MAX_TRAMPLE_TILES 16384
-#define NO_TILE 0                             // `tile_numbers` entry of a tile without cells
+#define NO_TILE 0        // `tile_numbers` entry of a tile without cells
 // The direction level of a cell is `STANDING_CELL` while no unit crossed it since `find_tile`
 // took its tile, or a value from 1 to 255: 1 plus the travel direction of the last unit that
 // crossed it, in `DIRECTION_STEPS` steps per turn counterclockwise from map x.
 #define STANDING_CELL 0
 #define DIRECTION_STEPS 254
-#define FULL_TURN 6.28318531f                 // 2 pi radians
+#define FULL_TURN 6.28318531f        // 2 pi radians
 
-// The entity radius reaches about half the length of a vehicle, which is longer than it is
+// The entity radius reaches about half the length of a vehicle. A vehicle is longer than it is
 // wide. The track therefore reaches `TRAMPLE_WIDTH_SHARE` of the radius to each side of the
 // unit center; the share is a chosen value. A unit stamps its track once it
 // moved `MIN_STAMP_STEP_METERS` from where it last stamped; otherwise, a parked unit that
@@ -48,32 +52,28 @@
 // `MAX_STAMP_STEP_METERS` since the last stamp is taken as a new unit in a reused entity, and
 // stamps nothing.
 #define TRAMPLE_WIDTH_SHARE 0.5f
+#define FRONT_REACH_SHARE 0.25f        // chosen share of the radius added ahead of the unit
 #define MIN_STAMP_STEP_METERS 0.25f
 #define MAX_STAMP_STEP_METERS 20.0f
 
 // A still vehicle stamps no track. Without a stamp under its body at each frame, the grass under
 // it would stand up again `RECOVERY_SECONDS` after its last move. The body strip lies along the
-// heading of the unit, whose map vector is (sin, cos) of the heading angle (docs/game/entities.md).
-#define ENTITY_HEADING_ANGLE 0x1c
+// heading of the unit. The heading map vector is (sin, cos) of the heading angle at
+// `ENTITY_HEADING_ANGLE` (docs/game/entities.md).
 
 // The tracks follow the shown position of each unit, where its model is drawn. At each frame,
 // `CL_Entity::Interpolate` (0x4bbe10) moves the shown position of a client entity toward its
 // dead-reckoned position by a share of 4 times the frame time, without the velocity. The drawn
 // model then trails the server position by about speed / 4: 5 m at 20 m/s. Tracks at the server
 // position would flatten the grass ahead of a moving model. The client entity table holds
-// pointers indexed by the entity id, which server and client entities share.
-#define SERVER_ENTITY_ID 0x4c                 // 16-bit entity id in a server entity
-#define CLIENT_ENTITY_TABLE_ADDRESS 0x6e6320
-#define CLIENT_ENTITY_COUNT 600               // entries in the client entity table
-#define CLIENT_ENTITY_SHOWN_X 0x44            // shown position in a client entity, map x
-#define CLIENT_ENTITY_SHOWN_Y 0x4c            // shown position, map y
+// pointers indexed by the entity id. Server and client entities share the id.
 
 // After the first pass, the tufts of a cell bend down over `FLATTEN_SECONDS`, a first guess
 // (TODO: confirm). After the last pass, they stand up again over `RECOVERY_SECONDS`. Both run
-// slowly at the start and at the end (`smooth_step`). A pass over grass that is still rising
+// slowly at the start and at the end (`grass_smooth_step`). A pass over grass that is still rising
 // continues the bend from its current lean: the cell keeps the start time of a virtual bend that
-// would reach that lean now, found by inverting `smooth_step`. A bend that started from upright
-// at the pass would make the grass spring up first.
+// would reach that lean now, found by inverting `grass_smooth_step`. A bend that started from
+// upright at the pass would make the grass spring up first.
 #define FLATTEN_SECONDS 0.5f
 #define RECOVERY_SECONDS 120.0f
 // A pass in a new direction over bent grass turns its lean, a map vector of up to unit length,
@@ -89,14 +89,14 @@
 
 // Cells of one tile, row by row, each row along map x. The times are on the game clock.
 typedef struct {
-    float bend_start_seconds[TILE_CELLS * TILE_CELLS];  // start of the virtual bend
+    float bend_start_seconds[TILE_CELLS * TILE_CELLS];        // start of the virtual bend
     float last_pass_seconds[TILE_CELLS * TILE_CELLS];
-    float turn_start_seconds[TILE_CELLS * TILE_CELLS];  // time of the pass that started the turn
-    int8_t turn_start_x[TILE_CELLS * TILE_CELLS];       // lean at that pass, map x
-    int8_t turn_start_y[TILE_CELLS * TILE_CELLS];       // lean at that pass, map y
+    float turn_start_seconds[TILE_CELLS * TILE_CELLS];        // pass that started the turn
+    int8_t turn_start_x[TILE_CELLS * TILE_CELLS];             // lean at that pass, map x
+    int8_t turn_start_y[TILE_CELLS * TILE_CELLS];             // lean at that pass, map y
     uint8_t direction_levels[TILE_CELLS * TILE_CELLS];
-    int grid_index;                           // entry of the tile in `tile_numbers`
-    float latest_pass_seconds;                // last pass over any cell of the tile
+    int grid_index;                   // entry of the tile in `tile_numbers`
+    float latest_pass_seconds;        // last pass over any cell of the tile
 } TrampleTile;
 
 // Map position of a unit stamp, and its direction level: the travel direction, or the heading
@@ -136,7 +136,7 @@ static TrampleTile *find_tile(int tile_x, int tile_y, bool is_created) {
     // A new tile takes the next free entry of `tiles`.
     if (tile_count == MAX_TRAMPLE_TILES) {
         if (!is_full_logged)
-            write_log("grass trample: all %d tiles in use, no new tracks", MAX_TRAMPLE_TILES);
+            mod_write_log("grass: trample: all %d tiles in use, no new tracks", MAX_TRAMPLE_TILES);
         is_full_logged = true;
         return NULL;
     }
@@ -174,17 +174,16 @@ static float find_flat_share(const TrampleTile *tile, int cell_index, float game
         return 0;
     float bend_seconds = game_seconds - tile->bend_start_seconds[cell_index];
     float rise_seconds = game_seconds - tile->last_pass_seconds[cell_index];
-    float bend_share = smooth_step(0, FLATTEN_SECONDS, bend_seconds);
-    float rise_share = smooth_step(0, RECOVERY_SECONDS, rise_seconds);
+    float bend_share = grass_smooth_step(0, FLATTEN_SECONDS, bend_seconds);
+    float rise_share = grass_smooth_step(0, RECOVERY_SECONDS, rise_seconds);
     return bend_share * (1 - rise_share);
 }
 
 
 // `find_level_direction` writes the unit map vector of the travel direction that the direction
 // level `direction_level` stands for.
-static void find_level_direction(uint8_t direction_level, float *direction_x,
-                                 float *direction_y) {
-    float angle = FULL_TURN * (direction_level - 1) / DIRECTION_STEPS;
+static void find_level_direction(uint8_t direction_level, float *direction_x, float *direction_y) {
+    float angle = FULL_TURN * (float)(direction_level - 1) / DIRECTION_STEPS;
     *direction_x = cosf(angle);
     *direction_y = sinf(angle);
 }
@@ -199,9 +198,9 @@ static void find_turned_lean(const TrampleTile *tile, int cell_index, float game
     float target_y;
     find_level_direction(tile->direction_levels[cell_index], &target_x, &target_y);
     float turn_seconds = game_seconds - tile->turn_start_seconds[cell_index];
-    float turn_share = smooth_step(0, TURN_SECONDS, turn_seconds);
-    float start_x = tile->turn_start_x[cell_index] / TURN_VECTOR_SCALE;
-    float start_y = tile->turn_start_y[cell_index] / TURN_VECTOR_SCALE;
+    float turn_share = grass_smooth_step(0, TURN_SECONDS, turn_seconds);
+    float start_x = (float)tile->turn_start_x[cell_index] / TURN_VECTOR_SCALE;
+    float start_y = (float)tile->turn_start_y[cell_index] / TURN_VECTOR_SCALE;
     *lean_x = start_x + (target_x - start_x) * turn_share;
     *lean_y = start_y + (target_y - start_y) * turn_share;
 }
@@ -265,15 +264,15 @@ static uint8_t make_direction_level(float move_x, float move_y) {
 
 
 // `stamp_track` records a pass at `game_seconds` in the direction `direction_level` in every cell
-// whose center lies within `half_width` of the segment from the start to the end point, a strip
-// with round ends:
+// with its center within `half_width` of the segment from the start to the end point. These cells
+// form a strip with round ends:
 //
 //      .-----------------------.
 //     (  start ---------> end   )      half_width above and below the segment
 //      '-----------------------'
 //
-static void stamp_track(float start_x, float start_y, float end_x, float end_y,
-                        float half_width, uint8_t direction_level, float game_seconds) {
+static void stamp_track(float start_x, float start_y, float end_x, float end_y, float half_width,
+                        uint8_t direction_level, float game_seconds) {
     float move_x = end_x - start_x;
     float move_y = end_y - start_y;
     float move_length_squared = move_x * move_x + move_y * move_y;
@@ -286,8 +285,8 @@ static void stamp_track(float start_x, float start_y, float end_x, float end_y,
     int max_cell_y = find_cell_coordinate(fmaxf(start_y, end_y) + half_width);
     for (int cell_y = min_cell_y; cell_y <= max_cell_y; cell_y++) {
         for (int cell_x = min_cell_x; cell_x <= max_cell_x; cell_x++) {
-            float center_x = (cell_x + 0.5f) * TRAMPLE_CELL_METERS;
-            float center_y = (cell_y + 0.5f) * TRAMPLE_CELL_METERS;
+            float center_x = ((float)cell_x + 0.5f) * TRAMPLE_CELL_METERS;
+            float center_y = ((float)cell_y + 0.5f) * TRAMPLE_CELL_METERS;
             // `along` is the dot product of the move with the offset from the start to the
             // center. `share` places the segment point nearest to the center, from the start
             // (0) to the end (1).
@@ -322,18 +321,21 @@ static const StampedUnit *find_stamped_unit(const void *entity, int likely_index
 
 // `stamp_body` stamps the ground under the unit of `body` with its direction level: a strip of
 // `half_width` around the position in `body`, along the unit heading vector
-// (`heading_x`, `heading_y`). The strip covers about the body length.
-static void stamp_body(const StampedUnit *body, float heading_x, float heading_y,
-                       float half_width, float game_seconds) {
-    // The segment ends lie `half_width` short of the entity radius in front of and behind the
-    // center; the round strip ends then reach the radius.
-    float end_distance = read_float(body->entity, ENTITY_RADIUS) - half_width;
-    float end_offset_x = heading_x * end_distance;
-    float end_offset_y = heading_y * end_distance;
+// (`heading_x`, `heading_y`). The strip covers about the body length, and reaches a little
+// farther ahead of the unit.
+static void stamp_body(const StampedUnit *body, float heading_x, float heading_y, float half_width,
+                       float game_seconds) {
+    // The segment ends lie `half_width` short of their distances from the center: the entity
+    // radius behind it, and the radius grown by `FRONT_REACH_SHARE` in front of it. The round
+    // strip ends then reach these distances.
+    float radius = gc_read_float(body->entity, ENTITY_RADIUS);
+    float back_distance = radius - half_width;
+    float front_distance = radius * (1 + FRONT_REACH_SHARE) - half_width;
     float x = body->x;
     float y = body->y;
-    stamp_track(x - end_offset_x, y - end_offset_y, x + end_offset_x, y + end_offset_y,
-                half_width, body->direction_level, game_seconds);
+    stamp_track(x - heading_x * back_distance, y - heading_y * back_distance,
+                x + heading_x * front_distance, y + heading_y * front_distance, half_width,
+                body->direction_level, game_seconds);
 }
 
 
@@ -341,25 +343,25 @@ static void stamp_body(const StampedUnit *body, float heading_x, float heading_y
 // drawn: the shown position of its client entity, or the server position of `entity` when it has
 // no client entity.
 static void find_shown_position(const void *entity, float *x, float *y) {
-    *x = read_float(entity, ENTITY_X);
-    *y = read_float(entity, ENTITY_Y);
-    uint16_t entity_id = read_u16(entity, SERVER_ENTITY_ID);
+    *x = gc_read_float(entity, ENTITY_X);
+    *y = gc_read_float(entity, ENTITY_Y);
+    uint16_t entity_id = gc_read_u16(entity, ENTITY_ID);
     if (entity_id >= CLIENT_ENTITY_COUNT)
         return;
     const void *const *client_entities = (const void *const *)CLIENT_ENTITY_TABLE_ADDRESS;
     const void *client_entity = client_entities[entity_id];
     if (!client_entity)
         return;
-    *x = read_float(client_entity, CLIENT_ENTITY_SHOWN_X);
-    *y = read_float(client_entity, CLIENT_ENTITY_SHOWN_Y);
+    *x = gc_read_float(client_entity, CLIENT_ENTITY_SHOWN_POSITION);
+    *y = gc_read_float(client_entity, CLIENT_ENTITY_SHOWN_Y);
 }
 
 
 // `stamp_track_move` stamps the track of the unit of `current` from its last stamp position to its
 // position in `current`, and returns the stamp to keep for the next frame. A unit seen for the
 // first time only gets `current` recorded, with the direction level of its heading.
-static StampedUnit stamp_track_move(const StampedUnit *current, int likely_index,
-                                    float half_width, float game_seconds) {
+static StampedUnit stamp_track_move(const StampedUnit *current, int likely_index, float half_width,
+                                    float game_seconds) {
     StampedUnit unit = *current;
     const StampedUnit *last = find_stamped_unit(current->entity, likely_index);
     if (!last)
@@ -387,8 +389,8 @@ static StampedUnit stamp_track_move(const StampedUnit *current, int likely_index
 // body, both at its shown position, and returns the stamp to keep for the next frame. The track
 // width is `TRAMPLE_WIDTH_SHARE` of the entity radius to each side.
 static StampedUnit stamp_unit(const void *entity, int likely_index, float game_seconds) {
-    float half_width = TRAMPLE_WIDTH_SHARE * read_float(entity, ENTITY_RADIUS);
-    float angle = read_float(entity, ENTITY_HEADING_ANGLE);
+    float half_width = TRAMPLE_WIDTH_SHARE * gc_read_float(entity, ENTITY_RADIUS);
+    float angle = gc_read_float(entity, ENTITY_HEADING_ANGLE);
     float heading_x = sinf(angle);
     float heading_y = cosf(angle);
     StampedUnit current = {
@@ -427,39 +429,39 @@ static void free_risen_tiles(float game_seconds) {
 }
 
 
-// `note_trample_frame` stamps the tracks and bodies of all vehicles and hovercraft on the ground
-// (`is_on_ground`) that the fog of war does not hide, keeps their stamps for the next frame, and
-// frees the tiles where all grass stands again. Units beyond the first `MAX_UNITS` leave no
-// tracks.
-void note_trample_frame(bool is_mission) {
+// `grass_note_trample_frame` stamps the tracks and bodies of all vehicles and hovercraft on the
+// ground (`gc_is_on_ground`) that the fog of war does not hide, keeps their stamps for the next
+// frame, and frees the tiles where all grass stands again.
+void grass_note_trample_frame(bool is_mission) {
     if (!is_mission) {
         stamped_count = 0;
         return;
     }
-    float game_seconds = (float)get_game_clock();
+    float game_seconds = (float)gc_get_game_clock();
 
-    // Squad slots and members in order, which keeps most units at the same list index as in
-    // the last frame (`find_stamped_unit`).
+    // Squad slots and members in order. This order keeps most units at the same list index as
+    // in the last frame (`find_stamped_unit`).
     int next_count = 0;
     for (int slot_index = 0; slot_index < MAX_SQUADS; slot_index++) {
-        const void *squad_object = get_game_squad(slot_index);
+        const void *squad_object = bridge_get_game_squad(slot_index);
         if (!squad_object)
             continue;
-        uint8_t team = read_byte(squad_object, SQUAD_TEAM);
+        uint8_t team = gc_read_byte(squad_object, SQUAD_TEAM);
         int member_count;
-        void **members = get_members(squad_object, &member_count);
+        void **members = gc_get_members(squad_object, &member_count);
         for (int member_index = 0; member_index < member_count; member_index++) {
             const void *entity = members[member_index];
-            if (next_count == MAX_UNITS || !is_on_ground(entity))
+            // Units beyond the first `MAX_UNITS` leave no tracks.
+            if (next_count == MAX_UNITS || !gc_is_on_ground(entity))
                 continue;
-            if (!is_vehicle_mover_type(read_mover_type(entity)))
+            if (!gc_is_vehicle_mover_type(gc_read_mover_type(entity)))
                 continue;
             // A track would show where the fog of war hides the unit. The hidden unit also gets
             // no stamp; otherwise, its first frame in sight would stamp a track along its hidden
             // path.
-            float x = read_float(entity, ENTITY_X);
-            float y = read_float(entity, ENTITY_Y);
-            if (is_unit_hidden_by_fog(team, read_pointer(entity, ENTITY_TYPE), x, y))
+            float x = gc_read_float(entity, ENTITY_X);
+            float y = gc_read_float(entity, ENTITY_Y);
+            if (fog_is_unit_hidden(team, gc_read_pointer(entity, ENTITY_TYPE), x, y))
                 continue;
             next_stamped_units[next_count] = stamp_unit(entity, next_count, game_seconds);
             next_count++;
@@ -471,9 +473,9 @@ void note_trample_frame(bool is_mission) {
 }
 
 
-// `clear_trample_grid` removes all tracks and frees all tiles. The tile contents are reset only
-// when `find_tile` takes them again.
-void clear_trample_grid(void) {
+// `grass_clear_trample_grid` removes all tracks and frees all tiles. The tile contents are reset
+// only when `find_tile` takes them again.
+void grass_clear_trample_grid(void) {
     memset(tile_numbers, NO_TILE, sizeof tile_numbers);
     tile_count = 0;
     is_full_logged = false;
@@ -481,7 +483,7 @@ void clear_trample_grid(void) {
 }
 
 
-bool find_trampled_grass(float x, float y, float game_seconds, TrampledGrass *trampled) {
+bool grass_find_trampled(float x, float y, float game_seconds, TrampledGrass *trampled) {
     bool is_inside = x >= 0 && y >= 0 && x < MAP_METERS && y < MAP_METERS;
     if (!is_inside)
         return false;
@@ -494,8 +496,8 @@ bool find_trampled_grass(float x, float y, float game_seconds, TrampledGrass *tr
     float flat_share = find_flat_share(tile, cell_index, game_seconds);
     if (flat_share <= 0)
         return false;
-    // The lean length scales the flat share, which brings the grass through upright during a
-    // reversed turn.
+    // The lean length scales the flat share. This scaling brings the grass through upright
+    // during a reversed turn.
     float lean_x;
     float lean_y;
     find_turned_lean(tile, cell_index, game_seconds, &lean_x, &lean_y);

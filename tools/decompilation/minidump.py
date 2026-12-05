@@ -13,7 +13,7 @@ Usage:
 Without a mode, the tool prints the modules, the exception and a stack scan of the thread that
 crashed. `strings` prints the ASCII and UTF-16 strings in the captured memory that contain a
 match for `regex`. `read` prints a hex dump of `n` bytes of captured memory at the virtual
-address `va`, which is in hex.
+address `va`, given in hex.
 """
 import re
 import struct
@@ -101,7 +101,7 @@ class Dump:
             stream_type, size, stream_offset = self.unpack(DIRECTORY_ENTRY_FORMAT, entry_offset)
             self.streams.setdefault(stream_type, (size, stream_offset))
 
-        # Read the ranges of full-memory dumps, whose bytes follow each other from `data_offset`.
+        # Read the ranges of full-memory dumps. Their bytes follow each other from `data_offset`.
         self.ranges = []  # Each range is (start address, size, file offset).
         if MEMORY64_LIST_STREAM in self.streams:
             _, stream_offset = self.streams[MEMORY64_LIST_STREAM]
@@ -226,7 +226,7 @@ def find_owner_module(modules, virtual_address):
 
 
 def print_strings(dump, pattern_text):
-    """`print_strings` prints the strings in captured memory in which `pattern_text` finds a match.
+    """`print_strings` prints the captured-memory strings that contain a match for `pattern_text`.
 
     `pattern_text` is a regex, and it is tested on the ASCII form of each string. The ASCII
     strings of each range come first, then its UTF-16 strings.
@@ -244,7 +244,7 @@ def print_strings(dump, pattern_text):
 def print_stack_scan(dump, modules, thread):
     """`print_stack_scan` prints the words on a thread's stack that point into a module.
 
-    Without symbols, these words are the return-address candidates, which hint at the call
+    Without symbols, these words are the return-address candidates, and they hint at the call
     chain. `print_stack_scan` prints at most `MAX_STACK_CANDIDATES` of them.
     Inputs: `thread` is a value from `Dump.list_threads`.
     """

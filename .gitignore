@@ -1,5 +1,7 @@
 build/
 __pycache__/
+releases/
+game_textures/
 
 # Local files of the working sessions: the hand-over notes and the preview configuration.
 HANDOVER.md

@@ -37,8 +37,8 @@ const float PROFILE_SPEED_MODIFIER[PROFILE_COUNT] = {
     [PROFILE_SPEED] = 1.2f,
 };
 
-// Crayven types. They are public because scenarios refer to them, and they leave out `faction`,
-// which is then 0, `FACTION_CRAYVEN`.
+// Crayven types. They are public because scenarios refer to them. They leave out `faction`, and
+// `faction` is then 0, `FACTION_CRAYVEN`.
 const UnitType MEDIUM_TANK = {
     .name = "cc_mediumtank",
     .radius = 3.5f,
@@ -128,7 +128,7 @@ const UnitType JAEGER = {
     .units_per_squad = 4,
 };
 
-// Order of the New Dawn types, reached only through `get_faction_unit_type()`.
+// Order of the New Dawn types, reached only through `unit_types_get_faction_type()`.
 static const UnitType ORDER_MEDIUM_TANK = {
     .name = "wc_mediumtank",
     .faction = FACTION_ORDER,
@@ -227,7 +227,8 @@ static const UnitType ORDER_TEMPLAR = {
 };
 
 // The Faithful type is public, unlike the other Order types: no Crayven type has squads of 12
-// members, and `get_faction_unit_type()` could not reach it. The `bigsquads` scenario uses it.
+// members, and `unit_types_get_faction_type()` could not reach it. The `bigsquads` scenario uses
+// it.
 const UnitType FAITHFUL = {
     .name = "wc_faithful",
     .faction = FACTION_ORDER,
@@ -241,7 +242,7 @@ const UnitType FAITHFUL = {
     .units_per_squad = 12,
 };
 
-// Phoenix types, reached only through `get_faction_unit_type()`.
+// Phoenix types, reached only through `unit_types_get_faction_type()`.
 static const UnitType PHOENIX_MEDIUM_TANK = {
     .name = "px_mediumtank",
     .faction = FACTION_PHOENIX,
@@ -385,9 +386,9 @@ static const UnitType *const ROLE_UNIT_TYPES[][FACTION_COUNT] = {
     },
 };
 
-// `get_faction_unit_type` returns the type of `faction` that has the same role as the Crayven
-// type `unit_type`. A type that is not a Crayven type is returned unchanged.
-const UnitType *get_faction_unit_type(const UnitType *unit_type, int faction) {
+// `unit_types_get_faction_type` returns the type of `faction` that has the same role as the
+// Crayven type `unit_type`. A type that is not a Crayven type is returned unchanged.
+const UnitType *unit_types_get_faction_type(const UnitType *unit_type, int faction) {
     int role_count = sizeof ROLE_UNIT_TYPES / sizeof ROLE_UNIT_TYPES[0];
     for (int role_index = 0; role_index < role_count; role_index++) {
         if (ROLE_UNIT_TYPES[role_index][FACTION_CRAYVEN] == unit_type)

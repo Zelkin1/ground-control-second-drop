@@ -63,8 +63,8 @@ function formatStops(value) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// `formatArrival` shows the arrival time, or "never" for a squad that never arrived, whose
-// arrival time is negative.
+// `formatArrival` shows the arrival time, or "never" for a squad that never arrived. Such a squad
+// has a negative arrival time.
 // ------------------------------------------------------------------------------------------------
 function formatArrival(value) {
   if (value < 0)
@@ -87,8 +87,9 @@ function allowMissing(formatValue) {
 // `TABLE_ROWS` holds the rows of the comparison table. Each row has its label, the trace key of
 // the squad number, a function that shows the number, and a function that tells whether the
 // table marks the number as bad, in the contact color. `report_squad` in simulator/src/metrics.c
-// writes these keys and more, which the table leaves out. A negative number means that there is
-// no value, so `arrive` is -1 when the squad never arrived. The trace can leave out `top_speed`.
+// writes these keys and more, and the table leaves out the others. A negative number means that
+// there is no value, so `arrive` is -1 when the squad never arrived. The trace can leave out
+// `top_speed`.
 // Stops per unit get two decimals and no dash for a negative value. `top_speed` is the percent of
 // the members' travel time that they spend at 95% of their top speed or more.
 // TODO: confirm why stops per unit are shown in a different way from the other numbers.
@@ -109,7 +110,7 @@ const TABLE_ROWS = [
 // The card of a parked squad shows this note in place of the table.
 const PARKED_SQUAD_TEXT = "Parked. In formation following, moving squads search their routes "
   + "around it, and its units step aside only a little.";
-// The card of a squad whose units board an APC shows this note in place of the table.
+// When the units of a squad board an APC, the squad card shows this note in place of the table.
 const BOARDING_SQUAD_TEXT = "Boards the APC: its units walk straight at it with the movement of "
   + "the game, and each one rides inside it from within two APC radii on.";
 
@@ -139,8 +140,8 @@ const LEGEND_MARK_BITS = {
 };
 
 // ------------------------------------------------------------------------------------------------
-// `renderSide` fills the side panel with a card for each squad, which compares the modes, and
-// then with the legend.
+// `renderSide` fills the side panel with a card for each squad, then with the legend. Each card
+// compares the modes.
 // ------------------------------------------------------------------------------------------------
 function renderSide() {
   const side = getElement("side");
@@ -228,7 +229,7 @@ function drawLegendIcon(context, key) {
   context.fillStyle = firstSquadColor;
   context.strokeStyle = firstSquadColor;
   if (key === "rough" || key === "rock") {
-    // Fill a square with the cell color, whose name is the key.
+    // Fill a square with the cell color named by the key.
     context.fillStyle = colors[key];
     const squareLeft = centerX - ICON_SQUARE_PIXELS / 2;
     const squareTop = centerY - ICON_SQUARE_PIXELS / 2;

@@ -3,38 +3,35 @@
 // are killed at the end of the frame, with the kill credited to the vehicle's squad.
 
 #include "mod.h"
-#include "game_entity.h"
-#include "sim.h"
+#include "gameplay.h"
+#include "gc_entities.h"
+#include "gc_movement.h"
+#include "gc_squads.h"
+#include "pathfinding.h"
 
 // Entity fields.
-#define ENTITY_ALIVE 0x3c
-#define ENTITY_SQUAD_ID 0x3e
 #define ENTITY_INVULNERABLE 0xa8
-#define ENTITY_KILLER_SQUAD_ID 0xb8                 // read by the game for the kill credit
-#define ENTITY_KILLER_CLIENT 0xbc                   // client of the killer squad
+#define ENTITY_KILLER_SQUAD_ID 0xb8        // read by the game for the kill credit
+#define ENTITY_KILLER_CLIENT 0xbc          // client of the killer squad
 
 // The game damage function hits a unit only when the byte at `DAMAGE_LIMIT_ADDRESS` is 0 or
-// the unit's squad has its `SQUAD_DAMAGE_FLAG` byte set. TODO: confirm what both bytes mean.
-#define DAMAGE_LIMIT_ADDRESS 0x6eb424
-#define SQUAD_DAMAGE_FLAG 0x19
-#define SQUAD_CLIENT 0xa4                           // client that owns the squad
+// the unit's squad has its `SQUAD_IS_COMPUTER_CONTROLLED` byte set (gc_squads.h). That byte is
+// nonzero while the computer commands the squad. TODO: confirm what `DAMAGE_LIMIT_ADDRESS` means.
 
-// Game function that kills a unit; its argument chooses whether the death effect plays.
-#define KILL_UNIT_ADDRESS 0x4fa0f0
+// The game function that kills a unit (`ENTITY_DIE_ADDRESS`) takes an argument that chooses
+// whether the death effect plays.
 #define WITH_DEATH_EFFECT 1
 
-// Game physics step, called by both integrate functions (vehicles have their own) after each
-// move. It pushes the unit out of every unit body it overlaps, to 0.3 m apart, and takes away
-// its speed toward that unit.
-#define PHYSICS_ADDRESS 0x510b20
-#define PHYSICS_STOLEN_BYTES 6
+// The hooked game physics step (`PHYSICS_ADDRESS`) runs in both integrate functions (vehicles
+// have their own) after each move. It pushes the unit out of every unit body it overlaps, to
+// 0.3 m apart, and takes away its speed toward that unit.
 
 // Vehicles slower than `CRUSH_MIN_SPEED_METERS_PER_SECOND` kill nobody. The contact margin
 // widens the touch distance: with the radii alone, the game physics pushed the units apart
 // before they overlapped in nearly every contact. Its contact test most likely uses larger
-// bodies (TODO: confirm the radius at +0xc of the collision object, which the physics reads).
+// bodies (TODO: confirm the radius that the physics reads at +0xc of the collision object).
 #define CRUSH_MIN_SPEED_METERS_PER_SECOND 1.0f
-#define CRUSH_CONTACT_MARGIN_METERS 0.5f            // added to the sum of both radii
+#define CRUSH_CONTACT_MARGIN_METERS 0.5f        // added to the sum of both radii
 
 typedef void(THISCALL *KillUnitFunction)(void *entity, uint8_t with_effect);
 typedef uint8_t(THISCALL *PhysicsFunction)(void *mover, void *old_position);
@@ -44,7 +41,7 @@ typedef uint8_t(THISCALL *PhysicsFunction)(void *mover, void *old_position);
 // the unit again in its squad.
 typedef struct {
     void *entity;
-    int slot_index;                                 // squad slot in the game's squad list
+    int slot_index;        // squad slot in the game's squad list
     V2 position;
     float radius;
     float speed;
@@ -81,14 +78,15 @@ static void write_u16(void *object, int offset, uint16_t value) {
 
 // `read_entity_position` returns the ground position of a unit.
 static V2 read_entity_position(const void *entity) {
-    return v2(read_float(entity, ENTITY_X), read_float(entity, ENTITY_Y));
+    return v2(gc_read_float(entity, ENTITY_X), gc_read_float(entity, ENTITY_Y));
 }
 
 
 // `read_entity_speed` returns the speed of a unit, from the velocity of its mover.
 static float read_entity_speed(const void *entity) {
-    const void *mover = read_pointer(entity, ENTITY_MOVER);
-    V2 velocity = v2(read_float(mover, MOVER_VELOCITY_X), read_float(mover, MOVER_VELOCITY_Y));
+    const void *mover = gc_read_pointer(entity, ENTITY_MOVER);
+    V2 velocity =
+        v2(gc_read_float(mover, MOVER_VELOCITY_X), gc_read_float(mover, MOVER_VELOCITY_Y));
     return len(velocity);
 }
 
@@ -97,10 +95,10 @@ static float read_entity_speed(const void *entity) {
 // damage function: an invulnerable unit is skipped, and so is a unit that the two damage
 // bytes protect.
 static bool can_take_damage(const void *entity, const void *squad_object) {
-    if (read_byte(entity, ENTITY_INVULNERABLE))
+    if (gc_read_byte(entity, ENTITY_INVULNERABLE))
         return false;
     bool is_damage_limited = *(const uint8_t *)DAMAGE_LIMIT_ADDRESS != 0;
-    return !is_damage_limited || read_byte(squad_object, SQUAD_DAMAGE_FLAG) != 0;
+    return !is_damage_limited || gc_read_byte(squad_object, SQUAD_IS_COMPUTER_CONTROLLED) != 0;
 }
 
 
@@ -110,12 +108,12 @@ static CrushUnit make_crush_unit(void *entity, const void *squad_object, int slo
         .entity = entity,
         .slot_index = slot_index,
         .position = read_entity_position(entity),
-        .radius = read_float(entity, ENTITY_RADIUS),
+        .radius = gc_read_float(entity, ENTITY_RADIUS),
         .speed = read_entity_speed(entity),
-        .team = read_byte(squad_object, SQUAD_TEAM),
+        .team = gc_read_byte(squad_object, SQUAD_TEAM),
         .can_take_damage = can_take_damage(entity, squad_object),
-        .squad_id = read_u16(entity, ENTITY_SQUAD_ID),
-        .squad_client = (uint32_t)read_int(squad_object, SQUAD_CLIENT),
+        .squad_id = gc_read_u16(entity, ENTITY_SQUAD_ID),
+        .squad_client = (uint32_t)gc_read_int(squad_object, SQUAD_CLIENT),
     };
 }
 
@@ -127,17 +125,17 @@ static void list_crush_units(void) {
     vehicle_count = 0;
     foot_count = 0;
     for (int slot_index = 0; slot_index < MAX_SQUADS; slot_index++) {
-        const void *squad_object = get_game_squad(slot_index);
+        const void *squad_object = bridge_get_game_squad(slot_index);
         if (!squad_object)
             continue;
         int member_count;
-        void **members = get_members(squad_object, &member_count);
+        void **members = gc_get_members(squad_object, &member_count);
         for (int member_index = 0; member_index < member_count; member_index++) {
             void *entity = members[member_index];
-            if (!is_on_ground(entity))
+            if (!gc_is_on_ground(entity))
                 continue;
-            int mover_type = read_mover_type(entity);
-            bool is_vehicle = is_vehicle_mover_type(mover_type);
+            int mover_type = gc_read_mover_type(entity);
+            bool is_vehicle = gc_is_vehicle_mover_type(mover_type);
             CrushUnit unit = make_crush_unit(entity, squad_object, slot_index);
 
             // Units beyond `MAX_UNITS` in a list are left out for this frame.
@@ -233,18 +231,18 @@ static void check_contacts(const void *entity) {
 // has its speed; the physics step would push them apart and take that speed away.
 static uint8_t THISCALL hook_physics(void *mover, void *old_position) {
     if (vehicle_count > 0 && foot_count > 0)
-        check_contacts(read_pointer(mover, MOVER_ENTITY));
+        check_contacts(gc_read_pointer(mover, MOVER_ENTITY));
     return original_physics(mover, old_position);
 }
 
 
 // `is_squad_member` tells whether a unit is still in the member list of the squad in a slot.
 static bool is_squad_member(const void *entity, int slot_index) {
-    const void *squad_object = get_game_squad(slot_index);
+    const void *squad_object = bridge_get_game_squad(slot_index);
     if (!squad_object)
         return false;
     int member_count;
-    void **members = get_members(squad_object, &member_count);
+    void **members = gc_get_members(squad_object, &member_count);
     for (int member_index = 0; member_index < member_count; member_index++) {
         if (members[member_index] == entity)
             return true;
@@ -256,30 +254,30 @@ static bool is_squad_member(const void *entity, int slot_index) {
 // `kill_run_over_units` kills the recorded foot units through the game's kill function,
 // after writing the killer fields that the game uses for the kill credit.
 static void kill_run_over_units(void) {
-    KillUnitFunction kill_unit = (KillUnitFunction)KILL_UNIT_ADDRESS;
+    KillUnitFunction kill_unit = (KillUnitFunction)ENTITY_DIE_ADDRESS;
     for (int run_over_index = 0; run_over_index < run_over_count; run_over_index++) {
         const RunOver *run_over = &run_overs[run_over_index];
 
         // A unit that died in this frame may have left its squad, and its squad may be gone;
         // its fields are read only while it is still in its squad's member list.
         bool is_member = is_squad_member(run_over->entity, run_over->slot_index);
-        if (!is_member || !read_byte(run_over->entity, ENTITY_ALIVE))
+        if (!is_member || !gc_read_byte(run_over->entity, ENTITY_ALIVE))
             continue;
         write_u16(run_over->entity, ENTITY_KILLER_SQUAD_ID, run_over->killer_squad_id);
-        write_int(run_over->entity, ENTITY_KILLER_CLIENT, (int)run_over->killer_client);
+        gc_write_int(run_over->entity, ENTITY_KILLER_CLIENT, (int)run_over->killer_client);
         kill_unit(run_over->entity, WITH_DEATH_EFFECT);
-        write_log("crush: a unit of squad %d run over by squad %d", run_over->slot_index,
-                  run_over->killer_slot_index);
+        mod_write_log("crush: a unit of squad %d run over by squad %d", run_over->slot_index,
+                      run_over->killer_slot_index);
     }
     run_over_count = 0;
 }
 
 
-// `note_crush_frame` runs at the end of each frame: it kills the units run over during the
+// `crush_note_frame` runs at the end of each frame: it kills the units run over during the
 // frame, then lists the units for the next one. Outside an active mission, or with `--crush`
-// off, it clears the lists, which turns the contact tests off.
-void note_crush_frame(bool is_active) {
-    if (!is_active || !is_crush_on) {
+// off, it clears the lists; `hook_physics` runs no contact tests with empty lists.
+void crush_note_frame(bool is_active) {
+    if (!is_active || !switches_is_crush_on) {
         vehicle_count = 0;
         foot_count = 0;
         run_over_count = 0;
@@ -293,11 +291,11 @@ void note_crush_frame(bool is_active) {
 }
 
 
-// `install_crush_hook` hooks the game physics step, also while `--crush` is off. The hook then
-// tests no contacts: `note_crush_frame` keeps the unit lists empty.
-void install_crush_hook(InstallHookFunction install_hook) {
-    original_physics = install_hook(PHYSICS_ADDRESS, PHYSICS_STOLEN_BYTES,
-                                    (const void *)hook_physics);
+// `crush_install_hook` hooks the game physics step, also while `--crush` is off. The hook then
+// tests no contacts: `crush_note_frame` keeps the unit lists empty.
+void crush_install_hook(InstallHookFunction install_hook) {
+    original_physics =
+        install_hook(PHYSICS_ADDRESS, PHYSICS_STOLEN_BYTES, (const void *)hook_physics);
     if (!original_physics)
-        write_log("hook of the unit physics failed: no run-over kills");
+        mod_write_log("crush: hook of the unit physics failed: no run-over kills");
 }

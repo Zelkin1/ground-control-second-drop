@@ -9,19 +9,19 @@
 #include "simulator.h"
 #include "path_search.h"
 
-#define CHECK_RANDOM_SEED 777u               // fixed seed: each check draws the same searches
+#define CHECK_RANDOM_SEED 777u        // fixed seed: each check draws the same searches
 #define MAX_UPDATE_CALLS 40
 #define MAX_REPORTED_DIFFERENCES 8
 // Offset of the 16-bit expansion count in the game search request. TODO: confirm its source.
 #define EXPANSION_COUNT_OFFSET 0x3c
 #define MAX_POINT_DRAWS 10000
-#define CHECK_TERRAIN_CLASS_COUNT 2          // the checked classes start at class 1
+#define CHECK_TERRAIN_CLASS_COUNT 2        // the checked classes start at class 1
 
 // Values drawn for the corner gap, the tolerance, and the expansion budget of each update
 // call. TODO: confirm how these values were chosen.
-static const float CORNER_GAPS[] = { 2.0f, 7.0f, 8.2f, 12.0f };
-static const float TOLERANCES[] = { 0.0f, 1.0f, 3.5f };
-static const int BUDGETS[] = { 1, 7, 60, 200, 500 };
+static const float CORNER_GAPS[] = {2.0f, 7.0f, 8.2f, 12.0f};
+static const float TOLERANCES[] = {0.0f, 1.0f, 3.5f};
+static const int BUDGETS[] = {1, 7, 60, 200, 500};
 
 // `CheckSearch` holds the drawn settings of one checked search.
 typedef struct {
@@ -49,7 +49,7 @@ static CheckCounts counts;
 
 // `draw_index` draws a random index from 0 to `count` - 1.
 static int draw_index(int count) {
-    return draw_random_index(&random_state, count);
+    return sim_draw_random_index(&random_state, count);
 }
 
 
@@ -59,8 +59,8 @@ static int draw_index(int count) {
 static V2 draw_free_point(int terrain_class) {
     V2 point = v2(0, 0);
     for (int attempt_index = 0; attempt_index < MAX_POINT_DRAWS; attempt_index++) {
-        float x = draw_random_fraction(&random_state) * MAP_SIZE_METERS;
-        float y = draw_random_fraction(&random_state) * MAP_SIZE_METERS;
+        float x = sim_draw_random_fraction(&random_state) * MAP_SIZE_METERS;
+        float y = sim_draw_random_fraction(&random_state) * MAP_SIZE_METERS;
         point = v2(x, y);
         if (gc_get_cell_at(x, y) <= terrain_class)
             return point;
@@ -99,13 +99,13 @@ static int read_game_expansions(const GcRequest *request) {
 // `are_paths_equal` tells whether the found paths of the game search and of its copy have the
 // same points, bit for bit. It adds the game path points to the totals.
 static bool are_paths_equal(GcRequest *game, const PathSearch *copy) {
-    int game_count = gc_get_path(game, path_points, MAX_WAYPOINTS);
-    int copy_count = get_path_search_points(copy, copy_points, MAX_WAYPOINTS);
+    int game_count = gc_get_path(game, sim_path_points, MAX_WAYPOINTS);
+    int copy_count = route_get_path_search_points(copy, copy_points, MAX_WAYPOINTS);
     counts.point_count += game_count;
     if (game_count != copy_count)
         return false;
     size_t byte_count = sizeof(float) * 2 * (size_t)game_count;
-    return memcmp(path_points, copy_points, byte_count) == 0;
+    return memcmp(sim_path_points, copy_points, byte_count) == 0;
 }
 
 
@@ -117,13 +117,13 @@ static bool run_check_search(const CheckSearch *settings, int search_index,
     GcRequest game;
     PathSearch copy;
     gc_init_request(&game);
-    init_path_search(&copy);
+    route_init_path_search(&copy);
     V2 from = settings->from;
     V2 to = settings->to;
     gc_start_search(&game, settings->is_forward, from.x, from.y, to.x, to.y,
                     settings->terrain_class, settings->corner_gap, settings->tolerance);
-    start_path_search(&copy, settings->is_forward, from.x, from.y, to.x, to.y,
-                      settings->terrain_class, settings->corner_gap, settings->tolerance);
+    route_start_path_search(&copy, settings->is_forward, from.x, from.y, to.x, to.y,
+                            settings->terrain_class, settings->corner_gap, settings->tolerance);
 
     // Both searches get the same budget at each update call, until the game search ends or
     // the calls run out. The first differing call ends the check.
@@ -134,7 +134,7 @@ static bool run_check_search(const CheckSearch *settings, int search_index,
     for (; call_index < MAX_UPDATE_CALLS && game_result == GC_SEARCH_RUNNING; call_index++) {
         int budget = BUDGETS[draw_index(budget_count)];
         game_result = gc_update_search(&game, budget);
-        int copy_result = update_path_search(&copy, budget);
+        int copy_result = route_update_path_search(&copy, budget);
         counts.update_count++;
         bool is_same_count = read_game_expansions(&game) == copy.expansion_count;
         if (game_result != copy_result || !is_same_count) {
@@ -162,16 +162,16 @@ static bool run_check_search(const CheckSearch *settings, int search_index,
         (*difference_count)++;
     }
     gc_free_request(&game);
-    free_path_search(&copy);
+    route_free_path_search(&copy);
     return is_equal;
 }
 
 
-// `check_path_search` loads the map `map_name_to_check`, compares `search_count` random
+// `search_check_path` loads the map `map_name_to_check`, compares `search_count` random
 // searches of the game code and its copy, and prints the totals and the number of differences.
 // The totals are not reset; a second call in the same process would add to those of the first.
-void check_path_search(const char *map_name_to_check, int search_count) {
-    load_map(map_name_to_check);
+void search_check_path(const char *map_name_to_check, int search_count) {
+    maps_load_map(map_name_to_check);
     random_state = CHECK_RANDOM_SEED;
     int difference_count = 0;
     for (int search_index = 0; search_index < search_count; search_index++) {

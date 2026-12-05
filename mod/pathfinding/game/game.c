@@ -5,25 +5,26 @@
 #include <string.h>
 #include <windows.h>
 
-// The game functions are C++ member functions. They take the object in `ecx`.
-#define THISCALL __attribute__((thiscall))
+#include "gc_application.h"
+#include "gc_movement.h"
+#include "gc_path_search.h"
 
 // The game's global pathfinder object, and the byte offsets of its fields. The terrain grid is
 // stored inside the object, not behind a pointer.
-#define GC_PATHFINDER ((void *)0x6eb470)
+#define GC_PATHFINDER ((void *)PATHFINDER_ADDRESS)
 #define PATHFINDER_LAST_RAY_SIDE 0x00
 #define PATHFINDER_GRID 0x0c
 
 // The game's float constant for 1 / `GC_CELL_METERS`, stored by its static initializer
 // (0x4e8130).
-#define GC_INVERSE_CELL_SIZE ((const float *)0x82f4ec)
+#define GC_INVERSE_CELL_SIZE ((const float *)INVERSE_CELL_SIZE_ADDRESS)
 
 // Byte offsets of the status flags inside a game search request.
 #define REQUEST_IS_FOUND 0x38
 #define REQUEST_IS_SEARCHING 0x3a
 
-// The game's doubly linked list of map points, which holds search paths and formation
-// positions. The game allocates each node with its `operator new`.
+// The game's doubly linked list of map points holds search paths and formation positions.
+// The game allocates each node with its `operator new`.
 typedef struct GcNode {
     float x;
     float y;
@@ -54,16 +55,17 @@ typedef void(THISCALL *GetPathFunction)(GcRequest *, GcList *);
 typedef int(THISCALL *RaycastFunction)(void *, float, float, float, float, int);
 typedef char (*FormationFunction)(float, float, float, float, GcList *, int, float, int, int);
 
-// Addresses of the game functions. The formation layout is a plain function, not a member.
-#define REQUEST_CONSTRUCTOR ((RequestFunction)0x4eb800)
-#define REQUEST_DESTRUCTOR ((RequestFunction)0x4eb820)
-#define START_FORWARD_SEARCH ((StartFunction)0x4eb8d0)
-#define START_BACKWARD_SEARCH ((StartFunction)0x4eb9a0)
-#define PATHFINDER_UPDATE ((UpdateFunction)0x4e8760)
-#define GET_PATH ((GetPathFunction)0x4ebbb0)
-#define RAYCAST ((RaycastFunction)0x4e8400)
-#define CALCULATE_FORMATION_POINTS ((FormationFunction)0x4e7be0)
-#define OPERATOR_DELETE ((void (*)(void *))GC_OPERATOR_DELETE)
+// Game functions at their addresses in gc_path_search.h, gc_movement.h, and gc_application.h.
+// The formation layout is a plain function, not a member.
+#define REQUEST_CONSTRUCTOR ((RequestFunction)REQUEST_CONSTRUCTOR_ADDRESS)
+#define REQUEST_DESTRUCTOR ((RequestFunction)REQUEST_DESTRUCTOR_ADDRESS)
+#define START_FORWARD_SEARCH ((StartFunction)START_FORWARD_SEARCH_ADDRESS)
+#define START_BACKWARD_SEARCH ((StartFunction)START_BACKWARD_SEARCH_ADDRESS)
+#define PATHFINDER_UPDATE ((UpdateFunction)PATHFINDER_UPDATE_ADDRESS)
+#define GET_PATH ((GetPathFunction)GET_PATH_ADDRESS)
+#define RAYCAST ((RaycastFunction)RAYCAST_ADDRESS)
+#define CALCULATE_FORMATION_POINTS ((FormationFunction)CALCULATE_FORMATION_POINTS_ADDRESS)
+#define OPERATOR_DELETE ((void (*)(void *))GAME_DELETE_ADDRESS)
 
 // Grid copy that the cell functions of this thread use instead of the game grid, or NULL. Worker
 // threads mark cells in their own copy; otherwise, they would change the grid that the game and
@@ -98,9 +100,9 @@ bool gc_is_outside_grid(int cell_x, int cell_y) {
 //   bit:     7 6     5 4     3 2     1 0
 //          [ x+0 ] [ x+1 ] [ x+2 ] [ x+3 ]     x = the first cell x of the byte
 //
-static int get_cell_shift(int cell_x) {
+static uint32_t get_cell_shift(int cell_x) {
     int index_in_byte = cell_x % GC_CELLS_PER_BYTE;
-    return (GC_CELLS_PER_BYTE - 1 - index_in_byte) * GC_BITS_PER_CELL;
+    return (uint32_t)((GC_CELLS_PER_BYTE - 1 - index_in_byte) * GC_BITS_PER_CELL);
 }
 
 
@@ -124,7 +126,7 @@ static uint8_t *get_cell_byte(int cell_x, int cell_y) {
 // cell must lie inside the grid.
 static int read_cell_value(int cell_x, int cell_y) {
     uint8_t cell_byte = *get_cell_byte(cell_x, cell_y);
-    return (cell_byte >> get_cell_shift(cell_x)) & GC_CELL_VALUE_MASK;
+    return (int)(((uint32_t)cell_byte >> get_cell_shift(cell_x)) & GC_CELL_VALUE_MASK);
 }
 
 
@@ -133,16 +135,16 @@ void gc_set_cell(int cell_x, int cell_y, int value) {
     if (gc_is_outside_grid(cell_x, cell_y))
         return;
     uint8_t *cell_byte = get_cell_byte(cell_x, cell_y);
-    int shift = get_cell_shift(cell_x);
-    int mask = GC_CELL_VALUE_MASK << shift;
-    int others = *cell_byte & ~mask;
-    int bits = (value & GC_CELL_VALUE_MASK) << shift;
+    uint32_t shift = get_cell_shift(cell_x);
+    uint32_t mask = (uint32_t)GC_CELL_VALUE_MASK << shift;
+    uint32_t others = (uint32_t)*cell_byte & ~mask;
+    uint32_t bits = ((uint32_t)value & GC_CELL_VALUE_MASK) << shift;
     *cell_byte = (uint8_t)(others | bits);
 }
 
 
-// `gc_get_cell` reads one cell. Cells outside the grid read as cliffs, which block every ground
-// unit.
+// `gc_get_cell` reads one cell. Cells outside the grid read as cliffs, and cliffs block every
+// ground unit.
 int gc_get_cell(int cell_x, int cell_y) {
     if (gc_is_outside_grid(cell_x, cell_y))
         return GC_CELL_CLIFF;
@@ -176,7 +178,7 @@ void gc_copy_grid(uint8_t *grid_copy) {
 
 
 // `gc_use_grid` selects the grid for the cell functions of this thread. The `const` is dropped
-// because `gc_set_cell()` writes to the selected grid, which must therefore be writable.
+// because `gc_set_cell()` writes to the selected grid, and that grid must therefore be writable.
 void gc_use_grid(const uint8_t *grid_copy) {
     thread_grid = (uint8_t *)grid_copy;
 }
@@ -252,8 +254,8 @@ int gc_get_path(GcRequest *request, float *points, int max_points) {
 }
 
 
-// `gc_cast_ray` runs the game's ray cast, which reads the game grid and records the side of the
-// hit in the pathfinder object.
+// `gc_cast_ray` runs the game's ray cast. The ray cast reads the game grid and records the side
+// of the hit in the pathfinder object.
 int gc_cast_ray(float from_x, float from_y, float to_x, float to_y, int terrain_class) {
     return RAYCAST(GC_PATHFINDER, from_x, from_y, to_x, to_y, terrain_class);
 }
@@ -299,9 +301,9 @@ bool gc_lay_out_formation(float row_center_x, float row_center_y, float directio
                           float direction_y, int position_count, float unit_radius,
                           int terrain_class, int formation_type, float *positions) {
     GcList list = EMPTY_LIST;
-    bool is_laid_out = CALCULATE_FORMATION_POINTS(row_center_x, row_center_y, direction_x,
-                                                  direction_y, &list, position_count,
-                                                  unit_radius, terrain_class, formation_type);
+    bool is_laid_out =
+        CALCULATE_FORMATION_POINTS(row_center_x, row_center_y, direction_x, direction_y, &list,
+                                   position_count, unit_radius, terrain_class, formation_type);
     int count = copy_and_free_list(&list, positions, position_count);
     return is_laid_out && count == position_count;
 }

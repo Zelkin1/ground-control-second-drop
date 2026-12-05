@@ -4,9 +4,8 @@
 // docs/game/drawing.md, sections "Fonts" and "Interface layout and 2D drawing", describes the
 // font load and the 2D image draw.
 //
-// Addresses are code and data addresses in gc.exe, and the other numbers below are byte offsets
-// in game objects. Each `*_STOLEN_BYTES` count is the length of the whole instructions that the
-// hook overwrites at its address.
+// The gc.exe addresses and the stolen byte counts of the hooks are in the gc_*.h headers
+// (mod/game/), and the numbers below are byte offsets in game objects.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,35 +14,29 @@
 #include <windows.h>
 
 #include "mod.h"
-#include "game_entity.h"
+#include "graphics.h"
+#include "screen_scale.h"
 #include "game_object.h"
-#include "../fog/fog_of_war.h"
-
-// `VSpace2D::LoadV2D_Font` (cdecl: file name, returns the font), the 2D image draw (renderer slot
-// 40, thiscall: item), and the texture loader (cdecl: game string pointer, five flags).
-#define LOAD_FONT_ADDRESS 0x431ac0
-#define LOAD_FONT_STOLEN_BYTES 7
-#define DRAW_IMAGE_ADDRESS 0x434ab0
-#define DRAW_IMAGE_STOLEN_BYTES 8
-#define LOAD_TEXTURE_ADDRESS 0x42b8b0
+#include "gc_application.h"
+#include "gc_drawing.h"
+#include "fog_of_war.h"
 
 // The video settings hold the texel offset that the draw adds to the source coordinates (float).
 // The font holds its 2D image at `+0`, and the image holds its texture at `+0x10`, like the 2D
 // image item at `+0`. The texture holds its width and height (int) at `+0x10` and `+0x14`.
-#define SETTINGS_POINTER_ADDRESS 0x6a8094
 #define SETTINGS_TEXEL_OFFSET 0x7ec
 #define FONT_IMAGE 0x0
 #define IMAGE_TEXTURE 0x10
 #define ITEM_TEXTURE 0x0
-#define TEXTURE_WIDTH 0x10
-#define TEXTURE_HEIGHT 0x14
 
 // The large image of `gfx/font/font_mui.tga` is `gfx/font/gcsd_hd_font_mui.tga`.
 #define HD_PREFIX "gcsd_hd_"
-#define HD_FACTOR 4                           // size ratio set in tools/mod/make_hd_font.py
-#define MAX_HD_FONTS 16                       // more than the game font file names
-#define FONT_PATH_SIZE 260                    // the Windows path limit (`MAX_PATH`)
+#define HD_FACTOR 4               // size ratio set in tools/mod/make_hd_font.py
+#define MAX_HD_FONTS 16           // more than the game font file names
+#define FONT_PATH_SIZE 260        // the Windows path limit (`MAX_PATH`)
 
+// `VSpace2D::LoadV2D_Font` (cdecl: file name, returns the font), the 2D image draw (renderer slot
+// 40, thiscall: item), and the texture loader (cdecl: game string pointer, five flags).
 typedef void *(*LoadFontFunction)(const char *file_name);
 typedef void(THISCALL *DrawImageFunction)(void *renderer, void *item);
 typedef void *(*LoadTextureFunction)(const GameString *file_name, uint32_t first_flag,
@@ -60,7 +53,7 @@ typedef struct {
 
 static LoadFontFunction original_load_font;
 static DrawImageFunction original_draw_image;
-static HdFont hd_fonts[MAX_HD_FONTS];         // one per font base file name, in first load order
+static HdFont hd_fonts[MAX_HD_FONTS];        // one per font base file name, in first load order
 static int hd_font_count;
 
 
@@ -125,23 +118,23 @@ static HdFont *find_font_entry(const char *file_name) {
 
 
 // `is_hd_size_matching` returns whether `hd_texture` is exactly `HD_FACTOR` times as wide and as
-// high as `game_texture`. Only then do the glyph boxes of the game image, which
-// `hook_draw_image` keeps, match the large image.
+// high as `game_texture`. `hook_draw_image` keeps the glyph boxes of the game image, and only
+// then do these boxes match the large image.
 static bool is_hd_size_matching(const void *hd_texture, const void *game_texture) {
-    bool is_width_matching = read_int(hd_texture, TEXTURE_WIDTH) ==
-                             HD_FACTOR * read_int(game_texture, TEXTURE_WIDTH);
-    bool is_height_matching = read_int(hd_texture, TEXTURE_HEIGHT) ==
-                              HD_FACTOR * read_int(game_texture, TEXTURE_HEIGHT);
+    bool is_width_matching = gc_read_int(hd_texture, TEXTURE_WIDTH) ==
+                             HD_FACTOR * gc_read_int(game_texture, TEXTURE_WIDTH);
+    bool is_height_matching = gc_read_int(hd_texture, TEXTURE_HEIGHT) ==
+                              HD_FACTOR * gc_read_int(game_texture, TEXTURE_HEIGHT);
     return is_width_matching && is_height_matching;
 }
 
 
 // `add_hd_font` loads the large image next to the font file `file_name`, when that file exists,
 // and pairs it with the texture of `font`. A font without a large image keeps the game one, and
-// so does a font whose large image has the wrong size.
+// so does a font with a large image of the wrong size.
 static void add_hd_font(const void *font, const char *file_name) {
-    // The name is relative to the game working folder (data/), where loose files are used before
-    // the archives. A font file name too long for `HdFont` gets no large image.
+    // The name is relative to the game working folder (data/). The game uses the loose files in
+    // that folder before the archives. A font file name too long for `HdFont` gets no large image.
     char hd_name[FONT_PATH_SIZE];
     if (strlen(file_name) >= FONT_PATH_SIZE ||
         !make_hd_file_name(file_name, hd_name, sizeof hd_name))
@@ -155,23 +148,24 @@ static void add_hd_font(const void *font, const char *file_name) {
         earlier_entry->game_texture = NULL;
     if (GetFileAttributesA(hd_name) == INVALID_FILE_ATTRIBUTES)
         return;
-    const void *image = read_pointer(font, FONT_IMAGE);
-    const void *game_texture = image ? read_pointer(image, IMAGE_TEXTURE) : NULL;
+    const void *image = gc_read_pointer(font, FONT_IMAGE);
+    const void *game_texture = image ? gc_read_pointer(image, IMAGE_TEXTURE) : NULL;
     if (!game_texture)
         return;
 
     // The texture loader gets the same flags as in the font load. It takes the name by pointer
     // and leaves the string to the caller.
     GameString name;
-    make_game_string(&name, hd_name);
+    gc_make_game_string(&name, hd_name);
     void *hd_texture = ((LoadTextureFunction)LOAD_TEXTURE_ADDRESS)(&name, 1, 0, 0, 1, 0);
-    free_game_string(&name);
+    gc_free_game_string(&name);
     if (!hd_texture) {
-        write_log("large font: %s did not load", hd_name);
+        mod_write_log("fonts: large font: %s did not load", hd_name);
         return;
     }
     if (!is_hd_size_matching(hd_texture, game_texture)) {
-        write_log("large font: %s is not %d times the size of %s", hd_name, HD_FACTOR, file_name);
+        mod_write_log("fonts: large font: %s is not %d times the size of %s", hd_name, HD_FACTOR,
+                      file_name);
         return;
     }
 
@@ -181,7 +175,7 @@ static void add_hd_font(const void *font, const char *file_name) {
     snprintf(entry->file_name, sizeof entry->file_name, "%s", file_name);
     entry->game_texture = game_texture;
     entry->hd_texture = hd_texture;
-    write_log("large font: %s for %s", hd_name, file_name);
+    mod_write_log("fonts: large font: %s for %s", hd_name, file_name);
 }
 
 
@@ -200,54 +194,54 @@ static void *hook_load_font(const char *file_name) {
 static void THISCALL hook_draw_image(void *renderer, void *item) {
     // At interface scale 1, the draw would shrink the large glyphs 4 times and lose letter
     // pixels. The original texture mode (F11) shows the game fonts for comparison.
-    void *game_texture = read_pointer(item, ITEM_TEXTURE);
+    void *game_texture = gc_read_pointer(item, ITEM_TEXTURE);
     void *hd_texture = game_texture ? find_hd_texture(game_texture) : NULL;
-    void *settings = read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
+    void *settings = gc_read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
     bool is_font_item = hd_texture && settings;
-    bool is_scaled_view = is_interface_scaled() && !is_original_texture_mode();
+    bool is_scaled_view = screen_scale_get()->is_scaled && !textures_is_original_texture_mode();
     if (!is_font_item || !is_scaled_view) {
         // The minimap (fog_minimap.c) draws its queued map image opaque and lays the fog of war
         // cover over it, and this hook offers it each drawn image before and after the draw. A
         // second hook on this draw would copy the jump of this hook into its trampoline.
-        begin_minimap_image_draw(item);
+        fog_begin_minimap_image_draw(item);
         original_draw_image(renderer, item);
-        cover_minimap_after_image(item);
+        fog_cover_minimap_after_image(item);
         return;
     }
 
     // The texel offset in the settings is in game texels, and the large texture needs a
     // quarter of it.
-    int hd_width = read_int(hd_texture, TEXTURE_WIDTH);
-    int hd_height = read_int(hd_texture, TEXTURE_HEIGHT);
-    float game_texel_offset = read_float(settings, SETTINGS_TEXEL_OFFSET);
-    write_int(hd_texture, TEXTURE_WIDTH, read_int(game_texture, TEXTURE_WIDTH));
-    write_int(hd_texture, TEXTURE_HEIGHT, read_int(game_texture, TEXTURE_HEIGHT));
-    write_float(settings, SETTINGS_TEXEL_OFFSET, game_texel_offset / HD_FACTOR);
-    write_pointer(item, ITEM_TEXTURE, hd_texture);
+    int hd_width = gc_read_int(hd_texture, TEXTURE_WIDTH);
+    int hd_height = gc_read_int(hd_texture, TEXTURE_HEIGHT);
+    float game_texel_offset = gc_read_float(settings, SETTINGS_TEXEL_OFFSET);
+    gc_write_int(hd_texture, TEXTURE_WIDTH, gc_read_int(game_texture, TEXTURE_WIDTH));
+    gc_write_int(hd_texture, TEXTURE_HEIGHT, gc_read_int(game_texture, TEXTURE_HEIGHT));
+    gc_write_float(settings, SETTINGS_TEXEL_OFFSET, game_texel_offset / HD_FACTOR);
+    gc_write_pointer(item, ITEM_TEXTURE, hd_texture);
     original_draw_image(renderer, item);
 
     // All fields come back after the draw; otherwise, the game 2D item list and the large texture
     // would keep the changed values.
-    write_pointer(item, ITEM_TEXTURE, game_texture);
-    write_float(settings, SETTINGS_TEXEL_OFFSET, game_texel_offset);
-    write_int(hd_texture, TEXTURE_WIDTH, hd_width);
-    write_int(hd_texture, TEXTURE_HEIGHT, hd_height);
-    cover_minimap_after_image(item);
+    gc_write_pointer(item, ITEM_TEXTURE, game_texture);
+    gc_write_float(settings, SETTINGS_TEXEL_OFFSET, game_texel_offset);
+    gc_write_int(hd_texture, TEXTURE_WIDTH, hd_width);
+    gc_write_int(hd_texture, TEXTURE_HEIGHT, hd_height);
+    fog_cover_minimap_after_image(item);
 }
 
 
-// `install_hd_font_hooks` installs the draw hook, then the font load hook; without the draw
+// `fonts_install_hd_font_hooks` installs the draw hook, then the font load hook; without the draw
 // hook, the large images would load but never show. After a core reload, the menu fonts show
 // large only from the next game start, and the in-game font from the next mission start.
-void install_hd_font_hooks(InstallHookFunction install_hook) {
-    original_draw_image = install_hook(DRAW_IMAGE_ADDRESS, DRAW_IMAGE_STOLEN_BYTES,
-                                       (const void *)hook_draw_image);
+void fonts_install_hd_font_hooks(InstallHookFunction install_hook) {
+    original_draw_image =
+        install_hook(DRAW_IMAGE_ADDRESS, DRAW_IMAGE_STOLEN_BYTES, (const void *)hook_draw_image);
     if (!original_draw_image) {
-        write_log("hook of the 2D image draw failed: no large font");
+        mod_write_log("fonts: hook of the 2D image draw failed: no large font");
         return;
     }
-    original_load_font = install_hook(LOAD_FONT_ADDRESS, LOAD_FONT_STOLEN_BYTES,
-                                      (const void *)hook_load_font);
+    original_load_font =
+        install_hook(LOAD_FONT_ADDRESS, LOAD_FONT_STOLEN_BYTES, (const void *)hook_load_font);
     if (!original_load_font)
-        write_log("hook of the font load failed: no large font");
+        mod_write_log("fonts: hook of the font load failed: no large font");
 }

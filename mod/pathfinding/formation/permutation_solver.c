@@ -1,8 +1,9 @@
-// These solvers assign members to slots. `find_cheapest_permutation()` uses the Hungarian
-// method, and its time grows in proportion to the cube of the member count; a search of every
-// permutation would take too long for squads of 12 members. `find_bottleneck_permutation()`
-// first finds the smallest largest pair cost, with a binary search over the sorted pair costs,
-// and then the smallest sum of squared costs among the pairs within it.
+// These solvers assign members to slots. `formation_find_cheapest_permutation()` uses the
+// Hungarian method, and its time grows in proportion to the cube of the member count; a search of
+// every permutation would take too long for squads of 12 members.
+// `formation_find_bottleneck_permutation()` first finds the smallest largest pair cost, with a
+// binary search over the sorted pair costs, and then the smallest sum of squared costs among the
+// pairs within it.
 //
 // Among assignments of equal cost, the result depends on the member order and on the strict
 // comparisons in `find_free_slot()`. Changing either could pick another of the tied assignments
@@ -15,9 +16,9 @@
 
 // Pair costs of the solver runs. A forbidden pair costs more than any sum of allowed squared
 // costs; otherwise, the solver could take one while an assignment of allowed pairs exists.
-#define FORBIDDEN_PAIR_COST 1e30            // pair cost above the bottleneck cost
-#define ALLOWED_PAIR_COST 0.0               // pair cost within the tested limit
-#define OVER_LIMIT_PAIR_COST 1.0            // pair cost above the tested limit
+#define FORBIDDEN_PAIR_COST 1e30        // pair cost above the bottleneck cost
+#define ALLOWED_PAIR_COST 0.0           // pair cost within the tested limit
+#define OVER_LIMIT_PAIR_COST 1.0        // pair cost above the tested limit
 
 // State of `solve_assignment()`, in the usual form of the Hungarian method. The arrays are
 // indexed from 1, and slot 0 is a dummy slot that holds the member being added. Members are
@@ -28,7 +29,7 @@ typedef struct {
     double member_potentials[MAX_MEMBERS + 1];
     double slot_potentials[MAX_MEMBERS + 1];
     int member_of_slot[MAX_MEMBERS + 1];
-    int previous_slot[MAX_MEMBERS + 1];     // slot before each slot on the search path
+    int previous_slot[MAX_MEMBERS + 1];        // slot before each slot on the search path
 } Assignment;
 
 
@@ -62,7 +63,7 @@ static int find_free_slot(const double costs[][MAX_MEMBERS], int member_count,
         is_reached[current_slot] = true;
         int member = assignment->member_of_slot[current_slot];
         double member_potential = assignment->member_potentials[member];
-        double delta = INFINITY;                // smallest slack of an unreached slot
+        double delta = INFINITY;        // smallest slack of an unreached slot
         int next_slot = 0;
         for (int slot = 1; slot <= member_count; slot++) {
             if (is_reached[slot])
@@ -128,9 +129,10 @@ static void solve_assignment(const double costs[][MAX_MEMBERS], int member_count
 }
 
 
-// `find_cheapest_permutation` copies `costs` into the `double` array that `solve_assignment()`
-// takes, and solves it.
-void find_cheapest_permutation(float costs[][MAX_MEMBERS], int member_count, int *permutation) {
+// `formation_find_cheapest_permutation` copies `costs` into the `double` array that
+// `solve_assignment()` takes, and solves it.
+void formation_find_cheapest_permutation(float costs[][MAX_MEMBERS], int member_count,
+                                         int *permutation) {
     double pair_costs[MAX_MEMBERS][MAX_MEMBERS];
     for (int member_index = 0; member_index < member_count; member_index++) {
         for (int slot_index = 0; slot_index < member_count; slot_index++)
@@ -148,8 +150,8 @@ static bool has_assignment_within(float costs[][MAX_MEMBERS], int member_count, 
     for (int member_index = 0; member_index < member_count; member_index++) {
         for (int slot_index = 0; slot_index < member_count; slot_index++) {
             bool is_allowed = costs[member_index][slot_index] <= limit;
-            pair_costs[member_index][slot_index] = is_allowed ? ALLOWED_PAIR_COST
-                                                              : OVER_LIMIT_PAIR_COST;
+            pair_costs[member_index][slot_index] =
+                is_allowed ? ALLOWED_PAIR_COST : OVER_LIMIT_PAIR_COST;
         }
     }
 
@@ -192,9 +194,10 @@ static float find_bottleneck_cost(float costs[][MAX_MEMBERS], int member_count) 
 }
 
 
-// `find_bottleneck_permutation` finds the bottleneck cost, and then the assignment with the
-// smallest sum of squared costs among the pairs within it.
-void find_bottleneck_permutation(float costs[][MAX_MEMBERS], int member_count, int *permutation) {
+// `formation_find_bottleneck_permutation` finds the bottleneck cost, and then the assignment with
+// the smallest sum of squared costs among the pairs within it.
+void formation_find_bottleneck_permutation(float costs[][MAX_MEMBERS], int member_count,
+                                           int *permutation) {
     float limit = find_bottleneck_cost(costs, member_count);
 
     // Pairs above the bottleneck cost are forbidden.
@@ -203,8 +206,8 @@ void find_bottleneck_permutation(float costs[][MAX_MEMBERS], int member_count, i
         for (int slot_index = 0; slot_index < member_count; slot_index++) {
             float cost = costs[member_index][slot_index];
             double cost_squared = (double)cost * cost;
-            pair_costs[member_index][slot_index] = cost <= limit ? cost_squared
-                                                                 : FORBIDDEN_PAIR_COST;
+            pair_costs[member_index][slot_index] =
+                cost <= limit ? cost_squared : FORBIDDEN_PAIR_COST;
         }
     }
     solve_assignment(pair_costs, member_count, permutation);

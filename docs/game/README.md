@@ -21,7 +21,7 @@ The installed `gc.exe` can differ from this hash by 4 bytes in the first 1 KB of
 | [input.md](input.md) | Mouse object, DirectInput, mouse button tests, cursor area, key handler |
 | [camera.md](camera.md) | Camera object, free and tracking modes, rotation, zoom |
 | [screen.md](screen.md) | Screen resolution, video menu, D3DX renderer, windowed mode, start-up movies |
-| [drawing.md](drawing.md) | Interface layout, 2D drawing, frame overlay, models, textures, 3D lines |
+| [drawing.md](drawing.md) | Interface layout, 2D drawing, frame overlay, models, textures and their limits, 3D lines |
 | [sound.md](sound.md) | MP3 streams, loading music, mission soundtrack, sound manager, voice announcements |
 | [dropships.md](dropships.md) | Dropship buttons, drop orders, server dropship, client dropship visual, script dropships |
 | [loader.md](loader.md) | How Windows loads `gc.exe` and the DLLs that it imports |

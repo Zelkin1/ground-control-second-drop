@@ -38,7 +38,7 @@ DEFAULT_WINDOWS_DIR = r"C:\Windows"  # This is used when the SystemRoot variable
 POINTER_SIZE = 4  # `real_export_addresses` holds 32-bit pointers, because gc.exe is a 32-bit program.
 
 # binary_files.py describes the PE headers, and Microsoft's PE format specification also
-# defines these offsets. Addresses in these headers are relative virtual addresses (RVAs), which
+# defines these offsets. Addresses in these headers are relative virtual addresses (RVAs). They
 # count from the address where Windows loads the DLL.
 PE32_MAGIC = 0x10B  # The optional header of a 32-bit file starts with this number.
 # In a 32-bit file, the data directories start this far into the optional header. The first one

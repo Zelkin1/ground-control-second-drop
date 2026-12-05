@@ -10,8 +10,8 @@ Usage:
   python -I tools/common/sdf.py extract <archive.sdf> <out_dir> [name_regex]
 
 `list` prints the size, the offset and the path of each file in the archive. `extract` writes
-the files below `out_dir`. With `name_regex`, it writes only the files whose path contains a
-match for `name_regex`, and the match ignores upper and lower case.
+the files below `out_dir`. With `name_regex`, it writes only the files with a path that contains
+a match for `name_regex`, and the match ignores upper and lower case.
 """
 import re
 import struct
@@ -23,10 +23,10 @@ COMMON_DIR = Path(__file__).resolve().parent  # The shared readers are in this f
 sys.path.insert(0, str(COMMON_DIR))
 from binary_files import read_u32  # noqa: E402
 
-# An archive starts with a u32 (an unsigned 32-bit number) called the magic, which `Archive::Open`
-# (0x410dc0) in gc.exe reads. The low 24 bits of the magic are the bytes "RYS", and its top byte
+# An archive starts with a u32 (an unsigned 32-bit number) called the magic. `Archive::Open`
+# (0x410dc0) in gc.exe reads it. The low 24 bits of the magic are the bytes "RYS", and its top byte
 # selects the mode. The low 6 bits of the mode are the archive version. Each mode maps to a
-# set of flags in the game, which say whether file data is encrypted, compressed or plain.
+# set of flags in the game. The flags say whether file data is encrypted, compressed or plain.
 ARCHIVE_MAGIC = 0x535952  # The low 24 bits of the magic are this value, "RYS".
 MAGIC_MASK = 0xFFFFFF  # This mask keeps the low 24 bits of the magic.
 MODE_SHIFT = 24  # The mode is the top byte of the magic.
@@ -46,7 +46,7 @@ LONG_HEADER_SIZE = 8  # The header of later versions holds the magic and the arc
 
 # A directory block starts with one u32 offset per entry, counted from the start of the block. An
 # entry is a u32 size, a u32 offset from the start of the archive, a u8 flags byte, and then the
-# name, which ends with a NUL byte. For a subdirectory, the size is its entry count.
+# name. The name ends with a NUL byte. For a subdirectory, the size is its entry count.
 ENTRY_FORMAT = "<IIB"  # Fields: size, offset, flags.
 ENTRY_NAME_OFFSET = 9  # The name starts after the size, the offset and the flags.
 DIRECTORY_ENTRY_FLAG = 1  # With this flag, the entry is a subdirectory.
@@ -135,9 +135,9 @@ class Archive:
         """`_walk` yields the files of the block at the file position, then of its subdirectories.
 
         Inputs: `entry_count` is the number of entries in the block, and `prefix` is the path of
-          the directory, which goes in front of each name.
+          the directory. `_walk` puts `prefix` in front of each name.
         """
-        # Read the block, which follows its u32 size.
+        # Read the u32 block size, then the block.
         block_size = self.read_word()
         block = self.read(block_size)
 
@@ -195,8 +195,8 @@ def extract_files(archive, entries, output_dir, name_pattern):
     """`extract_files` writes entries to files in the folders of the archive below `output_dir`.
 
     Inputs: `entries` is the list from `Archive.list_entries`. When `name_pattern`, a compiled
-      regex, is not None, `extract_files` writes only the entries whose path contains a match for
-      it.
+      regex, is not None, `extract_files` writes only the entries with a path that contains a
+      match for it.
     """
     extracted_count = 0
     for entry_path, size, offset in entries:

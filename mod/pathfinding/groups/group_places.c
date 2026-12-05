@@ -3,11 +3,11 @@
 
 #include "group_places.h"
 
-#define ROW_TOLERANCE_METERS 0.5f           // positions closer along the facing share a row
+#define ROW_TOLERANCE_METERS 0.5f        // positions closer along the facing share a row
 
 
-// `measure_place` projects the offset from the order point on the facing and on its right.
-GroupPlace measure_place(V2 point, V2 origin, V2 facing, int list_index) {
+// `groups_measure_place` projects the offset from the order point on the facing and on its right.
+GroupPlace groups_measure_place(V2 point, V2 origin, V2 facing, int list_index) {
     V2 right = get_right(facing);
     V2 offset = sub(point, origin);
     return (GroupPlace){
@@ -41,11 +41,11 @@ static int compare_left_first(const void *first, const void *second) {
 }
 
 
-// `match_places` splits the positions into rows across the facing. Each row, from the front,
-// goes to the same number of squads farthest ahead, and within a row, squads and positions
-// match left to right.
-void match_places(GroupPlace *squad_places, GroupPlace *position_places, int count,
-                  int *position_indexes) {
+// `groups_match_places` splits the positions into rows across the facing. Each row, from the
+// front, goes to the same number of squads farthest ahead, and within a row, squads and
+// positions match left to right.
+void groups_match_places(GroupPlace *squad_places, GroupPlace *position_places, int count,
+                         int *position_indexes) {
     qsort(squad_places, (size_t)count, sizeof(GroupPlace), compare_front_first);
     qsort(position_places, (size_t)count, sizeof(GroupPlace), compare_front_first);
 

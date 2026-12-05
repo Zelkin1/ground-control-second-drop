@@ -11,33 +11,34 @@
 #include "distance_field.h"
 #include "formation.h"
 
-// Typical sizes that divide the inputs, which brings most inputs to about -1..1. TODO: confirm
-// how the values were chosen.
-#define POSITION_SCALE_METERS 50.0f      // own way ahead, squad center, slot, parking position
-#define NEIGHBOR_SCALE_METERS 30.0f      // positions of the nearest units
-#define SQUAD_SCALE_METERS 100.0f        // centers, areas, and ways ahead of other squads
-#define DESTINATION_SCALE_METERS 200.0f  // own remaining way, destinations of other squads
+// Typical sizes that divide the inputs. The division brings most inputs to about -1..1.
+// TODO: confirm how the values were chosen.
+#define POSITION_SCALE_METERS 50.0f        // own way ahead, squad center, slot, parking position
+#define NEIGHBOR_SCALE_METERS 30.0f        // positions of the nearest units
+#define SQUAD_SCALE_METERS 100.0f          // centers, areas, and ways ahead of other squads
+#define DESTINATION_SCALE_METERS 200.0f        // own remaining way, destinations of other squads
 #define SPEED_SCALE 30.0f
 #define TURN_RATE_SCALE 3.0f
-#define RADIUS_SCALE_METERS 6.0f         // unit radius
+#define RADIUS_SCALE_METERS 6.0f        // unit radius
 #define ACCELERATION_SCALE 10.0f
-#define SPREAD_SCALE_METERS 20.0f        // squad spread beyond its reference spread
-#define AREA_SCALE_METERS 50.0f          // radius of the area of another squad
-#define ARRIVAL_SCALE_SECONDS 60.0f      // time until another squad arrives
-#define GAP_SCALE_METERS 10.0f           // gap between the bodies of two units
-#define SQUAD_SIZE_SCALE 12.0f           // unit count of the squad
-#define RAY_LENGTH_METERS 40.0f          // terrain ray length, and the clearance cap
-#define NEIGHBOR_RANGE_METERS 80.0f      // units farther away do not count as nearest units
-#define SLOT_HEADING_AHEAD_METERS 20.0f  // way ahead of the squad center that turns its formation
-#define SLOT_BLEND_METERS 40.0f          // remaining way over which slots move to parking
-#define GOAL_AHEAD_COUNT 3               // points ahead on the unit's own way
-#define OTHER_AHEAD_COUNT 3              // points ahead on the way of another squad
-#define NO_NEIGHBOR -1                   // empty entry in the list of nearest units
+#define SPREAD_SCALE_METERS 20.0f          // squad spread beyond its reference spread
+#define AREA_SCALE_METERS 50.0f            // radius of the area of another squad
+#define ARRIVAL_SCALE_SECONDS 60.0f        // time until another squad arrives
+#define GAP_SCALE_METERS 10.0f             // gap between the bodies of two units
+#define SQUAD_SIZE_SCALE 12.0f             // unit count of the squad
+#define RAY_LENGTH_METERS 40.0f            // terrain ray length, and the clearance cap
+#define NEIGHBOR_RANGE_METERS 80.0f        // units farther away do not count as nearest units
+// The formation slots face the point this far ahead of the squad center along its way.
+#define SLOT_HEADING_AHEAD_METERS 20.0f
+#define SLOT_BLEND_METERS 40.0f        // remaining way where slots move to parking
+#define GOAL_AHEAD_COUNT 3             // points ahead on the unit's own way
+#define OTHER_AHEAD_COUNT 3            // points ahead on the way of another squad
+#define NO_NEIGHBOR (-1)               // empty entry in the list of nearest units
 
 // Distances along the way of the points ahead: from the unit on its own way, and from the
 // center of another squad on that squad's way.
-static const float GOAL_AHEAD_METERS[GOAL_AHEAD_COUNT] = { 8, 20, 45 };
-static const float OTHER_AHEAD_METERS[OTHER_AHEAD_COUNT] = { 20, 50, 100 };
+static const float GOAL_AHEAD_METERS[GOAL_AHEAD_COUNT] = {8, 20, 45};
+static const float OTHER_AHEAD_METERS[OTHER_AHEAD_COUNT] = {20, 50, 100};
 
 // Squad center, mean velocity, and lowest top speed, with the area of the squad: where its
 // members stand while it is parked, or their final parking positions while it moves. The
@@ -85,8 +86,9 @@ static V2 get_member_center(const Squad *squad, bool is_at_parking_positions) {
     int end_index = squad->first_unit_index + squad->unit_count;
     V2 center = v2(0, 0);
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++)
-        center = add(center, get_member_point(&units[unit_index], is_at_parking_positions));
-    return mul(center, 1.0f / squad->unit_count);
+        center =
+            add(center, sim_get_member_point(&sim_units[unit_index], is_at_parking_positions));
+    return mul(center, 1.0f / (float)squad->unit_count);
 }
 
 
@@ -95,7 +97,7 @@ static float measure_spread_around(const Squad *squad, V2 center) {
     int end_index = squad->first_unit_index + squad->unit_count;
     float spread = 0;
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
-        V2 offset = sub(units[unit_index].position, center);
+        V2 offset = sub(sim_units[unit_index].position, center);
         spread = fmaxf(spread, len(offset));
     }
     return spread;
@@ -106,7 +108,7 @@ static float measure_spread_around(const Squad *squad, V2 center) {
 // all parking positions, in the frame of the final facing. It applies that offset to the squad
 // center `center`, in the frame of the heading toward the way ahead.
 static V2 find_slot_near_center(const Unit *unit, V2 center) {
-    const Squad *squad = &squads[unit->squad_index];
+    const Squad *squad = &sim_squads[unit->squad_index];
     V2 parking_center = get_member_center(squad, true);
 
     // Without a field, the layout keeps the final facing (`+y` if none) and does not blend. The
@@ -114,11 +116,11 @@ static V2 find_slot_near_center(const Unit *unit, V2 center) {
     V2 final_facing = get_direction(squad->last_facing, LENGTH_SQUARED_EPSILON, v2(0, 1));
     V2 heading = final_facing;
     float blend = 0;
-    const DistanceField *field = find_squad_field(squad);
+    const DistanceField *field = neural_find_squad_field(squad);
     if (field) {
-        V2 ahead = follow_distance_field(field, center, SLOT_HEADING_AHEAD_METERS);
+        V2 ahead = neural_follow_distance_field(field, center, SLOT_HEADING_AHEAD_METERS);
         heading = get_direction(sub(ahead, center), LENGTH_SQUARED_EPSILON, final_facing);
-        float remaining_meters = get_field_meters(field, center);
+        float remaining_meters = neural_get_field_meters(field, center);
         blend = clamp_float(1 - remaining_meters / SLOT_BLEND_METERS, 0, 1);
     }
 
@@ -130,35 +132,35 @@ static V2 find_slot_near_center(const Unit *unit, V2 center) {
 }
 
 
-// `find_formation_slot` computes the squad center for `find_slot_near_center()`. Inside this
-// file, `put_squad_inputs()` passes the center that it already has instead.
-V2 find_formation_slot(const Unit *unit) {
-    const Squad *squad = &squads[unit->squad_index];
+// `neural_find_formation_slot` computes the squad center for `find_slot_near_center()`. Inside
+// this file, `put_squad_inputs()` passes the center that it already has instead.
+V2 neural_find_formation_slot(const Unit *unit) {
+    const Squad *squad = &sim_squads[unit->squad_index];
     return find_slot_near_center(unit, get_member_center(squad, false));
 }
 
 
-// `summarize_squad` computes the `SquadSummary` of `squad`, which must have members.
+// `summarize_squad` computes the `SquadSummary` of `squad`. The squad must have members.
 static SquadSummary summarize_squad(const Squad *squad) {
     int end_index = squad->first_unit_index + squad->unit_count;
-    bool is_parked = !is_squad_busy(squad);
+    bool is_parked = !sim_is_squad_busy(squad);
     V2 velocity_sum = v2(0, 0);
     V2 area_sum = v2(0, 0);
     float slowest = LARGE_VALUE;
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
-        const Unit *member = &units[unit_index];
+        const Unit *member = &sim_units[unit_index];
         velocity_sum = add(velocity_sum, member->velocity);
-        area_sum = add(area_sum, get_member_point(member, !is_parked));
+        area_sum = add(area_sum, sim_get_member_point(member, !is_parked));
         slowest = fminf(slowest, member->top_speed);
     }
 
     // Area radius around the area center, out to the far edge of each member body.
-    float share = 1.0f / squad->unit_count;
+    float share = 1.0f / (float)squad->unit_count;
     V2 area_center = mul(area_sum, share);
     float radius = 0;
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
-        const Unit *member = &units[unit_index];
-        V2 point = get_member_point(member, !is_parked);
+        const Unit *member = &sim_units[unit_index];
+        V2 point = sim_get_member_point(member, !is_parked);
         float reach = len(sub(point, area_center)) + member->unit_type->radius;
         radius = fmaxf(radius, reach);
     }
@@ -184,29 +186,28 @@ static int put_own_inputs(const Unit *unit, float *inputs, int input_index) {
     inputs[input_index + 3] = unit_type->turn_rate / TURN_RATE_SCALE;
     inputs[input_index + 4] = unit_type->radius / RADIUS_SCALE_METERS;
     inputs[input_index + 5] = net_acceleration / ACCELERATION_SCALE;
-    inputs[input_index + 6] = is_infantry_type(unit_type) ? 1 : 0;
+    inputs[input_index + 6] = sim_is_infantry_type(unit_type) ? 1 : 0;
     return input_index + NEURAL_OWN_INPUT_COUNT;
 }
 
 
 // `put_goal_inputs` writes the unit's way to its destination: the remaining way along the
 // squad distance field, the points ahead on it, and the direction to the first point. Then it
-// writes the final parking position, and 1 when `is_way_clear()` reports the way there clear.
-static int put_goal_inputs(const Squad *squad, const Unit *unit, float *inputs,
-                           int input_index) {
+// writes the final parking position, and 1 when `maps_is_way_clear()` reports the way there clear.
+static int put_goal_inputs(const Squad *squad, const Unit *unit, float *inputs, int input_index) {
     // Without a field, the remaining way, the points ahead, and the direction stay zero.
     int i = input_index;
-    const DistanceField *field = find_squad_field(squad);
+    const DistanceField *field = neural_find_squad_field(squad);
     int way_input_count = 1 + 2 * GOAL_AHEAD_COUNT + 2;
     for (int value_index = 0; value_index < way_input_count; value_index++)
         inputs[i + value_index] = 0;
     if (field) {
-        float d = get_field_meters(field, unit->position);        // remaining way
+        float d = neural_get_field_meters(field, unit->position);        // remaining way
         inputs[i] = squash(d / DESTINATION_SCALE_METERS);
         V2 first = unit->position;
         for (int point_index = 0; point_index < GOAL_AHEAD_COUNT; point_index++) {
             float ahead = GOAL_AHEAD_METERS[point_index];
-            V2 point = follow_distance_field(field, unit->position, ahead);
+            V2 point = neural_follow_distance_field(field, unit->position, ahead);
             if (point_index == 0)
                 first = point;
             int point_input_index = i + 1 + 2 * point_index;
@@ -214,8 +215,7 @@ static int put_goal_inputs(const Squad *squad, const Unit *unit, float *inputs,
         }
 
         // A zero direction when the first point is the unit position, as at the destination.
-        V2 direction = get_direction(sub(first, unit->position), LENGTH_SQUARED_EPSILON,
-                                     v2(0, 0));
+        V2 direction = get_direction(sub(first, unit->position), LENGTH_SQUARED_EPSILON, v2(0, 0));
         V2 local = get_frame_offset(direction, unit->heading);
         inputs[i + 1 + 2 * GOAL_AHEAD_COUNT] = local.x;
         inputs[i + 2 + 2 * GOAL_AHEAD_COUNT] = local.y;
@@ -224,7 +224,7 @@ static int put_goal_inputs(const Squad *squad, const Unit *unit, float *inputs,
     // Final parking position.
     i += way_input_count;
     i = put_local_point(unit, unit->parking_position, POSITION_SCALE_METERS, inputs, i);
-    inputs[i] = is_way_clear(unit, unit->parking_position) ? 1 : 0;
+    inputs[i] = maps_is_way_clear(unit, unit->parking_position) ? 1 : 0;
     return i + 1;
 }
 
@@ -232,15 +232,14 @@ static int put_goal_inputs(const Squad *squad, const Unit *unit, float *inputs,
 // `put_squad_inputs` writes the squad center and mean velocity, its spread beyond the squad's
 // `spread_reference`, its unit count, the ratio of its lowest top speed to the unit's top
 // speed, and the unit's formation slot.
-static int put_squad_inputs(const Squad *squad, const Unit *unit, float *inputs,
-                            int input_index) {
+static int put_squad_inputs(const Squad *squad, const Unit *unit, float *inputs, int input_index) {
     SquadSummary summary = summarize_squad(squad);
     float spread = measure_spread_around(squad, summary.center);
     float spread_excess = spread - squad->spread_reference;
     int i = put_local_point(unit, summary.center, POSITION_SCALE_METERS, inputs, input_index);
     i = put_local_velocity(unit, summary.velocity, inputs, i);
     inputs[i] = squash(spread_excess / SPREAD_SCALE_METERS);
-    inputs[i + 1] = squad->unit_count / SQUAD_SIZE_SCALE;
+    inputs[i + 1] = (float)squad->unit_count / SQUAD_SIZE_SCALE;
     inputs[i + 2] = summary.slowest_top_speed / unit->top_speed;
     V2 slot = find_slot_near_center(unit, summary.center);
     return put_local_point(unit, slot, POSITION_SCALE_METERS, inputs, i + 3);
@@ -265,17 +264,17 @@ static int put_terrain_inputs(const Unit *unit, float *inputs, int input_index) 
     int terrain_class = unit->unit_type->terrain_class;
     float step_angle = 2 * PI / NEURAL_RAY_COUNT;
     for (int ray_index = 0; ray_index < NEURAL_RAY_COUNT; ray_index++) {
-        float angle = unit->angle + ray_index * step_angle;
+        float angle = unit->angle + (float)ray_index * step_angle;
         V2 direction = v2(sinf(angle), cosf(angle));
-        float free_distance = measure_free_distance(unit->position, direction, terrain_class,
-                                                    RAY_LENGTH_METERS);
+        float free_distance = route_measure_free_distance(unit->position, direction, terrain_class,
+                                                          RAY_LENGTH_METERS);
         inputs[input_index + ray_index] = 1 - free_distance / RAY_LENGTH_METERS;
     }
 
-    // Clearance capped at the ray length, which keeps the input within 0..1.
-    int cell_x = get_cell_coordinate(unit->position.x);
-    int cell_y = get_cell_coordinate(unit->position.y);
-    float clearance = get_clearance_meters(cell_x, cell_y, terrain_class);
+    // The clearance is capped at the ray length to keep the input within 0..1.
+    int cell_x = sim_get_cell_coordinate(unit->position.x);
+    int cell_y = sim_get_cell_coordinate(unit->position.y);
+    float clearance = maps_get_clearance_meters(cell_x, cell_y, terrain_class);
     float capped = fminf(clearance, RAY_LENGTH_METERS);
     inputs[input_index + NEURAL_RAY_COUNT] = capped / RAY_LENGTH_METERS;
     return input_index + NEURAL_TERRAIN_INPUT_COUNT;
@@ -285,7 +284,7 @@ static int put_terrain_inputs(const Unit *unit, float *inputs, int input_index) 
 // `measure_body_gap` returns the gap between the bodies of two units, negative when they
 // overlap.
 static float measure_body_gap(const Unit *unit, const Unit *other) {
-    float d = len(sub(other->position, unit->position));               // center distance
+    float d = len(sub(other->position, unit->position));        // center distance
     return d - unit->unit_type->radius - other->unit_type->radius;
 }
 
@@ -313,7 +312,7 @@ static void insert_nearest(int *nearest, float *distances, int entry_count, int 
 // by body gap. Only units within `NEIGHBOR_RANGE_METERS`, center to center, count; carried
 // units do not.
 static void find_nearest_units(int unit_index, int *nearest) {
-    const Unit *unit = &units[unit_index];
+    const Unit *unit = &sim_units[unit_index];
     float gaps[NEURAL_NEIGHBOR_COUNT];
     for (int entry_index = 0; entry_index < NEURAL_NEIGHBOR_COUNT; entry_index++) {
         nearest[entry_index] = NO_NEIGHBOR;
@@ -322,8 +321,8 @@ static void find_nearest_units(int unit_index, int *nearest) {
 
     // Candidates in range, kept sorted by gap.
     float range_squared = NEIGHBOR_RANGE_METERS * NEIGHBOR_RANGE_METERS;
-    for (int other_index = 0; other_index < unit_count; other_index++) {
-        const Unit *other = &units[other_index];
+    for (int other_index = 0; other_index < sim_unit_count; other_index++) {
+        const Unit *other = &sim_units[other_index];
         if (other_index == unit_index || other->is_carried)
             continue;
         if (length_squared(sub(other->position, unit->position)) > range_squared)
@@ -338,7 +337,7 @@ static void find_nearest_units(int unit_index, int *nearest) {
 // velocity relative to the unit, the body gap, its radius, 1 when it is in the same squad, and
 // 1 when it is parked. The inputs of an empty entry are all zero.
 static int put_neighbor_inputs(int unit_index, float *inputs, int input_index) {
-    const Unit *unit = &units[unit_index];
+    const Unit *unit = &sim_units[unit_index];
     int nearest[NEURAL_NEIGHBOR_COUNT];
     find_nearest_units(unit_index, nearest);
     for (int entry_index = 0; entry_index < NEURAL_NEIGHBOR_COUNT; entry_index++) {
@@ -348,8 +347,8 @@ static int put_neighbor_inputs(int unit_index, float *inputs, int input_index) {
                 inputs[i + value_index] = 0;
             continue;
         }
-        const Unit *other = &units[nearest[entry_index]];
-        bool is_parked = other->is_stopped || !is_squad_busy(&squads[other->squad_index]);
+        const Unit *other = &sim_units[nearest[entry_index]];
+        bool is_parked = other->is_stopped || !sim_is_squad_busy(&sim_squads[other->squad_index]);
         inputs[i] = 1;
         put_local_point(unit, other->position, NEIGHBOR_SCALE_METERS, inputs, i + 1);
         put_local_velocity(unit, other->velocity, inputs, i + 3);
@@ -373,8 +372,8 @@ static void find_nearest_squads(const Unit *unit, int *nearest) {
     }
 
     // Candidate squads, kept sorted by distance.
-    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-        const Squad *squad = &squads[squad_index];
+    for (int squad_index = 0; squad_index < sim_squad_count; squad_index++) {
+        const Squad *squad = &sim_squads[squad_index];
         if (squad_index == unit->squad_index || squad->unit_count == 0)
             continue;
         V2 center = get_member_center(squad, false);
@@ -391,8 +390,8 @@ static void find_nearest_squads(const Unit *unit, int *nearest) {
 static void put_one_squad_inputs(const Unit *unit, const Squad *other, float *inputs,
                                  int input_index) {
     SquadSummary summary = summarize_squad(other);
-    bool is_parked = !is_squad_busy(other);
-    const DistanceField *field = is_parked ? NULL : find_squad_field(other);
+    bool is_parked = !sim_is_squad_busy(other);
+    const DistanceField *field = is_parked ? NULL : neural_find_squad_field(other);
     V2 destination = is_parked ? summary.area_center : other->destination;
     int i = input_index;
     inputs[i] = 1;
@@ -410,11 +409,12 @@ static void put_one_squad_inputs(const Unit *unit, const Squad *other, float *in
     for (int point_index = 0; point_index < OTHER_AHEAD_COUNT; point_index++) {
         V2 point = summary.center;
         if (field)
-            point = follow_distance_field(field, summary.center, OTHER_AHEAD_METERS[point_index]);
+            point = neural_follow_distance_field(field, summary.center,
+                                                 OTHER_AHEAD_METERS[point_index]);
         i = put_local_point(unit, point, SQUAD_SCALE_METERS, inputs, i);
     }
     if (field) {
-        float d = get_field_meters(field, summary.center);         // remaining way
+        float d = neural_get_field_meters(field, summary.center);        // remaining way
         arrival_seconds = d / summary.slowest_top_speed;
     }
     inputs[i] = squash(arrival_seconds / ARRIVAL_SCALE_SECONDS);
@@ -433,16 +433,16 @@ static int put_other_squads_inputs(const Unit *unit, float *inputs, int input_in
                 inputs[i + value_index] = 0;
             continue;
         }
-        put_one_squad_inputs(unit, &squads[nearest[entry_index]], inputs, i);
+        put_one_squad_inputs(unit, &sim_squads[nearest[entry_index]], inputs, i);
     }
     return input_index + NEURAL_OTHER_SQUAD_COUNT * NEURAL_OTHER_SQUAD_INPUT_COUNT;
 }
 
 
-// `build_neural_inputs` writes the input groups in the order of their sizes in neural.h.
-void build_neural_inputs(int unit_index, float *inputs) {
-    const Unit *unit = &units[unit_index];
-    const Squad *squad = &squads[unit->squad_index];
+// `neural_build_inputs` writes the input groups in the order of their sizes in neural.h.
+void neural_build_inputs(int unit_index, float *inputs) {
+    const Unit *unit = &sim_units[unit_index];
+    const Squad *squad = &sim_squads[unit->squad_index];
     int i = put_own_inputs(unit, inputs, 0);
     i = put_goal_inputs(squad, unit, inputs, i);
     i = put_squad_inputs(squad, unit, inputs, i);

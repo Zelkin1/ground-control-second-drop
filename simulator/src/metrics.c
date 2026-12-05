@@ -19,7 +19,7 @@
 #define TRACE_GRID_MARGIN_METERS 60.0f          // terrain written around the seen area
 #define TRACE_LANE_STEP_METERS 4.0f             // distance between lane points in the trace
 #define UNSEEN_EDGE_METERS 1e9f                 // start bounds; the first point replaces them
-#define NO_EVENT_SECONDS -1.0f                  // result time of an event that did not happen
+#define NO_EVENT_SECONDS (-1.0f)                // result time of an event that did not happen
 
 // Unit state bits in each trace frame, shown by the replay. ORCA stands for optimal reciprocal
 // collision avoidance.
@@ -28,7 +28,7 @@ enum {
     TRACE_WAITING = 2,
     TRACE_AVOIDANCE_TURNING = 4,
     TRACE_TURNING_ON_SPOT = 8,
-    TRACE_TOUCHING = 16,                        // touching another unit
+    TRACE_TOUCHING = 16,        // touching another unit
     TRACE_ORCA_AVOIDING = 32,
 };
 
@@ -46,11 +46,11 @@ static void measure_turn_on_spot(Unit *unit, bool is_moving_squad, float speed) 
     if (da < -PI)
         da += 2 * PI;
 
-    bool is_turning_fast = fabsf(da) > TURN_ON_SPOT_RADIANS_PER_SECOND * tick_seconds;
+    bool is_turning_fast = fabsf(da) > TURN_ON_SPOT_RADIANS_PER_SECOND * sim_tick_seconds;
     bool is_slow_for_turn_on_spot = speed < TURN_ON_SPOT_SPEED_FRACTION * top_speed;
     unit->is_turning_on_spot = is_moving_squad && is_turning_fast && is_slow_for_turn_on_spot;
     if (unit->is_turning_on_spot)
-        unit->turn_on_spot_seconds += tick_seconds;
+        unit->turn_on_spot_seconds += sim_tick_seconds;
     unit->previous_angle = unit->angle;
 }
 
@@ -59,7 +59,7 @@ static void measure_turn_on_spot(Unit *unit, bool is_moving_squad, float speed) 
 // travel time and time at top speed, turning on the spot, time in terrain, and the onsets of
 // terrain sliding and ORCA avoidance.
 static void measure_unit(Unit *unit) {
-    bool is_moving_squad = squads[unit->squad_index].state == SQUAD_MOVING;
+    bool is_moving_squad = sim_squads[unit->squad_index].state == SQUAD_MOVING;
     float speed = len(unit->velocity);
     float top_speed = unit->top_speed;
     float slow_speed = SLOW_SPEED_FRACTION * top_speed;
@@ -83,17 +83,17 @@ static void measure_unit(Unit *unit) {
 
     // Stuck time is the slow time after `STUCK_AFTER_SECONDS` of slowness in a row.
     if (is_heading_to_parking && is_slow) {
-        unit->slow_seconds += tick_seconds;
-        unit->slow_run_seconds += tick_seconds;
+        unit->slow_seconds += sim_tick_seconds;
+        unit->slow_run_seconds += sim_tick_seconds;
         if (unit->slow_run_seconds > STUCK_AFTER_SECONDS)
-            unit->stuck_seconds += tick_seconds;
+            unit->stuck_seconds += sim_tick_seconds;
     } else {
         unit->slow_run_seconds = 0;
     }
     if (is_heading_to_parking) {
-        unit->travel_seconds += tick_seconds;
+        unit->travel_seconds += sim_tick_seconds;
         if (speed >= TOP_SPEED_FRACTION * top_speed)
-            unit->top_speed_seconds += tick_seconds;
+            unit->top_speed_seconds += sim_tick_seconds;
     }
 
     measure_turn_on_spot(unit, is_moving_squad, speed);
@@ -102,8 +102,8 @@ static void measure_unit(Unit *unit) {
     // that blocks it.
     float inner_radius = unit->unit_type->radius - TERRAIN_DEPTH_METERS;
     int terrain_class = unit->unit_type->terrain_class;
-    if (is_moving_squad && !is_circle_clear(unit->position, inner_radius, terrain_class))
-        unit->in_terrain_seconds += tick_seconds;
+    if (is_moving_squad && !maps_is_circle_clear(unit->position, inner_radius, terrain_class))
+        unit->in_terrain_seconds += sim_tick_seconds;
 
     // Only the onsets count: the ticks where terrain sliding or ORCA avoidance begins.
     if (unit->is_terrain_sliding && !unit->was_terrain_sliding && is_moving_squad)
@@ -119,13 +119,13 @@ static void measure_unit(Unit *unit) {
 // index. It counts each new touch as a bump within the squad or with another squad, and marks
 // both units as in contact.
 static void measure_contacts(int unit_index) {
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
 
     // Carried units ride inside their carrier and touch nobody.
     if (unit->is_carried)
         return;
-    for (int other_index = unit_index + 1; other_index < unit_count; other_index++) {
-        Unit *other = &units[other_index];
+    for (int other_index = unit_index + 1; other_index < sim_unit_count; other_index++) {
+        Unit *other = &sim_units[other_index];
         if (other->is_carried) {
             unit->is_touching[other_index] = false;
             continue;
@@ -163,12 +163,12 @@ static void measure_spread(Squad *squad) {
     int end_index = squad->first_unit_index + squad->unit_count;
     V2 center = v2(0, 0);
     for (int unit_index = first_index; unit_index < end_index; unit_index++)
-        center = add(center, units[unit_index].position);
-    center = mul(center, 1.0f / squad->unit_count);
+        center = add(center, sim_units[unit_index].position);
+    center = mul(center, 1.0f / (float)squad->unit_count);
 
     float spread = 0;
     for (int unit_index = first_index; unit_index < end_index; unit_index++) {
-        float d = len(sub(units[unit_index].position, center));        // member to center
+        float d = len(sub(sim_units[unit_index].position, center));        // member to center
         if (d > spread)
             spread = d;
     }
@@ -184,26 +184,27 @@ static void measure_spread(Squad *squad) {
 }
 
 
-// measure updates the unit and squad metrics after a tick. Only moving squads add to the spread.
-void measure(void) {
+// `metrics_measure` updates the unit and squad metrics after a tick. Only moving squads add to
+// the spread.
+void metrics_measure(void) {
     // The contact flags are cleared in a separate loop: measure_contacts() also sets the flag of
     // the unit with the higher index, and clearing each flag in the main loop would undo that.
-    for (int unit_index = 0; unit_index < unit_count; unit_index++)
-        units[unit_index].is_in_contact = false;
+    for (int unit_index = 0; unit_index < sim_unit_count; unit_index++)
+        sim_units[unit_index].is_in_contact = false;
 
-    for (int unit_index = 0; unit_index < unit_count; unit_index++) {
-        measure_unit(&units[unit_index]);
+    for (int unit_index = 0; unit_index < sim_unit_count; unit_index++) {
+        measure_unit(&sim_units[unit_index]);
         measure_contacts(unit_index);
     }
-    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-        if (squads[squad_index].state == SQUAD_MOVING)
-            measure_spread(&squads[squad_index]);
+    for (int squad_index = 0; squad_index < sim_squad_count; squad_index++) {
+        if (sim_squads[squad_index].state == SQUAD_MOVING)
+            measure_spread(&sim_squads[squad_index]);
     }
 }
 
 
 // Corners of the box around the unit positions in the trace frames and the squad routes.
-// write_trace_grid() writes the terrain in this box.
+// `metrics_write_trace_grid()` writes the terrain in this box.
 static V2 seen_min;
 static V2 seen_max;
 
@@ -227,56 +228,57 @@ static const char *get_separator(bool is_first_item) {
 static int get_trace_bits(const Unit *unit) {
     int bits = 0;
     if (unit->is_stopped)
-        bits |= TRACE_STOPPED;
+        bits += TRACE_STOPPED;
     if (unit->wait_seconds > 0)
-        bits |= TRACE_WAITING;
+        bits += TRACE_WAITING;
     if (unit->is_avoidance_turning)
-        bits |= TRACE_AVOIDANCE_TURNING;
+        bits += TRACE_AVOIDANCE_TURNING;
     if (unit->is_turning_on_spot)
-        bits |= TRACE_TURNING_ON_SPOT;
+        bits += TRACE_TURNING_ON_SPOT;
     if (unit->is_in_contact)
-        bits |= TRACE_TOUCHING;
+        bits += TRACE_TOUCHING;
     if (unit->is_orca_avoiding)
-        bits |= TRACE_ORCA_AVOIDING;
+        bits += TRACE_ORCA_AVOIDING;
     return bits;
 }
 
 
-// write_trace_frame writes one trace frame: the time, then for each unit its position, angle,
-// waypoint, and state bits. `is_first` tells whether it is the first frame of the run.
-void write_trace_frame(bool is_first) {
+// `metrics_write_trace_frame` writes one trace frame: the time, then for each unit its position,
+// angle, waypoint, and state bits. `is_first` tells whether it is the first frame of the run.
+void metrics_write_trace_frame(bool is_first) {
     // At the default tick, frames lie 21 ticks (0.1176 s) apart. With two decimals, most printed
     // gaps would be 0.12 s and every fourth or fifth 0.11 s, and the replay speeds at the short
     // gaps would be about 7 % too high. Four decimals avoid this.
-    fprintf(trace_file, "%s[%.4f", get_separator(is_first), now_seconds);
-    for (int unit_index = 0; unit_index < unit_count; unit_index++) {
-        const Unit *unit = &units[unit_index];
+    fprintf(sim_trace_file, "%s[%.4f", get_separator(is_first), sim_now_seconds);
+    for (int unit_index = 0; unit_index < sim_unit_count; unit_index++) {
+        const Unit *unit = &sim_units[unit_index];
         V2 position = unit->position;
         V2 waypoint = unit->waypoint;
-        fprintf(trace_file, ",%.1f,%.1f,%.2f", position.x, position.y, unit->angle);
-        fprintf(trace_file, ",%.1f,%.1f,%d", waypoint.x, waypoint.y, get_trace_bits(unit));
+        fprintf(sim_trace_file, ",%.1f,%.1f,%.2f", position.x, position.y, unit->angle);
+        fprintf(sim_trace_file, ",%.1f,%.1f,%d", waypoint.x, waypoint.y, get_trace_bits(unit));
         extend_seen_area(unit->position);
     }
-    fputc(']', trace_file);
+    fputc(']', sim_trace_file);
 }
 
 
 // get_clamped_cell converts a map coordinate in meters to the coordinate of a cell in the grid,
 // clamped to the grid edges.
 static int get_clamped_cell(float world_meters) {
-    int cell = get_cell_coordinate(world_meters);
+    int cell = sim_get_cell_coordinate(world_meters);
     if (cell < 0)
         return 0;
     return cell >= GC_GRID_SIZE ? GC_GRID_SIZE - 1 : cell;
 }
 
 
-// write_trace_grid writes the terrain cells of the seen box, with a margin, as one digit per
-// cell and row by row. It runs after the last frame, when the box holds all unit positions.
-void write_trace_grid(void) {
+// `metrics_write_trace_grid` writes the terrain cells of the seen box, with a margin, as one
+// digit per cell and row by row. It runs after the last frame, when the box holds all unit
+// positions.
+void metrics_write_trace_grid(void) {
     // The routes are added to the box too; otherwise, a route could leave the written terrain.
-    for (int squad_index = 0; squad_index < squad_count; squad_index++) {
-        const Squad *squad = &squads[squad_index];
+    for (int squad_index = 0; squad_index < sim_squad_count; squad_index++) {
+        const Squad *squad = &sim_squads[squad_index];
         for (int point_index = 0; point_index < squad->route_count; point_index++)
             extend_seen_area(squad->route[point_index]);
     }
@@ -290,57 +292,59 @@ void write_trace_grid(void) {
     int height_cells = max_cell_y - min_cell_y + 1;
 
     // Each digit is the terrain value that gc_get_cell() returns.
-    fprintf(trace_file, ",\"grid\":{\"x0\":%d,\"y0\":%d,", min_cell_x, min_cell_y);
-    fprintf(trace_file, "\"w\":%d,\"h\":%d,\"cells\":\"", width_cells, height_cells);
+    fprintf(sim_trace_file, ",\"grid\":{\"x0\":%d,\"y0\":%d,", min_cell_x, min_cell_y);
+    fprintf(sim_trace_file, "\"w\":%d,\"h\":%d,\"cells\":\"", width_cells, height_cells);
     for (int cell_y = min_cell_y; cell_y <= max_cell_y; cell_y++) {
         for (int cell_x = min_cell_x; cell_x <= max_cell_x; cell_x++)
-            fputc('0' + gc_get_cell(cell_x, cell_y), trace_file);
+            fputc('0' + gc_get_cell(cell_x, cell_y), sim_trace_file);
     }
-    fputc('"', trace_file);
-    fputc('}', trace_file);
+    fputc('"', sim_trace_file);
+    fputc('}', sim_trace_file);
 }
 
 
-// begin_trace_run starts the trace object of a run with the scenario, mode, map, cell size, and
-// each unit's squad, radius, and top speed. It resets the seen box and leaves the frame list open
-// for write_trace_frame().
-void begin_trace_run(int scenario_index) {
+// `metrics_begin_trace_run` starts the trace object of a run with the scenario, mode, map, cell
+// size, and each unit's squad, radius, and top speed. It resets the seen box and leaves the frame
+// list open for `metrics_write_trace_frame()`.
+void metrics_begin_trace_run(int scenario_index) {
     seen_min = v2(UNSEEN_EDGE_METERS, UNSEEN_EDGE_METERS);
     seen_max = v2(-UNSEEN_EDGE_METERS, -UNSEEN_EDGE_METERS);
 
     // Run header, then the unit list.
     const char *scenario_name = SCENARIO_NAME[scenario_index];
     const char *description = SCENARIO_DESCRIPTION[scenario_index];
-    const char *mode_name = MODE_NAME[avoid_mode];
-    fprintf(trace_file, "{\"name\":\"%s\",\"mode\":\"%s\",", scenario_name, mode_name);
-    fprintf(trace_file, "\"map\":\"%s\",", map_name);
-    fprintf(trace_file, "\"desc\":\"%s\",\"cell\":%g,", description, GC_CELL_METERS);
-    fprintf(trace_file, "\"units\":[");
-    for (int unit_index = 0; unit_index < unit_count; unit_index++) {
-        const Unit *unit = &units[unit_index];
+    const char *mode_name = MODE_NAME[sim_avoid_mode];
+    fprintf(sim_trace_file, "{\"name\":\"%s\",\"mode\":\"%s\",", scenario_name, mode_name);
+    fprintf(sim_trace_file, "\"map\":\"%s\",", maps_map_name);
+    fprintf(sim_trace_file, "\"desc\":\"%s\",\"cell\":%g,", description, GC_CELL_METERS);
+    fprintf(sim_trace_file, "\"units\":[");
+    for (int unit_index = 0; unit_index < sim_unit_count; unit_index++) {
+        const Unit *unit = &sim_units[unit_index];
         const char *separator = get_separator(unit_index == 0);
         float radius = unit->unit_type->radius;
         float top_speed = unit->top_speed;
-        fprintf(trace_file, "%s{\"squad\":%d,\"r\":%g,", separator, unit->squad_index, radius);
-        fprintf(trace_file, "\"v\":%g}", top_speed);
+        fprintf(sim_trace_file, "%s{\"squad\":%d,\"r\":%g,", separator, unit->squad_index, radius);
+        fprintf(sim_trace_file, "\"v\":%g}", top_speed);
     }
-    fprintf(trace_file, "],\"frames\":[");
+    fprintf(sim_trace_file, "],\"frames\":[");
 }
 
 
 // write_trace_lane writes the lane points of `unit` every `TRACE_LANE_STEP_METERS` along the
-// squad route. Where the passage is too narrow for the lanes, it writes null, which breaks the
-// lane line in the replay.
+// squad route. Where the passage is too narrow for the lanes, it writes null; the null breaks
+// the lane line in the replay.
 static void write_trace_lane(const Squad *squad, const Unit *unit) {
     float route_length = squad->route_length;
-    for (float d = 0; d <= route_length; d += TRACE_LANE_STEP_METERS) {        // route distance
+    int last_sample_index = (int)floorf(route_length / TRACE_LANE_STEP_METERS);
+    for (int sample_index = 0; sample_index <= last_sample_index; sample_index++) {
+        float d = (float)sample_index * TRACE_LANE_STEP_METERS;        // route distance
         const char *separator = get_separator(d <= 0);
-        V2 point = get_lane_point(squad, unit, d);
-        LaneCrossSection cs = get_lane_cross_section(squad, d);                 // lanes across it
+        V2 point = formation_get_lane_point(squad, unit, d);
+        LaneCrossSection cs = formation_get_lane_cross_section(squad, d);        // lanes across it
         if (cs.is_wide_enough)
-            fprintf(trace_file, "%s[%.1f,%.1f]", separator, point.x, point.y);
+            fprintf(sim_trace_file, "%s[%.1f,%.1f]", separator, point.x, point.y);
         else
-            fprintf(trace_file, "%snull", separator);
+            fprintf(sim_trace_file, "%snull", separator);
     }
 }
 
@@ -349,45 +353,48 @@ static void write_trace_lane(const Squad *squad, const Unit *unit) {
 // flags, route, parking spots, and, with lanes on, each member's lane. It leaves the object open
 // for the results.
 static void write_trace_squad_shape(Squad *squad, int squad_index) {
-    // The boarding flag marks a squad whose members head to a carrier.
+    // The boarding flag marks a squad with members that head to a carrier.
     const char *unit_type_name = squad->unit_type->name;
-    fprintf(trace_file, "%s{\"type\":\"%s\",", get_separator(squad_index == 0), unit_type_name);
-    if (units[squad->first_unit_index].target_unit_index != NO_TARGET_UNIT)
-        fprintf(trace_file, "\"boarding\":1,");
-    fprintf(trace_file, "\"moving\":%d,\"route\":[", has_order[squad_index]);
+    fprintf(sim_trace_file, "%s{\"type\":\"%s\",", get_separator(squad_index == 0),
+            unit_type_name);
+    if (sim_units[squad->first_unit_index].target_unit_index != NO_TARGET_UNIT)
+        fprintf(sim_trace_file, "\"boarding\":1,");
+    fprintf(sim_trace_file, "\"moving\":%d,\"route\":[", scenario_has_order[squad_index]);
     for (int point_index = 0; point_index < squad->route_count; point_index++) {
         V2 point = squad->route[point_index];
         const char *separator = get_separator(point_index == 0);
-        fprintf(trace_file, "%s[%.1f,%.1f]", separator, point.x, point.y);
+        fprintf(sim_trace_file, "%s[%.1f,%.1f]", separator, point.x, point.y);
     }
 
     // Parking spots, in member order.
     int first_index = squad->first_unit_index;
     int end_index = squad->first_unit_index + squad->unit_count;
-    fprintf(trace_file, "],\"parking\":[");
+    fprintf(sim_trace_file, "],\"parking\":[");
     for (int unit_index = first_index; unit_index < end_index; unit_index++) {
-        V2 parking_position = units[unit_index].parking_position;
+        V2 parking_position = sim_units[unit_index].parking_position;
         const char *separator = get_separator(unit_index == first_index);
-        fprintf(trace_file, "%s[%.1f,%.1f]", separator, parking_position.x, parking_position.y);
+        fprintf(sim_trace_file, "%s[%.1f,%.1f]", separator, parking_position.x,
+                parking_position.y);
     }
-    fprintf(trace_file, "]");
+    fprintf(sim_trace_file, "]");
 
     // Lanes exist only in formation mode, with `--smoothdriving` on, for a squad with an order.
-    bool has_lanes = is_formation_mode() && is_smooth_driving_on && has_order[squad_index];
+    bool has_lanes = sim_is_formation_mode() && switches_is_smooth_driving_on &&
+                     scenario_has_order[squad_index];
     if (!has_lanes)
         return;
 
-    // In a column, get_lane_point() would put every member on the middle line. The flag is
-    // cleared while the lanes are written and restored after.
+    // In a column, `formation_get_lane_point()` would put every member on the middle line. The
+    // flag is cleared while the lanes are written and restored after.
     bool was_in_column = squad->is_in_column;
     squad->is_in_column = false;
-    fprintf(trace_file, ",\"lanes\":[");
+    fprintf(sim_trace_file, ",\"lanes\":[");
     for (int unit_index = first_index; unit_index < end_index; unit_index++) {
-        fprintf(trace_file, "%s[", get_separator(unit_index == first_index));
-        write_trace_lane(squad, &units[unit_index]);
-        fputc(']', trace_file);
+        fprintf(sim_trace_file, "%s[", get_separator(unit_index == first_index));
+        write_trace_lane(squad, &sim_units[unit_index]);
+        fputc(']', sim_trace_file);
     }
-    fputc(']', trace_file);
+    fputc(']', sim_trace_file);
     squad->is_in_column = was_in_column;
 }
 
@@ -395,7 +402,7 @@ static void write_trace_squad_shape(Squad *squad, int squad_index) {
 // Results of one squad for a run, as printed and written to the trace. Fields ending in
 // `_per_member` are means over the members; the other counts and times are sums over them.
 typedef struct {
-    float arrive_seconds;                       // from the order to the arrival
+    float arrive_seconds;        // from the order to the arrival
     float stops_per_member;
     float slow_seconds_per_member;
     float stuck_seconds_per_member;
@@ -403,18 +410,18 @@ typedef struct {
     int wait_count;
     float avoidance_turn_seconds;
     float orca_avoidance_seconds;
-    int own_bump_count;                         // bumps between members, each counted once
-    int other_bump_count;                       // bumps with units of other squads
+    int own_bump_count;          // bumps between members, each counted once
+    int other_bump_count;        // bumps with units of other squads
     int terrain_slide_count;
     float in_terrain_seconds_per_member;
     float avoidance_onset_count_per_member;
-    float top_speed_percent;                    // share of travel time at top speed
-    float start_seconds;                        // from the order to the squad start
+    float top_speed_percent;        // share of travel time at top speed
+    float start_seconds;            // from the order to the squad start
     float mean_spread;
-    float parking_error_per_member;             // distance from the parking spot at the end
+    float parking_error_per_member;        // distance from the parking spot at the end
     float parking_error_max;
-    int lost_count;                             // members too far from their parking spot
-    const char *state_text;                     // suffix for a squad that did not arrive
+    int lost_count;                // members too far from their parking spot
+    const char *state_text;        // suffix for a squad that did not arrive
 } ResultRow;
 
 // Totals over the members of one squad, computed by add_up_members().
@@ -423,7 +430,7 @@ typedef struct {
     float parking_error_max;
     int stop_count;
     int wait_count;
-    int own_bump_sum;                           // each bump within the squad counted twice
+    int own_bump_sum;        // each bump within the squad counted twice
     int other_bump_count;
     int lost_count;
     int terrain_slide_count;
@@ -457,7 +464,7 @@ static MemberSums add_up_members(const Squad *squad) {
     int end_index = squad->first_unit_index + squad->unit_count;
     for (int unit_index = squad->first_unit_index; unit_index < end_index; unit_index++) {
         // Parking error and lost members.
-        const Unit *unit = &units[unit_index];
+        const Unit *unit = &sim_units[unit_index];
         float parking_error = len(sub(unit->position, unit->parking_position));
         sums.parking_error_sum += parking_error;
         if (parking_error > sums.parking_error_max)
@@ -465,7 +472,7 @@ static MemberSums add_up_members(const Squad *squad) {
         bool is_lost = parking_error > LOST_RADII * unit->unit_type->radius;
         sums.lost_count += is_lost;
 
-        // Counters that measure() updated over the run.
+        // Counters that `metrics_measure()` updated over the run.
         sums.stop_count += unit->stop_count;
         sums.wait_count += unit->wait_count;
         sums.own_bump_sum += unit->own_bump_count;
@@ -502,7 +509,7 @@ static ResultRow make_result_row(const Squad *squad) {
     // top speed share.
     float mean_spread = 0;
     if (squad->spread_count)
-        mean_spread = squad->spread_sum / squad->spread_count;
+        mean_spread = squad->spread_sum / (float)squad->spread_count;
     float top_speed_percent = 0;
     if (sums.travel_seconds > 0)
         top_speed_percent = PERCENT * sums.top_speed_seconds / sums.travel_seconds;
@@ -511,7 +518,7 @@ static ResultRow make_result_row(const Squad *squad) {
     float n = (float)squad->unit_count;        // member count
     return (ResultRow){
         .arrive_seconds = arrive_seconds,
-        .stops_per_member = sums.stop_count / n,
+        .stops_per_member = (float)sums.stop_count / n,
         .slow_seconds_per_member = sums.slow_seconds / n,
         .stuck_seconds_per_member = sums.stuck_seconds / n,
         .turn_on_spot_seconds_per_member = sums.turn_on_spot_seconds / n,
@@ -522,7 +529,7 @@ static ResultRow make_result_row(const Squad *squad) {
         .other_bump_count = sums.other_bump_count,
         .terrain_slide_count = sums.terrain_slide_count,
         .in_terrain_seconds_per_member = sums.in_terrain_seconds / n,
-        .avoidance_onset_count_per_member = sums.avoidance_onset_count / n,
+        .avoidance_onset_count_per_member = (float)sums.avoidance_onset_count / n,
         .top_speed_percent = top_speed_percent,
         .start_seconds = start_seconds,
         .mean_spread = mean_spread,
@@ -534,9 +541,9 @@ static ResultRow make_result_row(const Squad *squad) {
 }
 
 
-// print_result_header prints the column names of the result table, in the order of
-// print_result_row().
-void print_result_header(void) {
+// `metrics_print_result_header` prints the column names of the result table, in the order of
+// `print_result_row()`.
+void metrics_print_result_header(void) {
     printf("%-13s %-8s %s %-13s %2s ", "scen", "mode", "q", "type", "n");
     printf("%6s %5s %6s %6s %6s ", "arrive", "stops", "slow_s", "stuck", "onspot");
     printf("%5s %6s %6s ", "waits", "avturn", "orca");
@@ -549,7 +556,8 @@ void print_result_header(void) {
 // print_result_row prints the result table row of one squad.
 static void print_result_row(int scenario_index, int squad_index, const Squad *squad,
                              const ResultRow *row) {
-    printf("%-13s %-8s %d ", SCENARIO_NAME[scenario_index], MODE_NAME[avoid_mode], squad_index);
+    printf("%-13s %-8s %d ", SCENARIO_NAME[scenario_index], MODE_NAME[sim_avoid_mode],
+           squad_index);
     printf("%-13s %2d ", squad->unit_type->name, squad->unit_count);
 
     // Result columns, in the order of the header.
@@ -569,44 +577,44 @@ static void print_result_row(int scenario_index, int squad_index, const Squad *s
 
 // write_trace_result writes the results of a squad into its trace object and closes the object.
 static void write_trace_result(const Squad *squad, const ResultRow *row) {
-    fprintf(trace_file, ",\"arrive\":%.1f", row->arrive_seconds);
-    fprintf(trace_file, ",\"stops\":%.2f", row->stops_per_member);
-    fprintf(trace_file, ",\"slow\":%.1f", row->slow_seconds_per_member);
-    fprintf(trace_file, ",\"stuck\":%.1f", row->stuck_seconds_per_member);
-    fprintf(trace_file, ",\"onspot\":%.1f", row->turn_on_spot_seconds_per_member);
-    fprintf(trace_file, ",\"waits\":%d", row->wait_count);
-    fprintf(trace_file, ",\"avoid_turn\":%.1f", row->avoidance_turn_seconds);
-    fprintf(trace_file, ",\"orca\":%.1f", row->orca_avoidance_seconds);
-    fprintf(trace_file, ",\"bumps_own\":%d", row->own_bump_count);
-    fprintf(trace_file, ",\"bumps_other\":%d", row->other_bump_count);
-    fprintf(trace_file, ",\"terrain\":%d", row->terrain_slide_count);
-    fprintf(trace_file, ",\"in_terrain\":%.1f", row->in_terrain_seconds_per_member);
-    fprintf(trace_file, ",\"spread\":%.1f", row->mean_spread);
-    fprintf(trace_file, ",\"spread_max\":%.1f", squad->max_spread);
-    fprintf(trace_file, ",\"park_err\":%.1f", row->parking_error_per_member);
-    fprintf(trace_file, ",\"park_err_max\":%.1f", row->parking_error_max);
-    fprintf(trace_file, ",\"lost\":%d", row->lost_count);
-    fprintf(trace_file, ",\"onset_count\":%.1f", row->avoidance_onset_count_per_member);
-    fprintf(trace_file, ",\"top_speed\":%.1f", row->top_speed_percent);
-    fprintf(trace_file, ",\"start\":%.2f", row->start_seconds);
-    fprintf(trace_file, ",\"swaps\":%d}", squad->swap_count);
+    fprintf(sim_trace_file, ",\"arrive\":%.1f", row->arrive_seconds);
+    fprintf(sim_trace_file, ",\"stops\":%.2f", row->stops_per_member);
+    fprintf(sim_trace_file, ",\"slow\":%.1f", row->slow_seconds_per_member);
+    fprintf(sim_trace_file, ",\"stuck\":%.1f", row->stuck_seconds_per_member);
+    fprintf(sim_trace_file, ",\"onspot\":%.1f", row->turn_on_spot_seconds_per_member);
+    fprintf(sim_trace_file, ",\"waits\":%d", row->wait_count);
+    fprintf(sim_trace_file, ",\"avoid_turn\":%.1f", row->avoidance_turn_seconds);
+    fprintf(sim_trace_file, ",\"orca\":%.1f", row->orca_avoidance_seconds);
+    fprintf(sim_trace_file, ",\"bumps_own\":%d", row->own_bump_count);
+    fprintf(sim_trace_file, ",\"bumps_other\":%d", row->other_bump_count);
+    fprintf(sim_trace_file, ",\"terrain\":%d", row->terrain_slide_count);
+    fprintf(sim_trace_file, ",\"in_terrain\":%.1f", row->in_terrain_seconds_per_member);
+    fprintf(sim_trace_file, ",\"spread\":%.1f", row->mean_spread);
+    fprintf(sim_trace_file, ",\"spread_max\":%.1f", squad->max_spread);
+    fprintf(sim_trace_file, ",\"park_err\":%.1f", row->parking_error_per_member);
+    fprintf(sim_trace_file, ",\"park_err_max\":%.1f", row->parking_error_max);
+    fprintf(sim_trace_file, ",\"lost\":%d", row->lost_count);
+    fprintf(sim_trace_file, ",\"onset_count\":%.1f", row->avoidance_onset_count_per_member);
+    fprintf(sim_trace_file, ",\"top_speed\":%.1f", row->top_speed_percent);
+    fprintf(sim_trace_file, ",\"start\":%.2f", row->start_seconds);
+    fprintf(sim_trace_file, ",\"swaps\":%d}", squad->swap_count);
 }
 
 
-// report_squad writes the trace object of a squad, when a trace is written, and prints its
-// result row. A squad without an order gets only its shape in the trace and no result row.
-void report_squad(int scenario_index, int squad_index) {
-    Squad *squad = &squads[squad_index];
-    if (trace_file)
+// `metrics_report_squad` writes the trace object of a squad, when a trace is written, and prints
+// its result row. A squad without an order gets only its shape in the trace and no result row.
+void metrics_report_squad(int scenario_index, int squad_index) {
+    Squad *squad = &sim_squads[squad_index];
+    if (sim_trace_file)
         write_trace_squad_shape(squad, squad_index);
-    if (!has_order[squad_index]) {
-        if (trace_file)
-            fputc('}', trace_file);
+    if (!scenario_has_order[squad_index]) {
+        if (sim_trace_file)
+            fputc('}', sim_trace_file);
         return;
     }
 
     ResultRow row = make_result_row(squad);
     print_result_row(scenario_index, squad_index, squad, &row);
-    if (trace_file)
+    if (sim_trace_file)
         write_trace_result(squad, &row);
 }

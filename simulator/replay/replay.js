@@ -3,8 +3,8 @@
 // script element of the saved page, so that the page is one file.
 
 // This script plays one run of the trace on the map, draws the strip under the time slider, and
-// fills the side panel. The strip shows the units that touch another unit and the units whose
-// speed or direction the ORCA avoidance changes. The trace is the JSON that
+// fills the side panel. The strip shows the units that touch another unit and the units that get
+// a new speed or direction from the ORCA avoidance. The trace is the JSON that
 // `build/sim.exe --trace` writes (simulator/src/sim.c and simulator/src/metrics.c).
 //
 // Terms:
@@ -206,8 +206,8 @@ function initialize() {
   };
 
   // Put the tabs of the scenarios at seed 0 in the first row, and the tabs of chosen seeds in a
-  // second row. The run of a chosen seed has a name with a suffix after a space, which
-  // make_replay.py adds, and the name of a scenario itself has no space.
+  // second row. make_replay.py adds a space and a suffix to the name of a chosen-seed run, and
+  // the name of a scenario itself has no space.
   const runNames = [...new Set(TRACE.runs.map((traceRun) => traceRun.name))];
   const isChosenSeed = (name) => name.includes(" ");
   const seedNames = runNames.filter(isChosenSeed);

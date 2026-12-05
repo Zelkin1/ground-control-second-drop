@@ -5,13 +5,15 @@
 #include <d3d.h>
 
 #include "mod.h"
+#include "graphics.h"
 #include "game_object.h"
-#include "../scene_view.h"
+#include "gc_interface.h"
+#include "scene_view.h"
 #include "fog_of_war.h"
 
 // Fog of war on the minimap: while the `fog_of_war` setting is on, a grid of black quads darkens
 // the minimap like the ground. Each grid corner takes the alpha 1 minus the minimap light
-// (`find_cloudless_fog_light`, fog_of_war.c). This shade pass is then black over unexplored
+// (`fog_find_cloudless_light`, fog_of_war.c). This shade pass is then black over unexplored
 // ground, dims ground that no unit sees, and is soft at the edges. A second grid of gray quads,
 // the brightening pass, then brightens the seen ground. The cover is drawn right after the map
 // image; the unit dots and the markers are drawn later and stay visible on top of it.
@@ -23,43 +25,36 @@
 // The minimap shows a square of the map: the corner of smallest x and y at `+0x24`, `+0x28`, and
 // the side at `+0x2c` (floats, meters). The state at `+0x40` is 0 for the small map and 1 for
 // the large one (docs/game/interface.md, section "Minimap").
-#define DRAW_MINIMAP_ADDRESS 0x4c92f0
-#define DRAW_MINIMAP_STOLEN_BYTES 6
 #define MINIMAP_SMALL_IMAGE 4
 #define MINIMAP_LARGE_IMAGE 0x11c
 #define SMALL_MINIMAP_STATE 0
 #define MINIMAP_X 8
 #define MINIMAP_Y 0xc
-#define MINIMAP_LEFT 0x24
-#define MINIMAP_BOTTOM 0x28
-#define MINIMAP_SIDE 0x2c
-#define MINIMAP_STATE 0x40
 
 // Table of the map square sizes in pixels, filled by 0x4c8820, 8 bytes for each minimap state:
 // the width and the height (floats: 128 for the small map, 352 for the large one). The pixel to
 // map conversion (0x4c9b90) reads it; the pixel rows go down the screen while the map y rises.
-#define MINIMAP_SIZES_ADDRESS 0x6eb028
 #define MINIMAP_SIZE_BYTES 8
 #define SIZE_WIDTH 0
 #define SIZE_HEIGHT 4
 
-// The 2D image draw (0x431780) passes the map image to the queue function (0x44ccf0). An image
-// whose byte `+0x1c` is set is copied to the screen at once (renderer slot 36, 0x434870). Any
-// other image, such as the large map image, becomes a 2D item of the first layer: renderer slot
-// 35 (0x434630) draws these items at the end of the frame, each with slot 40 (0x434ab0,
-// thiscall: renderer, item; `ret 4`), and the item holds its texture at `+0`
+// The 2D image draw (0x431780) passes the map image to the queue function (0x44ccf0). When the
+// byte `+0x1c` of an image is set, the image is copied to the screen at once (renderer slot 36,
+// 0x434870). Any other image, such as the large map image, becomes a 2D item of the first layer:
+// renderer slot 35 (0x434630) draws these items at the end of the frame, each with slot 40
+// (0x434ab0, thiscall: renderer, item; `ret 4`), and the item holds its texture at `+0`
 // (docs/game/drawing.md).
 // A cover drawn in the minimap draw would lie under such a queued image; it is drawn after the
-// slot 40 call for the item instead. The slot 40 hook belongs to hd_fonts.c, which calls
-// `begin_minimap_image_draw` before the item draw and `cover_minimap_after_image` after it: a
-// second hook on that address would copy the jump of the first hook into its trampoline and crash
-// the game.
+// slot 40 call for the item instead. The slot 40 hook belongs to hd_fonts.c. It calls
+// `fog_begin_minimap_image_draw` before the item draw and `fog_cover_minimap_after_image` after
+// it: a second hook on that address would copy the jump of the first hook into its trampoline
+// and crash the game.
 #define IMAGE_TEXTURE 0x10
 #define IMAGE_IS_COPIED_AT_ONCE 0x1c
 #define ITEM_TEXTURE 0
 
-#define MAX_QUADS 1024                        // quads per draw call; more take several calls
-#define QUAD_VERTICES 6                       // two triangles of a triangle list
+#define MAX_QUADS 1024         // quads per draw call; more take several calls
+#define QUAD_VERTICES 6        // two triangles of a triangle list
 
 // The cover grid splits the minimap into squares of `GRID_STEP_PIXELS`, and the vertex colors
 // blend across each square. Squares of 4 pixels keep the large map to 88 x 88 squares.
@@ -68,22 +63,23 @@
 #define GRID_STEP_PIXELS 4
 #define LARGE_MINIMAP_PIXELS 352
 #define MAX_GRID_VERTICES (LARGE_MINIMAP_PIXELS / GRID_STEP_PIXELS + 1)
-#define QUAD_CORNERS 4                        // top left, top right, bottom left, bottom right
-#define MAX_ALPHA 255                         // alpha byte of an opaque color
-#define ALPHA_SHIFT 24                        // `D3DCOLOR` bytes: alpha, red, green, blue
+#define QUAD_CORNERS 4        // top left, top right, bottom left, bottom right
+#define MAX_ALPHA 255         // alpha byte of an opaque color
+#define ALPHA_SHIFT 24        // `D3DCOLOR` bytes: alpha, red, green, blue
 // The brightening pass multiplies the map image colors by 1 + `SEEN_BRIGHTENING` times the share
-// of seen ground (blend: quad color times screen color, plus screen color), which keeps their
-// hues. Without it, seen ground would be hard to tell from unseen ground on the minimap.
+// of seen ground (blend: quad color times screen color, plus screen color). This blend keeps the
+// hues of the image. Without the brightening pass, seen ground would be hard to tell from unseen
+// ground on the minimap.
 #define SEEN_BRIGHTENING 0.75f
-#define MAX_COLOR_BYTE 255                    // color byte of full brightness
-#define RED_SHIFT 16                          // bit positions of the `D3DCOLOR` bytes
+#define MAX_COLOR_BYTE 255        // color byte of full brightness
+#define RED_SHIFT 16              // bit positions of the `D3DCOLOR` bytes
 #define GREEN_SHIFT 8
 
 // Screen-space vertex of the cover, in the layout of `COVER_VERTEX_FORMAT`.
 typedef struct {
-    float x;                                  // game screen position in pixels
+    float x;        // game screen position in pixels
     float y;
-    float z;                                  // depth; the depth test always passes
+    float z;        // depth; the depth test always passes
     float rhw;
     D3DCOLOR color;
 } CoverVertex;
@@ -110,11 +106,11 @@ typedef struct {
 
 // Map square that a minimap shows, read by `read_minimap_square`.
 typedef struct {
-    float width;                              // size on the screen in pixels
+    float width;        // size on the screen in pixels
     float height;
-    float screen_left;                        // top left corner in game screen pixels
+    float screen_left;        // top left corner in game screen pixels
     float screen_top;
-    float map_left;                           // map corner of smallest x and y, in meters
+    float map_left;        // map corner of smallest x and y, in meters
     float map_bottom;
     float map_side;
 } MinimapSquare;
@@ -208,9 +204,9 @@ static DrawMinimapFunction original_draw_minimap;
 static bool is_image_alpha_replaced;
 static DWORD saved_alpha_operation;
 static DWORD saved_alpha_argument;
-static const void *pending_minimap;           // its cover waits for its queued map image, or NULL
-static const void *pending_texture;           // texture of that image, found in its 2D item
-static CoverVertex cover_vertices[MAX_QUADS * QUAD_VERTICES];  // quads not drawn yet
+static const void *pending_minimap;        // its cover waits for its queued map image, or NULL
+static const void *pending_texture;        // texture of that image, found in its 2D item
+static CoverVertex cover_vertices[MAX_QUADS * QUAD_VERTICES];        // quads not drawn yet
 static int cover_quad_count;
 
 
@@ -218,10 +214,11 @@ static int cover_quad_count;
 static void flush_cover_quads(IDirect3DDevice7 *device) {
     if (cover_quad_count == 0)
         return;
-    // The draw goes through the `ui_scale` vertex hook (ui_scale.c), which stretches the cover
-    // like the game's own 2D draws. The vertices are therefore in game screen pixels.
+    // The draw goes through the `hook_draw_primitive` vertex hook (screen_scale.c). The hook
+    // stretches the cover like the game's own 2D draws. The vertices are therefore in game screen
+    // pixels.
     device->lpVtbl->DrawPrimitive(device, D3DPT_TRIANGLELIST, COVER_VERTEX_FORMAT, cover_vertices,
-                                  (DWORD)(cover_quad_count * QUAD_VERTICES), 0);
+                                  (DWORD)cover_quad_count * QUAD_VERTICES, 0);
     cover_quad_count = 0;
 }
 
@@ -263,16 +260,16 @@ static const void *find_minimap_size_entry(int state) {
 // `read_minimap_square` reads the size and the screen position of the map square that `minimap`
 // shows in its current state, and the map square itself.
 static MinimapSquare read_minimap_square(const void *minimap) {
-    int state = read_int(minimap, MINIMAP_STATE);
+    int state = gc_read_int(minimap, MINIMAP_STATE);
     const void *sizes = find_minimap_size_entry(state);
     return (MinimapSquare){
-        .width = read_float(sizes, SIZE_WIDTH),
-        .height = read_float(sizes, SIZE_HEIGHT),
-        .screen_left = (float)read_int(minimap, MINIMAP_X),
-        .screen_top = (float)read_int(minimap, MINIMAP_Y),
-        .map_left = read_float(minimap, MINIMAP_LEFT),
-        .map_bottom = read_float(minimap, MINIMAP_BOTTOM),
-        .map_side = read_float(minimap, MINIMAP_SIDE),
+        .width = gc_read_float(sizes, SIZE_WIDTH),
+        .height = gc_read_float(sizes, SIZE_HEIGHT),
+        .screen_left = (float)gc_read_int(minimap, MINIMAP_X),
+        .screen_top = (float)gc_read_int(minimap, MINIMAP_Y),
+        .map_left = gc_read_float(minimap, MINIMAP_LEFT),
+        .map_bottom = gc_read_float(minimap, MINIMAP_BOTTOM),
+        .map_side = gc_read_float(minimap, MINIMAP_SIDE),
     };
 }
 
@@ -296,14 +293,14 @@ static D3DCOLOR make_cover_color(float light_factor) {
 // `make_shade_color` returns the black color of the shade pass at the map position (`map_x`,
 // `map_y`), with the alpha 1 minus the minimap light there.
 static D3DCOLOR make_shade_color(float map_x, float map_y) {
-    return make_cover_color(find_cloudless_fog_light(map_x, map_y));
+    return make_cover_color(fog_find_cloudless_light(map_x, map_y));
 }
 
 
 // `make_brightening_color` returns the gray of the brightening pass at the map position (`map_x`,
 // `map_y`). It grows with the share of seen ground there, and is black on unseen ground.
 static D3DCOLOR make_brightening_color(float map_x, float map_y) {
-    float share = find_fog_seen_share(map_x, map_y) * SEEN_BRIGHTENING;
+    float share = fog_find_seen_share(map_x, map_y) * SEEN_BRIGHTENING;
     D3DCOLOR level = (D3DCOLOR)(share * MAX_COLOR_BYTE + 0.5f);
     return (level << RED_SHIFT) | (level << GREEN_SHIFT) | level;
 }
@@ -333,9 +330,9 @@ static void add_fog_quads(IDirect3DDevice7 *device, const void *minimap,
     int column_count = (int)ceilf(square.width / GRID_STEP_PIXELS);
     int row_count = (int)ceilf(square.height / GRID_STEP_PIXELS);
 
-    // `row_colors` holds the corner colors of two grid lines, which take turns as the top and the
-    // bottom of a square row. Each line is computed once.
-    D3DCOLOR row_colors[2][MAX_GRID_VERTICES];
+    // `row_colors` holds the corner colors of two grid lines. The two lines take turns as the top
+    // and the bottom of a square row. Each line is computed once.
+    D3DCOLOR row_colors[2][MAX_GRID_VERTICES] = {0};
     find_row_colors(&square, 0, column_count + 1, make_color, row_colors[0]);
     for (int grid_row = 0; grid_row < row_count; grid_row++) {
         const D3DCOLOR *top_colors = row_colors[grid_row % 2];
@@ -348,8 +345,8 @@ static void add_fog_quads(IDirect3DDevice7 *device, const void *minimap,
                 bottom_colors[grid_column],
                 bottom_colors[grid_column + 1],
             };
-            bool is_clear = (corner_colors[0] | corner_colors[1] | corner_colors[2] |
-                             corner_colors[3]) == 0;
+            bool is_clear =
+                (corner_colors[0] | corner_colors[1] | corner_colors[2] | corner_colors[3]) == 0;
             if (is_clear)
                 continue;
             ScreenBox box = {
@@ -368,7 +365,7 @@ static void add_fog_quads(IDirect3DDevice7 *device, const void *minimap,
 // `minimap`, blended onto its map image with the device states of the cover draw, and then
 // restores the game's states.
 static void draw_minimap_cover(const void *minimap) {
-    IDirect3DDevice7 *device = find_scene_device();
+    IDirect3DDevice7 *device = scene_view_find_device();
     if (!device)
         return;
 
@@ -412,42 +409,43 @@ static void draw_minimap_cover(const void *minimap) {
 
 // `hook_draw_minimap` draws the map image of `minimap`, and while the `fog_of_war` setting is on,
 // the cover follows the image: at once for an image copied at once, and otherwise after the draw
-// of its queued 2D item (`cover_minimap_after_image`).
+// of its queued 2D item (`fog_cover_minimap_after_image`).
 static void THISCALL hook_draw_minimap(void *minimap) {
     original_draw_minimap(minimap);
     if (!minimap_config->is_fog_of_war_on)
         return;
 
     // The image of the current minimap state, as in the minimap draw.
-    bool is_small = read_int(minimap, MINIMAP_STATE) == SMALL_MINIMAP_STATE;
-    const void *image = read_pointer(minimap, is_small ? MINIMAP_SMALL_IMAGE : MINIMAP_LARGE_IMAGE);
+    bool is_small = gc_read_int(minimap, MINIMAP_STATE) == SMALL_MINIMAP_STATE;
+    const void *image =
+        gc_read_pointer(minimap, is_small ? MINIMAP_SMALL_IMAGE : MINIMAP_LARGE_IMAGE);
     if (!image)
         return;
-    if (read_byte(image, IMAGE_IS_COPIED_AT_ONCE)) {
+    if (gc_read_byte(image, IMAGE_IS_COPIED_AT_ONCE)) {
         draw_minimap_cover(minimap);
         return;
     }
 
-    // The 2D item of a queued image holds the image texture, which identifies it.
+    // The 2D item of a queued image holds the image texture. The texture identifies the item.
     pending_minimap = minimap;
-    pending_texture = read_pointer(image, IMAGE_TEXTURE);
+    pending_texture = gc_read_pointer(image, IMAGE_TEXTURE);
 }
 
 
 // `is_pending_minimap_item` tells whether the 2D item `item` holds the queued map image of
 // `pending_minimap`.
 static bool is_pending_minimap_item(const void *item) {
-    return pending_minimap && read_pointer(item, ITEM_TEXTURE) == pending_texture;
+    return pending_minimap && gc_read_pointer(item, ITEM_TEXTURE) == pending_texture;
 }
 
 
-// `begin_minimap_image_draw` makes the queued map image opaque when the 2D item `item` holds it,
-// and does nothing for other items. hd_fonts.c calls it before each item draw, and
-// `cover_minimap_after_image` restores the alpha states after the draw.
-void begin_minimap_image_draw(const void *item) {
+// `fog_begin_minimap_image_draw` makes the queued map image opaque when the 2D item `item` holds
+// it, and does nothing for other items. hd_fonts.c calls it before each item draw, and
+// `fog_cover_minimap_after_image` restores the alpha states after the draw.
+void fog_begin_minimap_image_draw(const void *item) {
     if (!is_pending_minimap_item(item))
         return;
-    IDirect3DDevice7 *device = find_scene_device();
+    IDirect3DDevice7 *device = scene_view_find_device();
     if (!device)
         return;
     // The 2D item draw (0x434630) takes the texture alpha times the vertex alpha (stage 0 alpha
@@ -461,13 +459,13 @@ void begin_minimap_image_draw(const void *item) {
 }
 
 
-// `cover_minimap_after_image` restores the alpha states that `begin_minimap_image_draw` changed,
-// and draws the cover of the minimap whose map image the 2D item `item` has just drawn. It does
-// nothing for other items. hd_fonts.c calls it after each item draw.
-void cover_minimap_after_image(const void *item) {
+// `fog_cover_minimap_after_image` restores the alpha states that `fog_begin_minimap_image_draw`
+// changed, and draws the cover of a minimap after the 2D item `item` has drawn the map image of
+// that minimap. It does nothing for other items. hd_fonts.c calls it after each item draw.
+void fog_cover_minimap_after_image(const void *item) {
     if (!is_pending_minimap_item(item))
         return;
-    IDirect3DDevice7 *device = find_scene_device();
+    IDirect3DDevice7 *device = scene_view_find_device();
     if (is_image_alpha_replaced && device) {
         device->lpVtbl->SetTextureStageState(device, 0, D3DTSS_ALPHAOP, saved_alpha_operation);
         device->lpVtbl->SetTextureStageState(device, 0, D3DTSS_ALPHAARG2, saved_alpha_argument);
@@ -478,13 +476,13 @@ void cover_minimap_after_image(const void *item) {
 }
 
 
-// `install_fog_minimap_hook` hooks the minimap draw, and keeps `config` for the `fog_of_war`
+// `fog_install_minimap_hook` hooks the minimap draw, and keeps `config` for the `fog_of_war`
 // setting.
-void install_fog_minimap_hook(InstallHookFunction install_hook, const ModConfig *config) {
+void fog_install_minimap_hook(InstallHookFunction install_hook, const ModConfig *config) {
     minimap_config = config;
     pending_minimap = NULL;
     original_draw_minimap = install_hook(DRAW_MINIMAP_ADDRESS, DRAW_MINIMAP_STOLEN_BYTES,
                                          (const void *)hook_draw_minimap);
     if (!original_draw_minimap)
-        write_log("hook of the minimap draw failed: the minimap shows unexplored ground");
+        mod_write_log("fog: hook of the minimap draw failed: the minimap shows unexplored ground");
 }

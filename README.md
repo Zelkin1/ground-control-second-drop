@@ -37,6 +37,7 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 - Units under fire are no longer slowed down.
 - Holding the force-fire key shows the firing range of selected artillery squads.
 - Fog of war, scouts are finally good to something!
+- The trees that the maps place can be removed, and the mod can fill the map with new trees, in woods with empty plains between them.
 
 ## Display and interface
 
@@ -46,6 +47,7 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 
 ## Graphics
 - Grass now covers the ground. It sways in the wind, with gusts that sweep across it, and vehicles flatten it as they drive over it.
+- A dropship that lands or takes off blows the grass outward, up to 120 m around it.
 - The large leafy trees and the mangroves have new detailed models that move in the wind.
 - Higher frame rate: the graphics card places the triangles, and the mod draws the ground with far fewer draw calls.
 - The "Terrain detail" slider goes up to 1500 m.
@@ -68,6 +70,11 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 - Put high resolution textures in the `data/textures` folder. F11 switches between original and modded textures.
 - Only the loader is implemented, no re-texturing work has been done for now.
 
+## Diagnostics
+
+- The mod can write frame times to `gcsd.log` in the game folder: every 5 seconds of a mission, the mean and the longest time of each frame and of each marked drawing or update step. (**Setting:** `profiler`)
+- The mod was made for one build of `gc.exe`. With another build, it writes a line to `gcsd.log`. When `exe_check` is on, it then installs none of its changes, and the game runs as the original. The setting takes effect at the next game start. (**Setting:** `exe_check`)
+
 ## Building from source
 
 The project includes two programs that share most of their code:
@@ -76,6 +83,8 @@ The project includes two programs that share most of their code:
 - **The simulator** (`build/sim.exe`), which runs pathfinding test scenarios on game maps outside the game.
 
 The simulator calls the pathfinding and formation code from `gc.exe` and recreates the rest of the base game’s movement system. It also runs the mod’s formation movement code, allowing repeated comparisons between the original and modified behavior.
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the source folders, the include rules between them, the start and stop order of the mod, the threads, the time budgets, and the lint checks. Each source folder has a `README.md` with its details. [docs/GLOSSARY.md](docs/GLOSSARY.md) defines the project terms, and [CHANGELOG.md](CHANGELOG.md) lists the changes in each release.
 
 ---
 
@@ -122,6 +131,42 @@ bash mod/build.sh
 The build writes `wsock32.dll` and `gcsd_core.dll` to `build/mod/dist`, and copies the files of `mod/assets` there: the title screen logo in `data/textures/gfx`, and the dialog files of the "second drop" tab in `data/dialogs`. Copy the contents of `build/mod/dist` into your game folder, alongside `gc.exe`.
 `python -I tools/mod/make_logo.py` draws the logo again into `mod/assets` (it needs Pillow and the Windows font Bahnschrift).
 
+Each mod setting is one row of the settings table in `mod/main/settings.c`. The build writes [docs/SWITCHES.md](docs/SWITCHES.md) from this table, so change the table, not that file. The loader and the core of one build must be used together: each one refuses the other when their interface versions differ.
+
+#### ◆ Tests and checks
+
+These commands need no game files:
+
+```bash
+bash tests/run_tests.sh
+python -I tools/list_markers.py
+python -I tools/check_format.py
+python -I tools/check_lint.py
+```
+
+`tests/run_tests.sh` builds and runs the unit tests. They check the pathfinding solvers, the motion prediction, the settings parser, the vector and fast math helpers, and the grass random number and noise functions. `tools/list_markers.py` lists the `TODO`, `FIXME`, `STALE` and "temporary" notes by folder. `tools/check_format.py` checks the C files against `.clang-format`, and `--fix` formats them. `tools/check_lint.py` runs the clang-tidy checks listed in `.clang-tidy`; it needs a mod build first. On GitHub, `.github/workflows/build.yml` checks the format, builds the mod, runs the lint check, builds the simulator, and runs the unit tests at each push.
+
+The build scripts and the test script print their run time; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#budgets) gives the time budgets.
+
+This command checks each hook of the mod against your `gc.exe`: the stolen byte count must end at an instruction end, and the stolen bytes must hold no relative jump or call.
+
+```bash
+python -I tools/mod/check_hooks.py
+```
+
+To make a release:
+
+1. Add a section for the new version to [CHANGELOG.md](CHANGELOG.md).
+2. Create the version tag, such as `v1.5`. The build takes the version number from it.
+3. Run all checks, with the `sim.exe` of the last release for the simulator comparison and the speed benchmark:
+
+   ```bash
+   bash tools/check_release.sh LAST_RELEASE_SIM.exe
+   ```
+
+   The script builds the mod from scratch. When all checks pass, it saves the PDB symbol files and the build log in `releases/<version>`. Keep that folder: a crash report from that release can only be traced with these files. Git ignores the folder.
+4. Zip the contents of `build/mod/dist`, and publish the zip in a GitHub release, with the changelog section as its notes.
+
 ## Simulator
 
 #### ◆ Build and run the simulator
@@ -164,4 +209,4 @@ bash simulator/replay/build_replay.sh build/replay 3 ridge
 
 This generates new simulator traces and writes `build/replay/replay.html`, including an additional tab for the `ridge` scenario with seed 3.
 
-See [docs/SWITCHES.md](docs/SWITCHES.md) for the on/off switches of the simulator and the mod.
+See [docs/SWITCHES.md](docs/SWITCHES.md) for the on/off switches of the simulator and the mod, and [docs/SIMULATOR_SWITCHES.md](docs/SIMULATOR_SWITCHES.md) for the switches that act only in the simulator. [docs/ARCHIVE.md](docs/ARCHIVE.md) lists the features that were taken out of the mod, and how to get their code back.

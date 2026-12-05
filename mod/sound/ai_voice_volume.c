@@ -12,22 +12,23 @@
 #include <string.h>
 
 #include "mod.h"
+#include "interface.h"
+#include "settings.h"
+#include "sound.h"
 #include "game_object.h"
+#include "gc_sound.h"
 
 // `IGMessageQueue::Update` in gc.exe plays the announcements. It is a thiscall on the message
 // queue, with the in-game interface as its one stack argument (`ret 4`). It and the squad reply
-// function (0x4c6980) are the only callers of the voice play function (0x53d660), which reads the
-// voice volume at `VOICE_VOLUME_ADDRESS` (hundredths of a decibel) only when a voice starts.
-// Nothing else in `IGMessageQueue::Update` reads this volume. Stolen bytes: `push -1; push imm32`.
-#define UPDATE_ANNOUNCEMENTS_ADDRESS 0x4c3070
-#define UPDATE_ANNOUNCEMENTS_STOLEN_BYTES 7
-#define VOICE_VOLUME_ADDRESS 0xc09740
+// function (0x4c6980) are the only callers of the voice play function (0x53d660). The voice play
+// function reads the voice volume at `VOICE_VOLUME_ADDRESS` (hundredths of a decibel) only when a
+// voice starts. Nothing else in `IGMessageQueue::Update` reads this volume. Stolen bytes:
+// `push -1; push imm32`.
 
 // The game's volume conversion (cdecl, float to int) clamps a 0 to 1 volume to 0.1..1 and returns
 // 4000 * log10 of it, truncated. Because of the clamp, a volume of 0 would still play at -40 dB;
 // `MUTED_VOLUME` is the DirectSound silence (`DSBVOLUME_MIN`) used instead.
-#define TO_DECIBELS_ADDRESS 0x53b4c0
-#define MUTED_VOLUME -10000
+#define MUTED_VOLUME (-10000)
 
 // While the message box shows a mission message, the function that lowers voices (0x4b15a0) sets
 // the lowering state in the in-game interface to 1 and scales voices by the factor at
@@ -35,14 +36,9 @@
 // `INTERFACE_LOWERING_FACTOR` by 0.5 per second, and state 0 returns once the factor reaches 1.
 #define INTERFACE_LOWERING_STATE 0x10de8
 #define INTERFACE_LOWERING_FACTOR 0x10dec
-#define LOWERED_FACTOR_ADDRESS 0x611f74
 #define LOWERING_STATE_LOWERED 1
 #define LOWERING_STATE_RISING 2
 
-// STALE: now 0.6, a mod choice
-// AI voice volume after the Reset button: 0.9, the game's default for its voice slider
-// (0x420390).
-#define DEFAULT_VOLUME 0.6f
 #define VOLUME_TEXT_SIZE 16
 #define LABEL_SIZE 64
 // Slider label until the game's voice label is read, and the AI word for labels that match no
@@ -111,11 +107,11 @@ static int find_announcement_volume(const void *game_interface) {
     // The function that lowers voices calls the announcement update before it updates the state;
     // this reads the state from its previous call.
     float lowering_factor = 1;
-    int lowering_state = read_int(game_interface, INTERFACE_LOWERING_STATE);
+    int lowering_state = gc_read_int(game_interface, INTERFACE_LOWERING_STATE);
     if (lowering_state == LOWERING_STATE_LOWERED)
-        lowering_factor = read_float((const void *)LOWERED_FACTOR_ADDRESS, 0);
+        lowering_factor = gc_read_float((const void *)LOWERED_FACTOR_ADDRESS, 0);
     else if (lowering_state == LOWERING_STATE_RISING)
-        lowering_factor = read_float(game_interface, INTERFACE_LOWERING_FACTOR);
+        lowering_factor = gc_read_float(game_interface, INTERFACE_LOWERING_FACTOR);
     ToDecibelsFunction to_decibels = (ToDecibelsFunction)TO_DECIBELS_ADDRESS;
     return to_decibels(applied_volume * lowering_factor);
 }
@@ -126,10 +122,10 @@ static int find_announcement_volume(const void *game_interface) {
 // game's voice volume.
 static void THISCALL hook_update_announcements(void *queue, void *game_interface) {
     void *voice_volume_address = (void *)VOICE_VOLUME_ADDRESS;
-    int voice_volume = read_int(voice_volume_address, 0);
-    write_int(voice_volume_address, 0, find_announcement_volume(game_interface));
+    int voice_volume = gc_read_int(voice_volume_address, 0);
+    gc_write_int(voice_volume_address, 0, find_announcement_volume(game_interface));
     original_update_announcements(queue, game_interface);
-    write_int(voice_volume_address, 0, voice_volume);
+    gc_write_int(voice_volume_address, 0, voice_volume);
 }
 
 
@@ -150,7 +146,7 @@ static void make_slider_label(OptionsSlider *slider, const char *voice_label) {
         lower_label[length] = (char)tolower((unsigned char)voice_label[length]);
     lower_label[length] = '\0';
 
-    // The first language whose keyword is in the label gives the AI word; labels without a
+    // The AI word comes from the first language with its keyword in the label; labels without a
     // keyword get the English prefix.
     for (int language_index = 0; language_index < LABEL_LANGUAGE_COUNT; language_index++) {
         const LabelLanguage *language = &LABEL_LANGUAGES[language_index];
@@ -173,33 +169,37 @@ static void apply_volume(float volume) {
     applied_volume = volume;
 
     // The game's settings file (games/settings.dat) is written in fixed-size blocks and has no
-    // room for the value, which therefore goes to gcsd_settings.ini.
+    // room for the value. The value therefore goes to gcsd_settings.ini.
     char volume_text[VOLUME_TEXT_SIZE];
     snprintf(volume_text, sizeof volume_text, "%.2f", applied_volume);
-    save_config_line("ai_voice_volume", volume_text);
+    settings_save_config_line("ai_voice_volume", volume_text);
 }
 
 
-// `install_ai_voice_hooks` installs the announcement hook, and then registers the AI voice slider
-// with options_page.c, which installs the options menu hooks. Without the announcement hook, the
-// slider would change nothing, and it is not registered.
-void install_ai_voice_hooks(InstallHookFunction install_hook, const ModConfig *config) {
+// `ai_voice_install_hooks` installs the announcement hook, and then registers the AI voice slider
+// with options_page.c; options_page.c installs the options menu hooks. Without the announcement
+// hook, the slider would change nothing, and it is not registered.
+void ai_voice_install_hooks(InstallHookFunction install_hook, const ModConfig *config) {
     applied_volume = config->ai_voice_volume;
 
     // Announcement volume.
-    original_update_announcements = install_hook(UPDATE_ANNOUNCEMENTS_ADDRESS,
-                                                 UPDATE_ANNOUNCEMENTS_STOLEN_BYTES,
-                                                 (const void *)hook_update_announcements);
+    original_update_announcements =
+        install_hook(UPDATE_ANNOUNCEMENTS_ADDRESS, UPDATE_ANNOUNCEMENTS_STOLEN_BYTES,
+                     (const void *)hook_update_announcements);
     if (!original_update_announcements) {
-        write_log("hook of the voice announcements failed: they keep the game's voice volume");
+        mod_write_log(
+            "ai_voice: hook of the voice announcements failed: they keep the game's voice volume");
         return;
     }
+
+    // The Reset button sets the slider to the `ai_voice_volume` default of settings.c (0.6, a
+    // mod choice); the game's own voice slider default is 0.9 (0x420390).
     ai_voice_slider = (OptionsSlider){
         .place = SLIDER_BEFORE_EFFECTS,
-        .default_value = DEFAULT_VOLUME,
+        .default_value = settings_find_setting_default_number("ai_voice_volume"),
         .get_value = get_volume,
         .apply = apply_volume,
         .prepare = make_slider_label,
     };
-    register_options_slider(&ai_voice_slider);
+    options_page_register_slider(&ai_voice_slider);
 }

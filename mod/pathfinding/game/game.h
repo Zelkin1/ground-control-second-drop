@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 // The terrain grid has 1024 x 1024 square cells. Each cell holds a 2-bit terrain value, and the
-// rows are stored by increasing y, 4 cells per byte. A unit can enter a cell whose value is at
+// rows are stored by increasing y, 4 cells per byte. A unit can enter a cell with a value of at
 // most its terrain class.
 #define GC_CELL_METERS 6.25f        // cell side length
 #define GC_GRID_SIZE 1024           // cells per row and per column
@@ -18,8 +18,8 @@
 #define GC_GRID_ROW_BYTES (GC_GRID_SIZE / GC_CELLS_PER_BYTE)
 #define GC_GRID_BYTES (GC_GRID_SIZE * GC_GRID_ROW_BYTES)
 #define GC_CELL_VALUE_MASK 3
-#define GC_CELL_CLIFF 3             // highest terrain value
-#define GC_CELL_OUTSIDE 4           // never stored; returned for points off the map
+#define GC_CELL_CLIFF 3          // highest terrain value
+#define GC_CELL_OUTSIDE 4        // never stored; returned for points off the map
 // Terrain class of aircraft. It is above every cell value; aircraft can therefore enter any cell.
 #define GC_AIRCRAFT_TERRAIN_CLASS 4
 
@@ -29,14 +29,12 @@
 
 #define GC_SEARCH_FORWARD true        // values of `is_forward` in `gc_start_search()`
 #define GC_SEARCH_BACKWARD false
-#define GC_RAY_CLEAR (-1)             // `gc_cast_ray()` reached its end without a blocked cell
-#define GC_RAY_STEP_ALONG_Y 0         // see `gc_get_last_ray_side()`
+#define GC_RAY_CLEAR (-1)            // `gc_cast_ray()` reached its end without a blocked cell
+#define GC_RAY_STEP_ALONG_Y 0        // see `gc_get_last_ray_side()`
 
-// Size of the game's path search request object, and addresses of the game's `operator new` and
-// `operator delete`. The game allocates path and formation points with them.
+// Size of the game's path search request object. The game allocates path and formation points
+// with its `operator new` and `operator delete` (gc_application.h).
 #define GC_REQUEST_SIZE 0x40
-#define GC_OPERATOR_NEW 0x5e89be
-#define GC_OPERATOR_DELETE 0x5e89e7
 
 // Storage for one game path search request. Only the game functions read its contents.
 typedef struct GcRequest {
@@ -66,7 +64,7 @@ void gc_clear_grid(void);
 // `slp_bytes` must hold `GC_GRID_BYTES` bytes.
 void gc_load_slp(const uint8_t *slp_bytes);
 
-// Copies the game grid into `grid_copy`, which must hold `GC_GRID_BYTES` bytes.
+// Copies the game grid into `grid_copy`. `grid_copy` must hold `GC_GRID_BYTES` bytes.
 void gc_copy_grid(uint8_t *grid_copy);
 
 // Makes the cell functions of the calling thread read and write `grid_copy` instead of the game
@@ -107,7 +105,7 @@ int gc_update_search(GcRequest *request, int expansion_budget);
 int gc_get_path(GcRequest *request, float *points, int max_points);
 
 // Casts a ray between two map points through the game grid. Returns the cell index of the first
-// cell whose value is above `terrain_class`, or `GC_RAY_CLEAR`.
+// cell with a value above `terrain_class`, or `GC_RAY_CLEAR`.
 int gc_cast_ray(float from_x, float from_y, float to_x, float to_y, int terrain_class);
 
 // Returns `GC_RAY_STEP_ALONG_Y` when the last `gc_cast_ray()` entered the blocked cell by

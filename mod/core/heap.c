@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <windows.h>
 
-#include "mod.h"
+#include "core.h"
 
 static HANDLE core_heap;
 
@@ -21,8 +21,8 @@ static HANDLE get_heap(void) {
 }
 
 
-// `get_core_heap` returns the private heap for the loader, without creating it.
-void *get_core_heap(void) {
+// `core_get_heap` returns the private heap for the loader, without creating it.
+void *core_get_heap(void) {
     return core_heap;
 }
 

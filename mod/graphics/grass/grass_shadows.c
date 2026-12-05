@@ -17,25 +17,24 @@
 
 #include "mod.h"
 #include "game_object.h"
+#include "gc_drawing.h"
 #include "grass_shadows.h"
 
-// The shadow part draw (0x450550, thiscall: part; view, shadow, height offset; `ret 0xc`) moves
-// each vertex of the shadow mesh to the world with the model matrix of the view, then lays it on
-// the ground. A part holds an array of polygons, and each polygon a list of corners that index
-// the vertices of the shadow mesh.
-#define DRAW_SHADOW_PART_ADDRESS 0x450550
-#define DRAW_SHADOW_PART_STOLEN_BYTES 7
-#define VIEW_MODEL_MATRIX 0x4b4               // 4x4 floats, row vector times matrix
-#define SHADOW_VERTICES 0x24                  // pointer to the vertices of the shadow mesh
-#define SHADOW_VERTEX_BYTES 12                // floats: x, height, y
-#define PART_POLYGON_COUNT 0x10               // int
-#define PART_POLYGONS 0x18                    // pointer to the polygon array
+// The shadow part draw (`DRAW_SHADOW_PART_ADDRESS`, 0x450550, thiscall: part; view, shadow,
+// height offset; `ret 0xc`) moves each vertex of the shadow mesh to the world with the model
+// matrix of the view, then lays it on the ground. A part holds an array of polygons, and each
+// polygon a list of corners that index the vertices of the shadow mesh.
+#define VIEW_MODEL_MATRIX 0x4b4        // 4x4 floats, row vector times matrix
+#define SHADOW_VERTICES 0x24           // pointer to the vertices of the shadow mesh
+#define SHADOW_VERTEX_BYTES 12         // floats: x, height, y
+#define PART_POLYGON_COUNT 0x10        // int
+#define PART_POLYGONS 0x18             // pointer to the polygon array
 #define POLYGON_BYTES 8
-#define POLYGON_CORNERS 0                     // pointer to the corner list
-#define POLYGON_CORNER_COUNT 6                // byte
+#define POLYGON_CORNERS 0             // pointer to the corner list
+#define POLYGON_CORNER_COUNT 6        // byte
 #define CORNER_BYTES 8
-#define CORNER_VERTEX_INDEX 0                 // 16-bit index into the shadow mesh vertices
-#define MIN_POLYGON_CORNERS 3                 // fewest corners of a polygon with an area
+#define CORNER_VERTEX_INDEX 0        // 16-bit index into the shadow mesh vertices
+#define MIN_POLYGON_CORNERS 3        // fewest corners of a polygon with an area
 
 // Most polygons and corners of one frame. On W_MISSION8, a frame drew 127 to 721 shadow polygons
 // of about 0.7 m. The polygons past the limits are left out, and the grass under them stays lit.
@@ -53,16 +52,16 @@
 #define MIN_SPAN_SHARE 1e-4f
 
 // Shadow bins: a grid of 32 m squares from the map origin, one per grass block (`BLOCK_METERS` in
-// grass.c). Each bin lists the tested polygons whose bounding box can overlap its block. 256 bins
-// per side cover 8192 m, more than the 6400 m of a 512-cell map; the blocks outside the grid test
-// every polygon.
+// grass.c). Each bin lists the tested polygons with a bounding box that can overlap its block.
+// 256 bins per side cover 8192 m, more than the 6400 m of a 512-cell map; the blocks outside the
+// grid test every polygon.
 #define SHADOW_BIN_METERS 32.0f
 #define SHADOW_BIN_GRID_SIDE 256
 #define SHADOW_BIN_COUNT (SHADOW_BIN_GRID_SIDE * SHADOW_BIN_GRID_SIDE)
 // Most bin entries of one frame. A polygon smaller than a bin enters 4 to 9 bins, and past the
-// limit, `pick_block_shadows` tests every polygon of the frame.
+// limit, `grass_pick_block_shadows` tests every polygon of the frame.
 #define MAX_BIN_ENTRIES 65536
-#define NO_BIN_ENTRY (-1)                     // end of a bin list
+#define NO_BIN_ENTRY (-1)        // end of a bin list
 
 // A position on the map, in meters.
 typedef struct {
@@ -93,37 +92,36 @@ typedef void(THISCALL *DrawShadowPartFunction)(void *part, void *view, void *sha
 
 static DrawShadowPartFunction original_draw_shadow_part;
 // The hook records the current frame into `recorded_frame`, while the grass tests
-// `tested_frame`, the frame before; `start_shadow_frame` swaps the two.
+// `tested_frame`, the frame before; `grass_start_shadow_frame` swaps the two.
 static ShadowFrame shadow_frames[2];
 static ShadowFrame *recorded_frame = &shadow_frames[0];
 static ShadowFrame *tested_frame = &shadow_frames[1];
 
 // One polygon in a bin list. The lists are linked through `bin_entries`.
 typedef struct {
-    int polygon_index;                        // in `tested_frame->polygons`
-    int next_entry_index;                     // in `bin_entries`, or `NO_BIN_ENTRY`
+    int polygon_index;           // in `tested_frame->polygons`
+    int next_entry_index;        // in `bin_entries`, or `NO_BIN_ENTRY`
 } BinEntry;
 
 // The bins are stored row by row, at `bin_y * SHADOW_BIN_GRID_SIDE + bin_x`.
 static BinEntry bin_entries[MAX_BIN_ENTRIES];
-static int bin_first_entry_indexes[SHADOW_BIN_COUNT];  // first entry index of each bin list
-// A bin whose frame number differs from `bin_frame_number` is empty. Without the numbers, all
+static int bin_first_entry_indexes[SHADOW_BIN_COUNT];        // first entry index of each bin list
+// A bin is empty when its frame number differs from `bin_frame_number`. Without the numbers, all
 // bins would have to be cleared at each frame.
 static uint32_t bin_frame_numbers[SHADOW_BIN_COUNT];
 static uint32_t bin_frame_number;
-static bool is_bin_overflow;                  // true when the bin entries ran out in this frame
+static bool is_bin_overflow;        // true when the bin entries ran out in this frame
 
 
 // `move_to_world` returns the map position of the shadow mesh vertex `vertex` (x, height, y),
-// moved with the model matrix `matrix`. It leaves out the height, which the game replaces with
-// the ground height.
+// moved with the model matrix `matrix`. It leaves out the height. The game replaces that height
+// with the ground height.
 static ShadowPoint move_to_world(const float *matrix, const float *vertex) {
     // The matrix holds 4 rows of 4 floats, row by row, and row 3 is the translation. Columns 0
     // and 2 give the world x and the world y (the map axes); column 1 gives the height.
     ShadowPoint point = {
         .x = vertex[0] * matrix[0] + vertex[1] * matrix[4] + vertex[2] * matrix[8] + matrix[12],
-        .y = vertex[0] * matrix[2] + vertex[1] * matrix[6] + vertex[2] * matrix[10] +
-             matrix[14],
+        .y = vertex[0] * matrix[2] + vertex[1] * matrix[6] + vertex[2] * matrix[10] + matrix[14],
     };
     return point;
 }
@@ -131,12 +129,11 @@ static ShadowPoint move_to_world(const float *matrix, const float *vertex) {
 
 // `record_polygon` adds the shadow polygon `polygon` of a part to `recorded_frame`, with its
 // corners moved to the map by `matrix`. `vertices` is the vertex array of the shadow mesh.
-static void record_polygon(const float *matrix, const uint8_t *vertices,
-                           const uint8_t *polygon) {
+static void record_polygon(const float *matrix, const uint8_t *vertices, const uint8_t *polygon) {
     // A polygon with fewer than `MIN_POLYGON_CORNERS` corners covers no ground, and a polygon
     // that does not fit in the frame arrays is left out.
-    const uint8_t *corners = read_pointer(polygon, POLYGON_CORNERS);
-    int corner_count = read_byte(polygon, POLYGON_CORNER_COUNT);
+    const uint8_t *corners = gc_read_pointer(polygon, POLYGON_CORNERS);
+    int corner_count = gc_read_byte(polygon, POLYGON_CORNER_COUNT);
     ShadowFrame *frame = recorded_frame;
     bool is_full = frame->polygon_count == MAX_SHADOW_POLYGONS ||
                    frame->corner_count + corner_count > MAX_SHADOW_CORNERS;
@@ -152,8 +149,8 @@ static void record_polygon(const float *matrix, const uint8_t *vertices,
     shadow->max_x = -INFINITY;
     shadow->max_y = -INFINITY;
     for (int corner_index = 0; corner_index < corner_count; corner_index++) {
-        int vertex_index = read_u16(corners, corner_index * CORNER_BYTES + CORNER_VERTEX_INDEX);
-        const float *vertex = get_field_address(vertices, vertex_index * SHADOW_VERTEX_BYTES);
+        int vertex_index = gc_read_u16(corners, corner_index * CORNER_BYTES + CORNER_VERTEX_INDEX);
+        const float *vertex = gc_get_field_address(vertices, vertex_index * SHADOW_VERTEX_BYTES);
         ShadowPoint point = move_to_world(matrix, vertex);
         frame->corners[frame->corner_count + corner_index] = point;
         shadow->min_x = fminf(shadow->min_x, point.x);
@@ -169,10 +166,10 @@ static void record_polygon(const float *matrix, const uint8_t *vertices,
 // `record_part` records each polygon of the shadow part `part`, with the vertices of `shadow` and
 // the model matrix of `view`.
 static void record_part(const void *view, const void *shadow, const void *part) {
-    const float *matrix = get_field_address(view, VIEW_MODEL_MATRIX);
-    const uint8_t *vertices = read_pointer(shadow, SHADOW_VERTICES);
-    const uint8_t *polygons = read_pointer(part, PART_POLYGONS);
-    int polygon_count = read_int(part, PART_POLYGON_COUNT);
+    const float *matrix = gc_get_field_address(view, VIEW_MODEL_MATRIX);
+    const uint8_t *vertices = gc_read_pointer(shadow, SHADOW_VERTICES);
+    const uint8_t *polygons = gc_read_pointer(part, PART_POLYGONS);
+    int polygon_count = gc_read_int(part, PART_POLYGON_COUNT);
     for (int polygon_index = 0; vertices && polygons && polygon_index < polygon_count;
          polygon_index++)
         record_polygon(matrix, vertices, &polygons[polygon_index * POLYGON_BYTES]);
@@ -187,14 +184,14 @@ static void THISCALL hook_draw_shadow_part(void *part, void *view, void *shadow,
 }
 
 
-// `install_shadow_capture_hook` hooks the shadow part draw with `install_hook`. Without the hook,
-// no shadow polygons are recorded, and the grass stays lit in unit shadows.
-void install_shadow_capture_hook(InstallHookFunction install_hook) {
-    original_draw_shadow_part = install_hook(DRAW_SHADOW_PART_ADDRESS,
-                                             DRAW_SHADOW_PART_STOLEN_BYTES,
-                                             (const void *)hook_draw_shadow_part);
+// `grass_install_shadow_capture_hook` hooks the shadow part draw with `install_hook`.
+// Without the hook, no shadow polygons are recorded, and the grass stays lit in unit shadows.
+void grass_install_shadow_capture_hook(InstallHookFunction install_hook) {
+    original_draw_shadow_part =
+        install_hook(DRAW_SHADOW_PART_ADDRESS, DRAW_SHADOW_PART_STOLEN_BYTES,
+                     (const void *)hook_draw_shadow_part);
     if (!original_draw_shadow_part)
-        write_log("hook of the shadow draw failed: grass ignores unit shadows");
+        mod_write_log("grass: hook of the shadow draw failed: grass ignores unit shadows");
 }
 
 
@@ -261,9 +258,9 @@ static void sort_shadows_into_bins(void) {
 }
 
 
-// `start_shadow_frame` makes the frame recorded so far the tested one, empties the other frame
-// for the shadows of the new frame, and sorts the tested polygons into the block bins.
-void start_shadow_frame(void) {
+// `grass_start_shadow_frame` makes the frame recorded so far the tested one, empties the other
+// frame for the shadows of the new frame, and sorts the tested polygons into the block bins.
+void grass_start_shadow_frame(void) {
     ShadowFrame *finished_frame = recorded_frame;
     recorded_frame = tested_frame;
     tested_frame = finished_frame;
@@ -305,27 +302,27 @@ static int find_block_bin(float block_min_x, float block_min_y, float block_side
     // The divisions by 32 are exact, and a block on the bin grid gives whole numbers.
     float bin_x = block_min_x / SHADOW_BIN_METERS;
     float bin_y = block_min_y / SHADOW_BIN_METERS;
-    bool is_bin_block = block_side == SHADOW_BIN_METERS && bin_x == floorf(bin_x) &&
-                        bin_y == floorf(bin_y);
-    bool is_in_grid = bin_x >= 0 && bin_y >= 0 && bin_x < SHADOW_BIN_GRID_SIDE &&
-                      bin_y < SHADOW_BIN_GRID_SIDE;
+    bool is_bin_block =
+        block_side == SHADOW_BIN_METERS && bin_x == floorf(bin_x) && bin_y == floorf(bin_y);
+    bool is_in_grid =
+        bin_x >= 0 && bin_y >= 0 && bin_x < SHADOW_BIN_GRID_SIDE && bin_y < SHADOW_BIN_GRID_SIDE;
     if (!is_bin_block || !is_in_grid || is_bin_overflow)
         return -1;
     return (int)bin_y * SHADOW_BIN_GRID_SIDE + (int)bin_x;
 }
 
 
-// `pick_block_shadows` fills `shadows` with the tested polygons whose bounding box overlaps the
-// square grass block with the lowest corner (`block_min_x`, `block_min_y`) and side `block_side`.
-// It tests the polygons in the block bin, or all polygons of the frame when the block has none.
-// Each grass build job passes its own list; jobs that run at once would overwrite a shared one.
-void pick_block_shadows(BlockShadows *shadows, float block_min_x, float block_min_y,
-                        float block_side) {
+// `grass_pick_block_shadows` fills `shadows` with the tested polygons that have a bounding box
+// overlapping the square grass block with the lowest corner (`block_min_x`, `block_min_y`) and
+// side `block_side`. It tests the polygons in the block bin, or all polygons of the frame when the
+// block has none. Each grass build job passes its own list; jobs that run at once would overwrite
+// a shared one.
+void grass_pick_block_shadows(BlockShadows *shadows, float block_min_x, float block_min_y,
+                              float block_side) {
     shadows->polygon_count = 0;
     int bin_index = find_block_bin(block_min_x, block_min_y, block_side);
     if (bin_index < 0) {
-        for (int polygon_index = 0; polygon_index < tested_frame->polygon_count;
-             polygon_index++) {
+        for (int polygon_index = 0; polygon_index < tested_frame->polygon_count; polygon_index++) {
             add_block_shadow(shadows, &tested_frame->polygons[polygon_index], block_min_x,
                              block_min_y, block_side);
         }
@@ -338,8 +335,8 @@ void pick_block_shadows(BlockShadows *shadows, float block_min_x, float block_mi
     for (int entry_index = bin_first_entry_indexes[bin_index]; entry_index != NO_BIN_ENTRY;
          entry_index = bin_entries[entry_index].next_entry_index) {
         int polygon_index = bin_entries[entry_index].polygon_index;
-        add_block_shadow(shadows, &tested_frame->polygons[polygon_index], block_min_x,
-                         block_min_y, block_side);
+        add_block_shadow(shadows, &tested_frame->polygons[polygon_index], block_min_x, block_min_y,
+                         block_side);
     }
 }
 
@@ -347,8 +344,8 @@ void pick_block_shadows(BlockShadows *shadows, float block_min_x, float block_mi
 // `is_in_polygon` returns true when the map position (`x`, `y`) lies inside the tested polygon
 // `polygon`. The bounding box test skips the corner loop for most positions.
 static bool is_in_polygon(const ShadowPolygon *polygon, float x, float y) {
-    bool is_outside_box = x < polygon->min_x || x > polygon->max_x || y < polygon->min_y ||
-                          y > polygon->max_y;
+    bool is_outside_box =
+        x < polygon->min_x || x > polygon->max_x || y < polygon->min_y || y > polygon->max_y;
     if (is_outside_box)
         return false;
 
@@ -371,9 +368,9 @@ static bool is_in_polygon(const ShadowPolygon *polygon, float x, float y) {
 }
 
 
-// `is_in_unit_shadow` returns true when the map position (`x`, `y`) lies inside one of the
-// polygons in `shadows`, the list that `pick_block_shadows` filled for the grass block.
-bool is_in_unit_shadow(const BlockShadows *shadows, float x, float y) {
+// `grass_is_in_unit_shadow` returns true when the map position (`x`, `y`) lies inside one of the
+// polygons in `shadows`. `grass_pick_block_shadows` filled this list for the grass block.
+bool grass_is_in_unit_shadow(const BlockShadows *shadows, float x, float y) {
     for (int shadow_index = 0; shadow_index < shadows->polygon_count; shadow_index++) {
         if (is_in_polygon(shadows->polygons[shadow_index], x, y))
             return true;
@@ -398,7 +395,8 @@ static int add_polygon_crossings(const ShadowPolygon *polygon, ShadowPoint start
 
         // The segment point `start + share * direction` meets the edge point
         // `edge_start + edge_share * edge`. Both shares follow from 2D cross products, divided by
-        // the cross product of `direction` and the edge, which is near 0 when they are parallel.
+        // the cross product of `direction` and the edge. That cross product is near 0 when the
+        // two are parallel.
         float edge_x = edge_end.x - edge_start.x;
         float edge_y = edge_end.y - edge_start.y;
         float denominator = direction.x * edge_y - direction.y * edge_x;
@@ -431,7 +429,7 @@ static int compare_shares(const void *first, const void *second) {
 }
 
 
-// `split_by_unit_shadow` cuts the ground segment from (`start_x`, `start_y`) to (`end_x`,
+// `grass_split_by_unit_shadow` cuts the ground segment from (`start_x`, `start_y`) to (`end_x`,
 // `end_y`) where it crosses the outlines of the polygons in `shadows`. It fills `spans` with the
 // lit and shaded pieces as shares of the segment, and returns the span count (at least 1).
 //
@@ -439,8 +437,8 @@ static int compare_shares(const void *first, const void *second) {
 //     *------------+===============+-----------*
 //     0     lit   0.33   shaded   0.83   lit   1
 //
-int split_by_unit_shadow(const BlockShadows *shadows, float start_x, float start_y, float end_x,
-                         float end_y, ShadowSpan *spans) {
+int grass_split_by_unit_shadow(const BlockShadows *shadows, float start_x, float start_y,
+                               float end_x, float end_y, ShadowSpan *spans) {
     // The segment as a start point and a direction, and its bounding box.
     ShadowPoint start = {
         .x = start_x,
@@ -463,8 +461,8 @@ int split_by_unit_shadow(const BlockShadows *shadows, float start_x, float start
         const ShadowPolygon *polygon = shadows->polygons[shadow_index];
         if (is_box_apart(polygon, min_x, min_y, max_x, max_y))
             continue;
-        crossing_count = add_polygon_crossings(polygon, start, direction, &shares[1],
-                                               crossing_count);
+        crossing_count =
+            add_polygon_crossings(polygon, start, direction, &shares[1], crossing_count);
     }
 
     // Without crossings, the whole segment lies inside or outside the shadows.
@@ -474,8 +472,8 @@ int split_by_unit_shadow(const BlockShadows *shadows, float start_x, float start
         .is_shaded = false,
     };
     if (crossing_count == 0) {
-        spans[0].is_shaded = is_in_unit_shadow(shadows, start_x + 0.5f * direction.x,
-                                               start_y + 0.5f * direction.y);
+        spans[0].is_shaded = grass_is_in_unit_shadow(shadows, start_x + 0.5f * direction.x,
+                                                     start_y + 0.5f * direction.y);
         return 1;
     }
 
@@ -492,8 +490,8 @@ int split_by_unit_shadow(const BlockShadows *shadows, float start_x, float start
         if (piece_end - piece_start < MIN_SPAN_SHARE)
             continue;
         float middle = 0.5f * (piece_start + piece_end);
-        bool is_shaded = is_in_unit_shadow(shadows, start_x + middle * direction.x,
-                                           start_y + middle * direction.y);
+        bool is_shaded = grass_is_in_unit_shadow(shadows, start_x + middle * direction.x,
+                                                 start_y + middle * direction.y);
         bool is_same_shade = span_count > 0 && spans[span_count - 1].is_shaded == is_shaded;
         // When `spans` is full, the remaining pieces join the last span and take its shade.
         if (is_same_shade || span_count == MAX_SHADOW_SPANS) {

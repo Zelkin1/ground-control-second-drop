@@ -8,17 +8,19 @@
 #include <ddraw.h>
 
 #include "mod.h"
+#include "interface.h"
+#include "overlay.h"
 #include "frame_dc.h"
 
-#define KEY_DOWN_BIT 0x8000                  // high bit of `GetAsyncKeyState()`: key held down
+#define KEY_DOWN_BIT 0x8000        // high bit of `GetAsyncKeyState()`: key held down
 #define SCREENSHOT_FOLDER_NAME "screenshots"
-#define MAX_NAME_NUMBER 100                  // last `_N` suffix for files of the same second
-#define BITMAP_FILE_TYPE 0x4d42              // "BM" as a little-endian 16-bit value
-#define BYTES_PER_PIXEL 3                    // 24-bit color, blue, green, red
-#define ROW_ALIGNMENT 4                      // BMP rows start on 4-byte boundaries
-#define MESSAGE_DURATION_MILLISECONDS 3000   // display time of the "saved" message
-#define MESSAGE_ROW_INDEX 4                  // HUD row below the status and key lines
-#define MESSAGE_SIZE (MAX_PATH + 32)         // path plus the message text around it
+#define MAX_NAME_NUMBER 100                       // last `_N` suffix for files of the same second
+#define BITMAP_FILE_TYPE 0x4d42                   // "BM" as a little-endian 16-bit value
+#define BYTES_PER_PIXEL 3                         // 24-bit color, blue, green, red
+#define ROW_ALIGNMENT 4                           // BMP rows start on 4-byte boundaries
+#define MESSAGE_DURATION_MILLISECONDS 3000        // display time of the "saved" message
+#define MESSAGE_ROW_INDEX 4                       // HUD row below the status and key lines
+#define MESSAGE_SIZE (MAX_PATH + 32)              // path plus the message text around it
 #define TIME_TEXT_SIZE 32
 #define NUMBER_TEXT_SIZE 16
 
@@ -33,16 +35,16 @@ typedef struct {
 } FrameCopy;
 
 static bool was_key_down;
-static bool is_save_pending;                 // key pressed in the last frame, frame not saved yet
+static bool is_save_pending;        // key pressed in the last frame, frame not saved yet
 static char message[MESSAGE_SIZE];
-// Tick count of `GetTickCount64()` at which the message disappears.
+// `GetTickCount64()` tick count when the message disappears.
 static ULONGLONG message_end_milliseconds;
 
 
 // `is_screenshot_key_pressed` returns true once per press of the screenshot key, and only while
 // the game window is in front. Otherwise, F12 in another program would take a screenshot too.
 static bool is_screenshot_key_pressed(void) {
-    bool is_key_down = (GetAsyncKeyState(SCREENSHOT_KEY) & KEY_DOWN_BIT) != 0;
+    bool is_key_down = ((uint16_t)GetAsyncKeyState(SCREENSHOT_KEY) & KEY_DOWN_BIT) != 0;
     bool is_new_press = is_key_down && !was_key_down;
     was_key_down = is_key_down;
     if (!is_new_press)
@@ -81,8 +83,8 @@ static BITMAPINFOHEADER make_bitmap_header(int width, int height) {
 // at any screen color depth. On success, the caller owns `frame->bitmap`.
 static bool copy_frame(void *context, FrameCopy *frame) {
     FrameDc frame_dc;
-    if (!open_frame_dc(context, &frame_dc)) {
-        write_log("screenshot failed: no render buffer, or no device context of it");
+    if (!overlay_open_frame_dc(context, &frame_dc)) {
+        mod_write_log("screenshot: failed: no render buffer, or no device context of it");
         return false;
     }
     IDirectDrawSurface7 *surface = frame_dc.surface;
@@ -91,13 +93,13 @@ static bool copy_frame(void *context, FrameCopy *frame) {
     };
     HRESULT result = surface->lpVtbl->GetSurfaceDesc(surface, &description);
     if (FAILED(result)) {
-        close_frame_dc(&frame_dc);
-        write_log("screenshot failed: no size of the render buffer (0x%08lx)",
-                  (unsigned long)result);
+        overlay_close_frame_dc(&frame_dc);
+        mod_write_log("screenshot: failed: no size of the render buffer (0x%08lx)",
+                      (unsigned long)result);
         return false;
     }
 
-    // A DIB section gives direct access to the copied pixels, which go into the file unchanged.
+    // A DIB section gives direct access to the copied pixels, and they go into the file unchanged.
     HDC surface_dc = frame_dc.dc;
     frame->width = (int)description.dwWidth;
     frame->height = (int)description.dwHeight;
@@ -111,20 +113,20 @@ static bool copy_frame(void *context, FrameCopy *frame) {
     bool is_copied = false;
     if (frame->bitmap && memory_dc) {
         HGDIOBJ old_bitmap = SelectObject(memory_dc, frame->bitmap);
-        is_copied = BitBlt(memory_dc, 0, 0, frame->width, frame->height, surface_dc, 0, 0,
-                           SRCCOPY);
+        is_copied =
+            BitBlt(memory_dc, 0, 0, frame->width, frame->height, surface_dc, 0, 0, SRCCOPY);
         SelectObject(memory_dc, old_bitmap);
     }
     if (memory_dc)
         DeleteDC(memory_dc);
-    close_frame_dc(&frame_dc);
+    overlay_close_frame_dc(&frame_dc);
 
     // GDI can batch its drawing. Without the flush, the bitmap memory could still miss the copy.
     GdiFlush();
     frame->pixels = pixels;
     if (!is_copied) {
-        write_log("screenshot failed: the frame could not be copied (%dx%d)", frame->width,
-                  frame->height);
+        mod_write_log("screenshot: failed: the frame could not be copied (%dx%d)", frame->width,
+                      frame->height);
         if (frame->bitmap)
             DeleteObject(frame->bitmap);
         return false;
@@ -137,10 +139,10 @@ static bool copy_frame(void *context, FrameCopy *frame) {
 // `screenshots\gc_2026-01-31_18-05-09.bmp`, and writes its path to `path`. It never overwrites a
 // file: later screenshots of the same second get the suffixes `_2` to `_100`.
 static HANDLE create_screenshot_file(char *path, size_t path_size) {
-    // `CreateDirectoryA()` fails once the folder exists, which is harmless. Any other failure
-    // shows up when the file is created.
+    // `CreateDirectoryA()` fails once the folder exists, and that failure is harmless. Any other
+    // failure shows up when the file is created.
     char folder_path[MAX_PATH];
-    snprintf(folder_path, sizeof folder_path, "%s%s", get_game_folder_path(),
+    snprintf(folder_path, sizeof folder_path, "%s%s", mod_get_game_folder_path(),
              SCREENSHOT_FOLDER_NAME);
     CreateDirectoryA(folder_path, NULL);
     SYSTEMTIME now;
@@ -156,8 +158,8 @@ static HANDLE create_screenshot_file(char *path, size_t path_size) {
         if (name_number > 1)
             snprintf(number_text, sizeof number_text, "_%d", name_number);
         snprintf(path, path_size, "%s\\gc_%s%s.bmp", folder_path, time_text, number_text);
-        HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
-                                  NULL);
+        HANDLE file =
+            CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (file != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS)
             return file;
     }
@@ -199,15 +201,15 @@ static void save_screenshot(void *context) {
     char path[MAX_PATH];
     HANDLE file = create_screenshot_file(path, sizeof path);
     if (file == INVALID_HANDLE_VALUE) {
-        write_log("screenshot failed: cannot create a file in %s%s (error %lu)",
-                  get_game_folder_path(), SCREENSHOT_FOLDER_NAME, GetLastError());
+        mod_write_log("screenshot: failed: cannot create a file in %s%s (error %lu)",
+                      mod_get_game_folder_path(), SCREENSHOT_FOLDER_NAME, GetLastError());
     } else if (!write_bitmap_file(file, &frame)) {
-        write_log("screenshot failed: cannot write %s (error %lu)", path, GetLastError());
+        mod_write_log("screenshot: failed: cannot write %s (error %lu)", path, GetLastError());
         CloseHandle(file);
         DeleteFileA(path);
     } else {
         CloseHandle(file);
-        write_log("screenshot: %s (%dx%d)", path, frame.width, frame.height);
+        mod_write_log("screenshot: %s (%dx%d)", path, frame.width, frame.height);
         snprintf(message, sizeof message, "Screenshot saved to %s", path);
         message_end_milliseconds = GetTickCount64() + MESSAGE_DURATION_MILLISECONDS;
     }
@@ -225,14 +227,14 @@ static void queue_message(void) {
     for (int row_index = 0; row_index < MESSAGE_ROW_INDEX; row_index++)
         lines[row_index] = "";
     lines[MESSAGE_ROW_INDEX] = message;
-    queue_hud_text(lines, MESSAGE_ROW_INDEX + 1);
+    overlay_queue_hud_text(lines, MESSAGE_ROW_INDEX + 1);
 }
 
 
-// `note_screenshot_frame` runs once per shown frame, in menus too. It saves the frame that
+// `screenshot_note_frame` runs once per shown frame, in menus too. It saves the frame that
 // follows a press of the screenshot key. While the save is pending, it queues no message, and
 // the core queues no HUD text; the saved frame would show that text otherwise.
-void note_screenshot_frame(void *context) {
+void screenshot_note_frame(void *context) {
     if (is_save_pending) {
         save_screenshot(context);
         is_save_pending = false;
@@ -244,7 +246,7 @@ void note_screenshot_frame(void *context) {
 }
 
 
-// `is_screenshot_pending` tells whether the next shown frame is saved as a screenshot.
-bool is_screenshot_pending(void) {
+// `screenshot_is_pending` tells whether the next shown frame is saved as a screenshot.
+bool screenshot_is_pending(void) {
     return is_save_pending;
 }

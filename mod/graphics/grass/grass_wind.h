@@ -7,8 +7,8 @@
 // `CIRCLE_OFFSET_SPREAD` gust radii from its center, with radii of `MIN_CIRCLE_RADIUS` to
 // `MIN_CIRCLE_RADIUS` + `CIRCLE_RADIUS_SPREAD` gust radii (`add_gust_circle`).
 #define GUST_CIRCLES 5
-// A 32 m block spans at most 2 x 2 gust cells, which `pick_block_gusts` widens by one cell on
-// each side.
+// A 32 m block spans at most 2 x 2 gust cells, and `grass_pick_block_gusts` widens this range by
+// one cell on each side.
 #define MAX_BLOCK_GUST_CELLS 16
 #define MAX_BLOCK_GUST_CIRCLES (MAX_BLOCK_GUST_CELLS * GUST_CIRCLES)
 
@@ -26,19 +26,53 @@ typedef struct {
     int circle_count;
 } BlockGusts;
 
+// Dropship downwash sources kept at a time; the downwash of further ships is dropped.
+// WHY: at a mission start, the script dropships of the computer teams land with the player's
+// ships; 8 slots could all go to them. TODO: confirm the most dropships that land at once.
+#define MAX_DOWNWASH_SOURCES 32
+
+// One dropship downwash in the wind of a frame. `strength` is the push under the ship, faded
+// toward 0 once the ship visual no longer notes its downwash.
 typedef struct {
-    float wind_x;                             // unit map direction the wind blows toward
+    float x;        // map position under the ship
+    float y;
+    float strength;
+} DownwashSource;
+
+typedef struct {
+    float wind_x;        // unit map direction the wind blows toward
     float wind_y;
     float gust_lean_scale;
-    float gust_offset_x;                      // gust lattice shift, in gust cells, wrapped
+    float gust_offset_x;        // gust lattice shift, in gust cells, wrapped
     float gust_offset_y;
-    float gust_life;                          // game clock in gust lives, wrapped
-    float flutter_offset;                     // flutter phase in turns, from 0 to 1
+    float gust_life;             // game clock in gust lives, wrapped
+    float flutter_offset;        // flutter phase in turns, from 0 to 1
+    DownwashSource downwash_sources[MAX_DOWNWASH_SOURCES];        // copied by `grass_read_wind`
+    int downwash_source_count;
 } GrassWind;
 
-void read_grass_wind(GrassWind *wind, float gust_lean_scale);
-void pick_block_gusts(const GrassWind *wind, BlockGusts *gusts, float block_min_x,
-                      float block_min_y, float block_side);
-float find_gust(const GrassWind *wind, const BlockGusts *gusts, float x, float y);
+// Downwash push at one map position, as a map direction scaled by the push strength. The grass
+// and tree draws multiply it by their downwash lean.
+typedef struct {
+    float x;
+    float y;
+} DownwashPush;
+
+// `grass_read_wind` stores in `wind` the wind of this frame, computed from the game clock, the
+// gust lean factor `gust_lean_scale`, and a copy of the dropship downwash sources. It must run on
+// the main thread; the worker threads then read only `wind`.
+void grass_read_wind(GrassWind *wind, float gust_lean_scale);
+// `grass_pick_block_gusts` fills `gusts` with the gust blobs of this frame that can reach the
+// grass block of side `block_side` with the lowest map corner (`block_min_x`, `block_min_y`).
+void grass_pick_block_gusts(const GrassWind *wind, BlockGusts *gusts, float block_min_x,
+                            float block_min_y, float block_side);
+// `grass_find_gust` returns the gust strength at the map position (`x`, `y`), from 0 to 1. It
+// reads only the blobs in `gusts`, and `grass_pick_block_gusts` must have filled them for the
+// block that holds the position.
+float grass_find_gust(const GrassWind *wind, const BlockGusts *gusts, float x, float y);
+// `grass_find_downwash` returns the downwash push of the sources in `wind` at the map position
+// (`x`, `y`). The push points away from each ship, fades to 0 at 30 m, and its length is at most
+// 2. It is 0 when no source lies within 30 m.
+DownwashPush grass_find_downwash(const GrassWind *wind, float x, float y);
 
 #endif

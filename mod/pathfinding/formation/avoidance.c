@@ -6,16 +6,16 @@
 #include "sim.h"
 #include "formation.h"
 
-#define ORCA_HORIZON_SECONDS 2.0f         // later collisions are ignored
-#define ORCA_MAX_LINES 64                 // most units avoided at once
-#define MEMBER_AVOID_RANGE_METERS 2.0f    // largest body gap between avoided members
-#define SHARED_EFFORT 0.5f                // share of avoidance taken from moving units
-#define FULL_EFFORT 1.0f                  // share of avoidance taken from still units
-#define PARALLEL_EPSILON 1e-5f            // smaller line cross products count as parallel
-#define LENGTH_EPSILON 1e-6f              // shorter vectors have no usable direction
-#define OVERLAP_METERS 0.01f              // nearer unit centers count as coinciding
-#define SPEED_TIME_CONSTANT_SECONDS 0.3f  // speed response while stepping aside
-#define MIN_STEP_ASIDE_SPEED 1.0f         // slower ORCA velocities leave a stopped unit still
+#define ORCA_HORIZON_SECONDS 2.0f              // later collisions are ignored
+#define ORCA_MAX_LINES 64                      // most units avoided at once
+#define MEMBER_AVOID_RANGE_METERS 2.0f         // largest body gap between avoided members
+#define SHARED_EFFORT 0.5f                     // share of avoidance taken from moving units
+#define FULL_EFFORT 1.0f                       // share of avoidance taken from still units
+#define PARALLEL_EPSILON 1e-5f                 // smaller line cross products count as parallel
+#define LENGTH_EPSILON 1e-6f                   // shorter vectors have no usable direction
+#define OVERLAP_METERS 0.01f                   // nearer unit centers count as coinciding
+#define SPEED_TIME_CONSTANT_SECONDS 0.3f       // speed response while stepping aside
+#define MIN_STEP_ASIDE_SPEED 1.0f              // slower ORCA velocities leave a stopped unit still
 
 // A half-plane of permitted velocities. Permitted velocities lie to the left of `direction`
 // (counterclockwise from it), and `direction` has unit length.
@@ -39,14 +39,14 @@ static float get_line_violation(const Line *line, V2 velocity) {
 static bool find_best_on_line(const Line *lines, int line_index, float top_speed, V2 preferred,
                               bool is_direction_only, V2 *result) {
     // Points on the line are `point + t * direction`. The top speed circle limits `t` to an
-    // interval, found by solving a quadratic equation.
+    // interval, and the interval ends come from solving a quadratic equation.
     //
     //             .-'''''-.   top speed circle
     //   ---------+---------+-----> direction
     //          t_min     t_max
     //
     const Line *line = &lines[line_index];
-    float proj = dot(line->point, line->direction);                      // projection of `point`
+    float proj = dot(line->point, line->direction);        // projection of `point`
     float p_squared = length_squared(line->point);
     float disc = proj * proj + top_speed * top_speed - p_squared;        // discriminant
     if (disc < 0)
@@ -110,8 +110,8 @@ static int find_permitted_velocity(const Line *lines, int line_count, float top_
         if (get_line_violation(&lines[line_index], *result) <= 0)
             continue;
         V2 previous = *result;
-        bool is_solved = find_best_on_line(lines, line_index, top_speed, preferred,
-                                           is_direction_only, result);
+        bool is_solved =
+            find_best_on_line(lines, line_index, top_speed, preferred, is_direction_only, result);
         if (!is_solved) {
             *result = previous;
             return line_index;
@@ -121,16 +121,18 @@ static int find_permitted_velocity(const Line *lines, int line_count, float top_
 }
 
 
-// `find_least_violating_velocity` handles crowds in which no velocity meets all lines. Starting
-// at `first_failed_index`, it updates `result` to the velocity whose largest line violation is
-// smallest, within the top speed.
+// `find_least_violating_velocity` handles crowds where no velocity meets all lines. Starting at
+// `first_failed_index`, it updates `result` to the velocity with the smallest largest line
+// violation, within the top speed.
 static void find_least_violating_velocity(const Line *lines, int line_count,
                                           int first_failed_index, float top_speed, V2 *result) {
-    // The array is static, which makes this function unsafe to run on several threads at
+    // The array is static. This function is therefore unsafe to run on several threads at
     // once. TODO: confirm why it is static.
     static Line bisectors[ORCA_MAX_LINES];
     float worst = 0;
     for (int line_index = first_failed_index; line_index < line_count; line_index++) {
+        // `first_failed_index` comes from `find_permitted_velocity()` and is never negative, but
+        // the clang-tidy analyzer cannot prove it. NOLINTNEXTLINE(clang-analyzer-*)
         const Line *line = &lines[line_index];
         if (get_line_violation(line, *result) <= worst)
             continue;
@@ -160,9 +162,9 @@ static void find_least_violating_velocity(const Line *lines, int line_count,
             count++;
         }
 
-        // Move as far as the bisectors permit along the normal of `line`, which points into
-        // its permitted side. Rounding errors could make this search fail; the velocity then
-        // stays as it was.
+        // Move as far as the bisectors permit along the normal of `line`. The normal points
+        // into the permitted side of `line`. Rounding errors could make this search fail; the
+        // velocity then stays as it was.
         V2 previous = *result;
         V2 normal = v2(-line->direction.y, line->direction.x);
         bool is_direction_only = true;
@@ -203,7 +205,7 @@ static void get_cutoff_correction(V2 from_center, float cutoff_radius, V2 *direc
 
 // `get_cone_leg_direction` returns the unit direction of one leg of the velocity obstacle cone.
 // The legs are the tangents from this unit to the disc of `combined_radius` around the other
-// unit. The right leg is reversed, which keeps the permitted side to the left of the line.
+// unit. The right leg is reversed. The permitted side then stays to the left of the line.
 //
 //              left leg
 //            /
@@ -245,20 +247,21 @@ static V2 get_cone_leg_direction(V2 relative_position, float combined_radius, bo
 //
 static Line make_orca_line(V2 relative_position, V2 relative_velocity, float combined_radius,
                            float effort, V2 velocity, float horizon_seconds) {
-    // Overlapping units use a horizon of one tick, which asks for full separation within it.
+    // Overlapping units use a horizon of one tick. This horizon asks for full separation within
+    // one tick.
     float r_squared = combined_radius * combined_radius;
     bool is_apart = length_squared(relative_position) > r_squared;
-    float tau = is_apart ? horizon_seconds : tick_seconds;              // cutoff time
+    float tau = is_apart ? horizon_seconds : sim_tick_seconds;        // cutoff time
     V2 w = get_velocity_from_cutoff_center(relative_position, relative_velocity, tau);
-    float r_cut = combined_radius / tau;                                // cutoff disc radius
+    float r_cut = combined_radius / tau;        // cutoff disc radius
 
     // The relative velocity is nearest to the cutoff disc edge when it lies on the origin side
     // of the disc, between the tangent points. Otherwise, it is nearest to one of the legs.
     float proj = dot(w, relative_position);
     float limit_squared = r_squared * length_squared(w);
     bool is_on_cutoff_disc = proj < 0 && proj * proj > limit_squared;
-    V2 dir;                                                             // line direction
-    V2 u;                                                               // velocity change
+    V2 dir;        // line direction
+    V2 u;          // velocity change
     if (!is_apart || is_on_cutoff_disc) {
         get_cutoff_correction(w, r_cut, &dir, &u);
     } else {
@@ -277,9 +280,10 @@ static Line make_orca_line(V2 relative_position, V2 relative_velocity, float com
 }
 
 
-// `separate_overlap` replaces a near-zero offset between two unit centers, which would give
-// no direction to avoid in, by a small offset along x. Its sign depends on which unit has the
-// lower index, which gives the two units opposite offsets and pushes them apart.
+// `separate_overlap` replaces a near-zero offset between two unit centers by a small offset
+// along x. A near-zero offset would give no direction to avoid in. The sign of the new offset
+// depends on which unit has the lower index. The two units then get opposite offsets that push
+// them apart.
 static V2 separate_overlap(V2 relative_position, int unit_index, int other_index) {
     if (length_squared(relative_position) >= OVERLAP_METERS * OVERLAP_METERS)
         return relative_position;
@@ -323,42 +327,44 @@ static float get_stop_seconds(const Unit *unit, V2 preferred, float horizon_seco
 }
 
 
-// `compute_orca_velocity` returns the velocity nearest to `preferred` that avoids collisions
-// with nearby units within the ORCA horizon, limited to the unit top speed. `avoided_units`
-// selects all units or only moving members of the unit squad.
-V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
-    // The array is static, which makes this function unsafe to run on several threads at
+// `formation_compute_orca_velocity` returns the velocity nearest to `preferred` that avoids
+// collisions with nearby units within the ORCA horizon, limited to the unit top speed.
+// `avoided_units` selects all units or only moving members of the unit squad.
+V2 formation_compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
+    // The array is static. This function is therefore unsafe to run on several threads at
     // once. TODO: confirm why it is static.
     static Line lines[ORCA_MAX_LINES];
-    const Unit *unit = &units[unit_index];
+    const Unit *unit = &sim_units[unit_index];
     float speed = len(unit->velocity);
-    float margin = get_tuning(unit->unit_type)->orca_margin_meters;
+    float margin = formation_get_tuning(unit->unit_type)->orca_margin_meters;
     float horizon = ORCA_HORIZON_SECONDS;
     int count = 0;
-    for (int other_index = 0; other_index < unit_count; other_index++) {
+    for (int other_index = 0; other_index < sim_unit_count; other_index++) {
         // Units past the line limit are ignored in index order, not by distance.
         if (count == ORCA_MAX_LINES)
             break;
-        if (other_index == unit_index || units[other_index].is_carried)
+        if (other_index == unit_index || sim_units[other_index].is_carried)
             continue;
 
         // The unit drives through units that board it (with `--squadscoordination`), and
         // through enemy infantry that it can crush (with `--crush`), instead of avoiding them.
-        if (is_squad_coordination_on && is_boarding(&units[other_index], unit_index))
+        if (switches_is_squad_coordination_on &&
+            sim_is_boarding(&sim_units[other_index], unit_index))
             continue;
-        if (is_crush_on && can_crush(unit, &units[other_index]))
+        if (switches_is_crush_on && sim_can_crush(unit, &sim_units[other_index]))
             continue;
 
         // Skip units that cannot be reached within the horizon. Squad members count only at
         // body gaps up to `MEMBER_AVOID_RANGE_METERS` plus the margin. TODO: confirm why.
-        const Unit *other = &units[other_index];
+        const Unit *other = &sim_units[other_index];
         V2 offset = sub(other->position, unit->position);
         V2 relative_position = separate_overlap(offset, unit_index, other_index);
         float r_sum = unit->unit_type->radius + other->unit_type->radius;
         float r = r_sum + margin;        // combined radius plus faction margin
         float v_other = len(other->velocity);
         bool is_same_squad = other->squad_index == unit->squad_index;
-        bool is_foot_pair = is_infantry_type(unit->unit_type) && is_infantry_type(other->unit_type);
+        bool is_foot_pair =
+            sim_is_infantry_type(unit->unit_type) && sim_is_infantry_type(other->unit_type);
 
         // Infantry members of one squad add no ORCA lines for each other. TODO: confirm why.
         if (is_same_squad && is_foot_pair)
@@ -397,11 +403,11 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
 
         // The ORCA line itself comes from the current velocities. With `--crush`, a vehicle
         // that can run this unit over adds no ORCA line for it and would not take its half.
-        bool is_crusher = is_crush_on && can_crush(other, unit);
+        bool is_crusher = switches_is_crush_on && sim_can_crush(other, unit);
         float effort = is_still || is_crusher ? FULL_EFFORT : SHARED_EFFORT;
         V2 v_rel = sub(unit->velocity, velocity);
-        lines[count] = make_orca_line(relative_position, v_rel, r, effort, unit->velocity,
-                                      horizon);
+        lines[count] =
+            make_orca_line(relative_position, v_rel, r, effort, unit->velocity, horizon);
         count++;
     }
 
@@ -409,47 +415,48 @@ V2 compute_orca_velocity(int unit_index, V2 preferred, int avoided_units) {
     V2 result;
     float top_speed = unit->top_speed;
     bool is_direction_only = false;
-    int failed_index = find_permitted_velocity(lines, count, top_speed, preferred,
-                                               is_direction_only, &result);
+    int failed_index =
+        find_permitted_velocity(lines, count, top_speed, preferred, is_direction_only, &result);
     if (failed_index < count)
         find_least_violating_velocity(lines, count, failed_index, top_speed, &result);
     return result;
 }
 
 
-// `step_aside` drives the unit along `new_velocity`, whose length is `new_speed`, and returns
-// the steering value. The speed counts only the part of the velocity along the drive direction.
+// `step_aside` drives the unit along `new_velocity` and returns the steering value. `new_speed`
+// is the length of `new_velocity`. The speed counts only the part of the velocity along the
+// drive direction.
 static float step_aside(Unit *unit, V2 new_velocity, float new_speed) {
     unit->is_orca_avoiding = true;
-    unit->orca_avoidance_seconds += tick_seconds;
-    float target_speed = new_speed * get_forward_share(unit, new_velocity, new_speed);
-    accelerate_toward_speed(unit, target_speed, SPEED_TIME_CONSTANT_SECONDS);
-    return steer_to(unit, get_heading_target(unit, new_velocity));
+    unit->orca_avoidance_seconds += sim_tick_seconds;
+    float target_speed = new_speed * sim_get_forward_share(unit, new_velocity, new_speed);
+    mover_accelerate_toward_speed(unit, target_speed, SPEED_TIME_CONSTANT_SECONDS);
+    return mover_steer_to(unit, sim_get_heading_target(unit, new_velocity));
 }
 
 
-// `step_aside_for_members` moves a stopped unit out of the way of moving members of its squad,
-// and returns the steering value. When no member comes near, or with `--orca` off, the unit
-// turns to its facing.
-// A unit that stepped aside and ended up farther than `reach` from its waypoint drives again.
-float step_aside_for_members(int unit_index) {
+// `formation_step_aside_for_members` moves a stopped unit aside for the moving members of its
+// squad and returns the steering value. When no member comes near, or with `--orca` off, the
+// unit turns to its facing.
+float formation_step_aside_for_members(int unit_index) {
     // ORCA with a zero preferred velocity gives the velocity that makes room. The unit only
     // moves when it is fast enough and the point it reaches in 1 second is in sight.
-    Unit *unit = &units[unit_index];
-    if (is_orca_on) {
-        V2 v = compute_orca_velocity(unit_index, v2(0, 0), ORCA_AVOID_MOVING_MEMBERS);
+    Unit *unit = &sim_units[unit_index];
+    if (switches_is_orca_on) {
+        V2 v = formation_compute_orca_velocity(unit_index, v2(0, 0), ORCA_AVOID_MOVING_MEMBERS);
         V2 ahead = add(unit->position, v);
         float speed = len(v);
-        if (speed > MIN_STEP_ASIDE_SPEED && is_way_clear(unit, ahead)) {
+        if (speed > MIN_STEP_ASIDE_SPEED && maps_is_way_clear(unit, ahead)) {
             unit->has_stepped_aside = true;
             return step_aside(unit, v, speed);
         }
     }
 
+    // A unit that stepped aside drives again once it is farther than `reach` from its waypoint.
     float d_squared = length_squared(sub(unit->waypoint, unit->position));
     if (unit->has_stepped_aside && d_squared > unit->reach * unit->reach) {
         unit->has_stepped_aside = false;
         unit->is_stopped = false;
     }
-    return steer_to_facing(unit);
+    return mover_steer_to_facing(unit);
 }

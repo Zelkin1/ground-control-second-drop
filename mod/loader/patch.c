@@ -11,14 +11,14 @@
 #include <string.h>
 #include <windows.h>
 
-#include "mod.h"
+#include "loader.h"
 
 // x86 `jmp rel32`: opcode, then a 4-byte offset from the end of the jump.
 #define JUMP_OPCODE 0xe9
 #define JUMP_SIZE 5
 #define NOP_OPCODE 0x90
-// Most instruction bytes that one hook may move; it also sizes the trampoline. TODO: confirm why
-// 16 was chosen.
+// `MAX_STOLEN_BYTES` is the most instruction bytes that one hook may move, and it also sets the
+// trampoline size. TODO: confirm why 16 was chosen.
 #define MAX_STOLEN_BYTES 16
 #define TRAMPOLINE_BYTES (MAX_STOLEN_BYTES + JUMP_SIZE)
 
@@ -32,10 +32,10 @@ static void write_jump(uint8_t *code, const void *target) {
 }
 
 
-// `install_hook` redirects the function at `address` to `hook` and returns a trampoline that
-// runs the original function, or NULL on failure. `stolen_length` must cover whole instructions,
-// at least the 5 bytes of the jump; `remove_hook()` frees the trampoline.
-void *install_hook(uintptr_t address, int stolen_length, const void *hook) {
+// `loader_install_hook` redirects the function at `address` to `hook` and returns a trampoline
+// that runs the original function, or NULL on failure. `stolen_length` must cover whole
+// instructions, at least the 5 bytes of the jump; `loader_remove_hook()` frees the trampoline.
+void *loader_install_hook(uintptr_t address, int stolen_length, const void *hook) {
     if (stolen_length < JUMP_SIZE || stolen_length > MAX_STOLEN_BYTES)
         return NULL;
     uint8_t *function_code = (uint8_t *)address;
@@ -43,15 +43,15 @@ void *install_hook(uintptr_t address, int stolen_length, const void *hook) {
     // The stolen bytes run unchanged at the trampoline address. A relative jump or call among
     // them would therefore reach a wrong address.
     DWORD allocation_type = MEM_COMMIT | MEM_RESERVE;
-    uint8_t *trampoline = VirtualAlloc(NULL, TRAMPOLINE_BYTES, allocation_type,
-                                       PAGE_EXECUTE_READWRITE);
+    uint8_t *trampoline =
+        VirtualAlloc(NULL, TRAMPOLINE_BYTES, allocation_type, PAGE_EXECUTE_READWRITE);
     if (!trampoline)
         return NULL;
     memcpy(trampoline, function_code, (size_t)stolen_length);
     write_jump(&trampoline[stolen_length], &function_code[stolen_length]);
 
     // The game code is read-only and executable. The NOPs fill the rest of the last stolen
-    // instruction, which would otherwise hold cut instruction bytes.
+    // instruction; otherwise, that space would hold cut instruction bytes.
     DWORD old_protection;
     if (!VirtualProtect(function_code, (SIZE_T)stolen_length, PAGE_EXECUTE_READWRITE,
                         &old_protection))
@@ -64,10 +64,10 @@ void *install_hook(uintptr_t address, int stolen_length, const void *hook) {
 }
 
 
-// `remove_hook` restores the function at `address` from the stolen bytes at the trampoline
+// `loader_remove_hook` restores the function at `address` from the stolen bytes at the trampoline
 // start, then frees the trampoline. The caller must make sure that no thread runs the hook or
 // the trampoline at that moment.
-bool remove_hook(uintptr_t address, void *trampoline, int stolen_length) {
+bool loader_remove_hook(uintptr_t address, void *trampoline, int stolen_length) {
     uint8_t *function_code = (uint8_t *)address;
     DWORD old_protection;
     if (!VirtualProtect(function_code, (SIZE_T)stolen_length, PAGE_EXECUTE_READWRITE,

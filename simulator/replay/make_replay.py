@@ -6,9 +6,9 @@ Usage: python -I simulator/replay/make_replay.py [--leave-out <names>] [--factio
 `build/sim.exe --trace <trace.json>` writes the trace. `replay_template.html` links its styles in
 `replay.css` and its script in the five files of `SCRIPT_NAMES`. This script copies each file into
 the template in place of the tag that links it, and it saves the result as `out_dir/index.html`.
-The runs go into two data files beside the page, which its script loads when it opens.
-`runs_seeds.json` holds the runs whose name has a seed suffix (" seed 99"), and `runs_base.json`
-all other runs.
+The runs go into two data files beside the page, and the page script loads them when the page
+opens. `runs_seeds.json` holds the runs with a seed suffix (" seed 99") in their name, and
+`runs_base.json` all other runs.
 
 Each group of four extra arguments adds the runs of another trace, for example one written with
 `--seed 99 ridge`. Each of its runs gets `suffix` added to its name and `note` added to its
@@ -49,7 +49,7 @@ PAGE_NAME = "index.html"
 BASE_RUNS_NAME = "runs_base.json"
 SEED_RUNS_NAME = "runs_seeds.json"
 SEED_SUFFIX_MARK = " seed "  # build_replay.sh names the runs of a chosen seed "<name> seed <n>".
-# The page title and heading of the template, which the faction title replaces.
+# The faction title replaces the page title and heading of the template.
 TEMPLATE_TITLE = "<title>Squad Traffic Replay</title>"
 TEMPLATE_HEADING = "<h1>Squad Traffic Replay</h1>"
 PAGE_TITLES = {
@@ -91,12 +91,12 @@ for group_start in range(0, len(extra_arguments), EXTRA_GROUP_SIZE):
             extra_run["mode"] = mode
         trace["runs"].append(extra_run)
 
-# Leave out the runs of `left_out_names`. A run name starts with its scenario name, which holds
-# no space.
+# Leave out the runs of `left_out_names`. A run name starts with its scenario name, and
+# scenario names hold no space.
 trace["runs"] = [run for run in trace["runs"] if run["name"].split()[0] not in left_out_names]
 
 # Write the runs into the data files, and leave the page trace without runs. One published file
-# may hold at most 16 MB, which all runs in one file could pass.
+# may hold at most 16 MB, and one file with all runs could pass this limit.
 output_dir.mkdir(parents=True, exist_ok=True)
 seed_runs = [run for run in trace["runs"] if SEED_SUFFIX_MARK in run["name"]]
 base_runs = [run for run in trace["runs"] if SEED_SUFFIX_MARK not in run["name"]]
@@ -110,7 +110,7 @@ page_settings = {"data_files": [BASE_RUNS_NAME, SEED_RUNS_NAME]}
 template = TEMPLATE_PATH.read_text(encoding="utf-8")
 style = STYLE_PATH.read_text(encoding="utf-8")
 
-# Write the trace as compact JSON, with each "</" changed into "<\/", which JavaScript reads as
+# Write the trace as compact JSON, with each "</" changed into "<\/". JavaScript reads both as
 # the same text. Otherwise, a "</script>" in the trace would end the page script early.
 trace_json = json.dumps(trace, separators=(",", ":")).replace("</", "<\\/")
 

@@ -9,10 +9,10 @@
 
 #include "workers.h"
 
-#define MAX_JOBS 128                            // entries of the job ring
-#define MAX_WAKE_COUNT 0x7fffffff               // largest count of a Windows semaphore
-#define STOP_WAIT_MILLISECONDS 2000             // limit on the wait for the threads to end,
-                                                // which keeps a stuck job from hanging the exit
+#define MAX_JOBS 128                     // entries of the job ring
+#define MAX_WAKE_COUNT 0x7fffffff        // largest count of a Windows semaphore
+// Limit on the wait for the threads to end; a stuck job would otherwise hang the exit.
+#define STOP_WAIT_MILLISECONDS 2000
 
 // A queued job, with the floating-point control words of the thread that submitted it.
 typedef struct {
@@ -38,8 +38,8 @@ static volatile LONG is_stop_requested;
 static LPTOP_LEVEL_EXCEPTION_FILTER previous_crash_filter;
 
 
-// `read_x87_control` returns the x87 control word of the current thread, which holds its
-// precision and rounding modes.
+// `read_x87_control` returns the x87 control word of the current thread. The word holds the
+// thread precision and rounding modes.
 static uint16_t read_x87_control(void) {
     uint16_t control;
     __asm__ volatile("fnstcw %0" : "=m"(control));
@@ -55,7 +55,7 @@ static void write_x87_control(uint16_t control) {
 
 // `run_job` runs a job with the floating-point modes of the thread that submitted it, then
 // restores the modes of the running thread. A new thread starts with the default precision and
-// rounding modes, which can differ from those of the submitting thread; the job results could
+// rounding modes. They can differ from those of the submitting thread; the job results could
 // then differ from those of the same job run there.
 static void run_job(const Job *job) {
     uint16_t own_x87_control = read_x87_control();
@@ -87,7 +87,7 @@ static void run_unclaimed_jobs(void) {
 
 
 // `run_worker` is the loop of each worker thread: it sleeps until a job comes, and ends when
-// `stop_workers` asks it to.
+// `workers_stop` asks it to.
 static DWORD WINAPI run_worker(LPVOID unused) {
     (void)unused;
     while (true) {
@@ -101,10 +101,10 @@ static DWORD WINAPI run_worker(LPVOID unused) {
 
 static BOOL WINAPI handle_console_event(DWORD event_type);
 
-// `stop_workers` ends the worker threads cleanly when the program exits, is closed, or
+// `workers_stop` ends the worker threads cleanly when the program exits, is closed, or
 // crashes, and when the game mod unloads its core DLL. It also removes the console and crash
 // handlers. Only the first call acts.
-void stop_workers(void) {
+void workers_stop(void) {
     if (InterlockedExchange(&is_stop_requested, 1) != 0)
         return;
     ReleaseSemaphore(job_semaphore, worker_count, NULL);
@@ -136,11 +136,11 @@ void stop_workers(void) {
 }
 
 
-// `handle_console_event` stops the workers on Ctrl+C or a console close. It returns FALSE,
-// which passes the event on to the next handler, by default the one that ends the process.
+// `handle_console_event` stops the workers on Ctrl+C or a console close. It returns FALSE to
+// pass the event on to the next handler, by default the one that ends the process.
 static BOOL WINAPI handle_console_event(DWORD event_type) {
     (void)event_type;
-    stop_workers();
+    workers_stop();
     return FALSE;
 }
 
@@ -148,15 +148,15 @@ static BOOL WINAPI handle_console_event(DWORD event_type) {
 // `handle_crash` stops the workers on an unhandled exception, then passes the exception on
 // to the filter that was installed before it.
 static LONG WINAPI handle_crash(EXCEPTION_POINTERS *exception) {
-    stop_workers();
+    workers_stop();
     if (previous_crash_filter == NULL)
         return EXCEPTION_CONTINUE_SEARCH;
     return previous_crash_filter(exception);
 }
 
 
-// `read_clock_seconds` converts the performance counter of Windows to seconds.
-double read_clock_seconds(void) {
+// `workers_read_clock_seconds` converts the performance counter of Windows to seconds.
+double workers_read_clock_seconds(void) {
     LARGE_INTEGER frequency;
     LARGE_INTEGER count;
     QueryPerformanceFrequency(&frequency);
@@ -165,8 +165,8 @@ double read_clock_seconds(void) {
 }
 
 
-// `get_processor_count` returns the number of logical processors that Windows reports.
-int get_processor_count(void) {
+// `workers_get_processor_count` returns the number of logical processors that Windows reports.
+int workers_get_processor_count(void) {
     SYSTEM_INFO system_info;
     GetSystemInfo(&system_info);
     return (int)system_info.dwNumberOfProcessors;
@@ -176,10 +176,10 @@ int get_processor_count(void) {
 // `start_workers` starts one thread per logical processor but one, since the thread that waits
 // for the jobs runs jobs too, and installs the handlers that stop the threads.
 static void start_workers(void) {
-    worker_count = get_processor_count() - 1;
+    worker_count = workers_get_processor_count() - 1;
 
     // `worker_threads` holds `MAXIMUM_WAIT_OBJECTS` threads, the most that one call to
-    // `WaitForMultipleObjects` in `stop_workers` waits for. Without the cap, a machine with
+    // `WaitForMultipleObjects` in `workers_stop` waits for. Without the cap, a machine with
     // more than 65 logical processors would write past the end of the array.
     if (worker_count > MAXIMUM_WAIT_OBJECTS)
         worker_count = MAXIMUM_WAIT_OBJECTS;
@@ -194,14 +194,14 @@ static void start_workers(void) {
 
     // Exit, console events, and crashes stop the threads. Only `TerminateProcess` escapes
     // every handler; Windows then ends the threads itself.
-    atexit(stop_workers);
+    atexit(workers_stop);
     SetConsoleCtrlHandler(handle_console_event, TRUE);
     previous_crash_filter = SetUnhandledExceptionFilter(handle_crash);
 }
 
 
-// `submit_job` stores the job in the next ring entry and wakes one sleeping thread for it.
-void submit_job(WorkerJob *function, void *argument) {
+// `workers_submit_job` stores the job in the next ring entry and wakes one sleeping thread for it.
+void workers_submit_job(WorkerJob *function, void *argument) {
     if (!are_workers_started)
         start_workers();
 
@@ -219,9 +219,9 @@ void submit_job(WorkerJob *function, void *argument) {
 }
 
 
-// `wait_for_jobs` runs the unclaimed jobs on the calling thread, then yields its core until
-// the jobs that other threads claimed are done.
-void wait_for_jobs(void) {
+// `workers_wait_for_jobs` runs the unclaimed jobs on the calling thread, then yields its core
+// until the jobs that other threads claimed are done.
+void workers_wait_for_jobs(void) {
     run_unclaimed_jobs();
     while (finished_count < submitted_count)
         SwitchToThread();

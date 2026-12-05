@@ -2,7 +2,7 @@
 // around each selected artillery squad shows where its first armed member can hit, centered on
 // the mean member position. In each direction, the distance from the center to the line is the
 // shell reach over the ground there. Squads without artillery get no line. The
-// cursor hook in mod/gameplay/dropship/dropship_call.c calls `draw_force_fire_rings` while the
+// cursor hook in mod/gameplay/dropship/dropship_call.c calls `force_fire_draw_rings` while the
 // cursor is over the game view in the normal interface mode.
 //
 // Addresses are code and data addresses in gc.exe, and the other numbers below are byte offsets
@@ -12,48 +12,43 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "mod.h"
-#include "game_entity.h"
-#include "sim.h"
+#include "interface.h"
+#include "gc_application.h"
+#include "gc_markers.h"
+#include "gc_input.h"
+#include "gc_interface.h"
+#include "gc_path_search.h"
+#include "gc_sessions.h"
+#include "vector.h"
 
-// Data that the game's normal mode handler tests before it shows the force-fire cursor (shape
-// 10): one key state byte per key code, the 16-bit code of the bound force-fire key, and an int
-// that must be 0 (TODO: confirm its meaning).
-#define KEY_STATES_ADDRESS 0x69bebc
-#define FORCE_FIRE_KEY_ADDRESS 0x6a7f8e
-#define FORCE_FIRE_BLOCK_ADDRESS 0x69bfe0
-// The game interface holds a linked list of client squads. Each node points to a client squad,
-// which holds the 16-bit squad id, a selected flag byte, and a pointer to a vector of its 16-bit
-// member entity ids. The game's out-of-range cursor test (0x4af9d0) walks the ids the same way,
-// from `VECTOR_BEGIN` to `VECTOR_END`.
-#define INTERFACE_SQUAD_LIST 0x1a4
-#define NODE_OBJECT 0
-#define NODE_NEXT 4
-#define CLIENT_SQUAD_IS_SELECTED 0x34
-#define CLIENT_SQUAD_ENTITY_IDS 0x2c
+// The game's normal mode handler tests this data before it shows the force-fire cursor (shape
+// 10): the key states at `KEY_STATES_ADDRESS`, one byte per key code, the 16-bit code of the
+// bound force-fire key at `FORCE_FIRE_KEY_ADDRESS`, and the int at `KEY_BLOCK_ADDRESS`. The int
+// must be 0 (TODO: confirm its meaning).
+
+// The game interface holds a linked list of client squads. Each node points to a client squad. A
+// client squad holds the 16-bit squad id, a selected flag byte, and a pointer to a vector of its
+// 16-bit member entity ids. The game's out-of-range cursor test (0x4af9d0) walks the ids the same
+// way, from `VECTOR_BEGIN` to `VECTOR_END`.
+
 // Client entity table: an array of `CLIENT_ENTITY_COUNT` entity pointers, indexed by entity id,
 // with NULL for empty entries. Each client entity points to its weapon data and holds its shown
-// position, which `CL_Entity::Interpolate` (0x4bbe10) updates.
-#define CLIENT_ENTITY_TABLE_ADDRESS 0x6e6320
-#define CLIENT_ENTITY_COUNT 600
-#define CLIENT_ENTITY_TYPE 4
+// position. `CL_Entity::Interpolate` (0x4bbe10) updates that position.
 #define CLIENT_ENTITY_WEAPON_DATA 8
-#define CLIENT_ENTITY_SHOWN_POSITION 0x44           // x, height, y floats
 // Weapon data is the weapon record from WEAPONS.TXT: the float `Range` in meters, and a pointer
-// to the mover data, whose kind is `BALLISTIC_MOVER_KIND` for `Ballistic` weapons (artillery).
+// to the mover data. The mover kind is `BALLISTIC_MOVER_KIND` for `Ballistic` weapons (artillery).
 #define WEAPON_DATA_RANGE 0x20
 #define WEAPON_DATA_MOVER 0x98
 #define MOVER_DATA_KIND 4
 #define BALLISTIC_MOVER_KIND 4
 // Entity type fields that `get_launch_height` reads: the height offsets of the child object
-// and of the barrel, a barrel flag byte, and a pointer to the fire offsets, whose first entry
-// holds x, height, y floats.
+// and of the barrel, a barrel flag byte, and a pointer to the fire offsets. The first fire offset
+// entry holds x, height, y floats.
 #define TYPE_CHILD_OFFSET_HEIGHT 0x44
 #define TYPE_BARREL_OFFSET_HEIGHT 0x50
 #define TYPE_HAS_BARREL 0x58
 #define TYPE_FIRE_OFFSETS 0x5c
 #define FIRE_OFFSET_HEIGHT 4
-#define GROUND_HEIGHT_ADDRESS 0x4e5e60      // game function: ground height at a map point
 // Number of shell reach estimates in `find_arc_reach_meters`. TODO: confirm why 6 are enough.
 #define REACH_ITERATIONS 6
 #define FORCE_FIRE_RING_TEXTURE "gfx/ingameinterface/colorsandmarkers/sp_dotted_marker_enemy.tga"
@@ -69,32 +64,33 @@ typedef float (*GroundHeightFunction)(float x, float y);
 // Markers of one radius and kind, built when first needed and reused in later frames.
 typedef struct {
     float radius_meters;
-    bool is_outline;                      // outlines for artillery, else rings
-    void *rings[MAX_RINGS_PER_RADIUS];    // from `build_ground_ring()` or `build_ground_outline()`
-    int built_count;                      // markers built so far
-    int used_count;                       // markers drawn in the current frame
+    bool is_outline;                          // outlines for artillery, else rings
+    void *rings[MAX_RINGS_PER_RADIUS];        // from `gc_build_ground_ring()` or
+                                              // `gc_build_ground_outline()`
+    int built_count;                          // markers built so far
+    int used_count;                           // markers drawn in the current frame
 } RingSet;
 
 // Fire reach of a selected squad, from `measure_squad_reach`.
 typedef struct {
-    V2 center;                            // mean member position on the map
-    float range_meters;                   // weapon `Range` of the first armed member
-    bool is_ballistic;                    // true for artillery
-    float launch_height;                  // height at which its shells start
+    V2 center;                  // mean member position on the map
+    float range_meters;         // weapon `Range` of the first armed member
+    bool is_ballistic;          // true for artillery
+    float launch_height;        // height where its shells start
 } SquadReach;
 
 static RingSet ring_sets[MAX_RING_RADII];
 static int ring_set_count;
 // Ring texture, cleared at each start of a show and loaded again.
 static void *ring_texture;
-// True if the rings were shown at the last call of `draw_force_fire_rings`.
+// True if the rings were shown at the last call of `force_fire_draw_rings`.
 static bool was_showing;
 
 
 // `is_force_fire_key_down` tells whether the force-fire key is held, with the same test as the
 // game's normal mode handler.
 static bool is_force_fire_key_down(void) {
-    if (*(const int *)FORCE_FIRE_BLOCK_ADDRESS != 0)
+    if (*(const int *)KEY_BLOCK_ADDRESS != 0)
         return false;
     uint16_t key_code = *(const uint16_t *)FORCE_FIRE_KEY_ADDRESS;
     const uint8_t *key_states = (const uint8_t *)KEY_STATES_ADDRESS;
@@ -112,18 +108,18 @@ static const void *find_client_entity(uint16_t entity_id) {
 }
 
 
-// `get_launch_height` returns the height at which the shells of `entity` start: its shown height
-// plus the offsets that the aimer arc solver (0x4fb770) adds for the first muzzle.
+// `get_launch_height` returns the shell launch height of `entity`: its shown height plus the
+// offsets that the aimer arc solver (0x4fb770) adds for the first muzzle.
 static float get_launch_height(const void *entity) {
-    const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
-    const void *type = read_pointer(entity, CLIENT_ENTITY_TYPE);
-    float height = position[1] + read_float(type, TYPE_CHILD_OFFSET_HEIGHT);
-    if (!read_byte(type, TYPE_HAS_BARREL))
+    const float *position = gc_get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
+    const void *type = gc_read_pointer(entity, CLIENT_ENTITY_TYPE);
+    float height = position[1] + gc_read_float(type, TYPE_CHILD_OFFSET_HEIGHT);
+    if (!gc_read_byte(type, TYPE_HAS_BARREL))
         return height;
-    height += read_float(type, TYPE_BARREL_OFFSET_HEIGHT);
-    const void *fire_offsets = read_pointer(type, TYPE_FIRE_OFFSETS);
+    height += gc_read_float(type, TYPE_BARREL_OFFSET_HEIGHT);
+    const void *fire_offsets = gc_read_pointer(type, TYPE_FIRE_OFFSETS);
     if (fire_offsets)
-        height += read_float(fire_offsets, FIRE_OFFSET_HEIGHT);
+        height += gc_read_float(fire_offsets, FIRE_OFFSET_HEIGHT);
     return height;
 }
 
@@ -133,9 +129,9 @@ static float get_launch_height(const void *entity) {
 // members, without an armed member, or with a weapon range of 0.
 static bool measure_squad_reach(const void *client_squad, SquadReach *reach) {
     // Sum the member positions, and find the first member with a weapon.
-    const void *ids = read_pointer(client_squad, CLIENT_SQUAD_ENTITY_IDS);
-    const uint16_t *id = read_pointer(ids, VECTOR_BEGIN);
-    const uint16_t *end = read_pointer(ids, VECTOR_END);
+    const void *ids = gc_read_pointer(client_squad, CLIENT_SQUAD_ENTITY_IDS);
+    const uint16_t *id = gc_read_pointer(ids, VECTOR_BEGIN);
+    const uint16_t *end = gc_read_pointer(ids, VECTOR_END);
     V2 sum = v2(0, 0);        // sum of the member positions
     int entity_count = 0;
     const void *armed_entity = NULL;
@@ -143,21 +139,21 @@ static bool measure_squad_reach(const void *client_squad, SquadReach *reach) {
         const void *entity = find_client_entity(*id);
         if (!entity)
             continue;
-        const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
+        const float *position = gc_get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
         sum = add(sum, v2(position[0], position[2]));
         entity_count++;
-        if (!armed_entity && read_pointer(entity, CLIENT_ENTITY_WEAPON_DATA))
+        if (!armed_entity && gc_read_pointer(entity, CLIENT_ENTITY_WEAPON_DATA))
             armed_entity = entity;
     }
     if (entity_count == 0 || !armed_entity)
         return false;
 
     // The reach comes from that member's weapon. TODO: confirm why only its weapon counts.
-    const void *weapon_data = read_pointer(armed_entity, CLIENT_ENTITY_WEAPON_DATA);
-    const void *mover_data = read_pointer(weapon_data, WEAPON_DATA_MOVER);
+    const void *weapon_data = gc_read_pointer(armed_entity, CLIENT_ENTITY_WEAPON_DATA);
+    const void *mover_data = gc_read_pointer(weapon_data, WEAPON_DATA_MOVER);
     reach->center = mul(sum, 1.0f / (float)entity_count);
-    reach->range_meters = read_float(weapon_data, WEAPON_DATA_RANGE);
-    reach->is_ballistic = read_int(mover_data, MOVER_DATA_KIND) == BALLISTIC_MOVER_KIND;
+    reach->range_meters = gc_read_float(weapon_data, WEAPON_DATA_RANGE);
+    reach->is_ballistic = gc_read_int(mover_data, MOVER_DATA_KIND) == BALLISTIC_MOVER_KIND;
     reach->launch_height = get_launch_height(armed_entity);
     return reach->range_meters > 0;
 }
@@ -189,13 +185,13 @@ static float find_arc_reach_meters(const SquadReach *reach, V2 direction) {
 // `shape_arc_outline` spreads the points of `outline` evenly around the squad center in `reach`,
 // each at the shell reach in its direction.
 static void shape_arc_outline(void *outline, const SquadReach *reach) {
-    int point_count = get_ground_outline_point_count(outline);
+    int point_count = gc_get_ground_outline_point_count(outline);
     for (int point_index = 0; point_index < point_count; point_index++) {
         float angle = 2 * PI * (float)point_index / (float)point_count;
         V2 direction = v2(sinf(angle), cosf(angle));
         float reach_meters = find_arc_reach_meters(reach, direction);
-        set_ground_outline_point(outline, point_index, direction.x * reach_meters,
-                                 direction.y * reach_meters);
+        gc_set_ground_outline_point(outline, point_index, direction.x * reach_meters,
+                                    direction.y * reach_meters);
     }
 }
 
@@ -225,8 +221,8 @@ static void *take_ring(float radius_meters, bool is_outline) {
     if (set->used_count == MAX_RINGS_PER_RADIUS)
         return NULL;
     if (set->used_count == set->built_count) {
-        void *ring = is_outline ? build_ground_outline(radius_meters)
-                                : build_ground_ring(radius_meters);
+        void *ring = is_outline ? gc_build_ground_outline(radius_meters)
+                                : gc_build_ground_ring(radius_meters);
         set->rings[set->built_count] = ring;
         set->built_count++;
     }
@@ -236,7 +232,7 @@ static void *take_ring(float radius_meters, bool is_outline) {
 }
 
 
-void draw_force_fire_rings(const void *game_interface) {
+void force_fire_draw_rings(const void *game_interface) {
     // All markers are free again for the new frame.
     for (int set_index = 0; set_index < ring_set_count; set_index++)
         ring_sets[set_index].used_count = 0;
@@ -251,16 +247,16 @@ void draw_force_fire_rings(const void *game_interface) {
     if (!is_showing)
         return;
     if (!ring_texture)
-        ring_texture = load_game_texture(FORCE_FIRE_RING_TEXTURE);
+        ring_texture = gc_load_game_texture(FORCE_FIRE_RING_TEXTURE);
     if (!ring_texture)
         return;
 
     // The client squads give the selection, the members, and their weapon data.
-    const void *node = read_pointer(game_interface, INTERFACE_SQUAD_LIST);
+    const void *node = gc_read_pointer(game_interface, INTERFACE_SQUAD_LIST);
     while (node) {
-        const void *client_squad = read_pointer(node, NODE_OBJECT);
-        node = read_pointer(node, NODE_NEXT);
-        if (!read_byte(client_squad, CLIENT_SQUAD_IS_SELECTED))
+        const void *client_squad = gc_read_pointer(node, NODE_OBJECT);
+        node = gc_read_pointer(node, NODE_NEXT);
+        if (!gc_read_byte(client_squad, CLIENT_SQUAD_IS_SELECTED))
             continue;
         SquadReach reach;
         if (!measure_squad_reach(client_squad, &reach))
@@ -271,6 +267,6 @@ void draw_force_fire_rings(const void *game_interface) {
         if (!ring)
             continue;
         shape_arc_outline(ring, &reach);
-        draw_ground_ring(ring, reach.center.x, reach.center.y, ring_texture);
+        gc_draw_ground_ring(ring, reach.center.x, reach.center.y, ring_texture);
     }
 }

@@ -27,8 +27,8 @@ const MIN_CELL_PIXELS_FOR_MINOR_LINES = 4; // With smaller cells, only the major
 const PIXEL_CENTER_OFFSET = 0.5; // A 1-pixel line through pixel centers stays sharp.
 const DIGIT_ZERO_CODE = 48; // The trace stores each cell value as a digit. This is the code of 0.
 const SLOPE_CELL = 1; // This cell value marks a gentle slope.
-const HILL_CELL = 2; // This cell value marks hills, which tanks cannot enter but infantry can.
-const CLIFF_CELL = 3; // This cell value marks cliffs, which no unit can enter.
+const HILL_CELL = 2; // This cell value marks hills. Infantry can enter them, but tanks cannot.
+const CLIFF_CELL = 3; // This cell value marks cliffs. No unit can enter them.
 const CELL_OVERLAP_PIXELS = 1; // Cells are drawn this much larger, so that no seams show.
 const ROUTE_ALPHA = 0.7;
 const ROUTE_LINE_WIDTH_PIXELS = 1.5;
@@ -267,7 +267,8 @@ function sizeCanvas(canvas, width, height) {
 
 // ------------------------------------------------------------------------------------------------
 // `buildStaticLayer` sizes the map and sets `view`. Then it draws everything that does not move
-// into the off-screen canvas `staticLayer`, which `draw` copies under the units in every frame.
+// into the off-screen canvas `staticLayer`. `draw` copies this canvas under the units in every
+// frame.
 // The ids that start with "l-" are the layer checkboxes of the page.
 // ------------------------------------------------------------------------------------------------
 function buildStaticLayer() {
@@ -406,11 +407,11 @@ function drawRoutes(context) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// `drawLanes` draws the lane of each member (the path of its slot beside the route, which the
-// member drives along). Only formation-following runs have lanes.
+// `drawLanes` draws the lane of each member. The member drives along this lane, the path of its
+// slot beside the route. Only formation-following runs have lanes.
 // Inputs: `report_squad` in simulator/src/metrics.c writes a lane point every 4 m along the route.
 //   Where the lanes do not fit side by side, the squad drives in column formation, and the trace
-//   has null in place of the point, which leaves a gap in the line.
+//   has null in place of the point. Each null leaves a gap in the line.
 // ------------------------------------------------------------------------------------------------
 function drawLanes(context) {
   run.squads.forEach((squad, squadIndex) => {

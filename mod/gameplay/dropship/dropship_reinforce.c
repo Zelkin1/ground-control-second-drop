@@ -15,31 +15,27 @@
 #include <string.h>
 
 #include "mod.h"
-#include "game_entity.h"
-#include "sim.h"
+#include "pathfinding.h"
 #include "dropship.h"
 
-// Offsets in a server squad. `SQUAD_FILLED_COUNT` is the member count of the full squad.
-// `SQUAD_STATE` holds the current squad activity; members come back in the idle, moving,
-// attacking, guard, and route search states, and not in the others.
+// Offsets in a server squad. `SQUAD_FILLED_COUNT` is the member count of the full squad. The
+// squad state (`SQUAD_STATE` in gc_squads.h) holds the current squad activity; members come back
+// in the idle, moving, attacking, guard, and route search states, and not in the others.
 #define SQUAD_NAME 4
-#define SQUAD_STATE 0x30
 #define SQUAD_STATE_IDLE 0
 #define SQUAD_STATE_MOVING 1
 #define SQUAD_STATE_ATTACKING 3
-#define SQUAD_STATE_GUARDING 12               // squad that guards a called dropship and stands
-                                              // by it (docs/game/squads.md, "Guard order")
+// A squad in `SQUAD_STATE_GUARDING` guards a called dropship and stands by it
+// (docs/game/squads.md, "Guard order").
+#define SQUAD_STATE_GUARDING 12
 #define SQUAD_STATE_SEARCHING 13
 #define SQUAD_FILLED_COUNT 0xac
-// Current squad destination and facing, and the pending order fields that `Squad::OrderMove`
-// (0x50ab30) fills. `SQUAD_PENDING_ORDER` holds the pending order type: 0 for none, 1 for a move.
+// Current squad destination, and the pending order fields that `Squad::OrderMove` (0x50ab30)
+// fills; the current facing and the order destination are in gc_squads.h. `SQUAD_PENDING_ORDER`
+// holds the pending order type: 0 for none, 1 for a move.
 #define SQUAD_DESTINATION_X 0x1c
 #define SQUAD_DESTINATION_Y 0x24
-#define SQUAD_FACING_X 0x94
-#define SQUAD_FACING_Y 0x98
 #define SQUAD_PENDING_ORDER 0x1f0
-#define SQUAD_ORDER_DESTINATION_X 0x1f4
-#define SQUAD_ORDER_DESTINATION_Y 0x1f8
 #define SQUAD_ORDER_FACING_X 0x1fc
 #define SQUAD_ORDER_FACING_Y 0x200
 #define SQUAD_ORDER_IS_QUIET 0x250
@@ -65,24 +61,16 @@
 #define AIRCRAFT_MEMBER_INTERVAL_SECONDS 15.0
 #define TIMER_RESET_SECONDS 1.0
 
-// Game functions that add an entity to a squad, send an entity to the clients, and send the
-// member ids of a squad to its client. `SQUAD_ID` is the 16-bit squad id in a server squad.
-#define ADD_MEMBER_ADDRESS 0x504af0
-#define SEND_ENTITY_ADDRESS 0x4f5690
+// The game functions that this file calls or hooks are in gc_squads.h, gc_sessions.h, and
+// gc_interface.h. `NO_OWNER` is the owner value of a returning member when it is created, and
+// `SQUAD_ID` is the offset of the 16-bit squad id in a server squad.
 #define NO_OWNER 0
-#define SEND_MEMBER_IDS_ADDRESS 0x507c60
 #define SQUAD_ID 0xa8
 
-// Client handler of a squad member list, and offsets in the client squad. The charges block
-// holds the special weapon charges (+0xc to +0x17) and the special equipment charges (+0x18
-// to +0x27).
-#define SET_CONTROLLED_ENTITIES_ADDRESS 0x4c66b0
-#define SET_CONTROLLED_ENTITIES_STOLEN_BYTES 6
-#define CLIENT_SQUAD_ID 2
+// Offsets in the client squad. The charges block holds the special weapon charges (+0xc to
+// +0x17) and the special equipment charges (+0x18 to +0x27).
 #define CLIENT_SQUAD_CHARGES 0xc
 #define CLIENT_SQUAD_CHARGES_SIZE 0x1c
-// Game function that selects or deselects a client squad.
-#define SET_SELECTED_ADDRESS 0x4c6870
 // Member lists sent at the same time beyond this count are handled by the game alone.
 #define MAX_PENDING_MEMBER_LISTS 32
 
@@ -102,17 +90,17 @@ typedef void(THISCALL *SetSelectedFunction)(void *client_squad, int is_selected)
 
 // Wait of one squad slot for its next returning member. Clock values are game clock times.
 typedef struct {
-    const void *squad;      // squad that the wait belongs to; a new squad in the slot restarts it
-    double start_clock;     // start of the wait, moved later while the squad takes damage or fires
-    double seen_clock;      // last update of the wait
-    double combat_clock;    // last time the squad lost hit points or a member fired
-    int hit_point_sum;      // squad hit points at the last update
-    double fire_time_sum;   // sum of the member next fire times at the last update
+    const void *squad;           // squad for this wait; a new squad in the slot restarts it
+    double start_clock;          // wait start, moved later while the squad takes damage or fires
+    double seen_clock;           // last update of the wait
+    double combat_clock;         // last time the squad lost hit points or a member fired
+    int hit_point_sum;           // squad hit points at the last update
+    double fire_time_sum;        // sum of the member next fire times at the last update
 } MemberWait;
 
 // One wait per server squad slot, at the same index.
 static MemberWait member_waits[SQUAD_SLOT_COUNT];
-// Ids of squads whose next member list on the client comes from a returning member.
+// Ids of squads that get their next member list on the client from a returning member.
 static uint16_t pending_member_lists[MAX_PENDING_MEMBER_LISTS];
 static int pending_member_list_count;
 static SetControlledEntitiesFunction original_set_controlled_entities;
@@ -120,20 +108,20 @@ static SetControlledEntitiesFunction original_set_controlled_entities;
 
 // `get_entity_ground_point` returns the map point of a server entity.
 static V2 get_entity_ground_point(const void *entity) {
-    return v2(read_float(entity, ENTITY_X), read_float(entity, ENTITY_Y));
+    return v2(gc_read_float(entity, ENTITY_X), gc_read_float(entity, ENTITY_Y));
 }
 
 
 // `find_member_in_range` returns the first member of `squad` within the dropship range of
 // `center`, or null if there is none. The heal and the range ring use the same range, and an
-// aircraft member counts from farther away (`get_unit_range_meters` in dropship.h).
+// aircraft member counts from farther away (`dropship_get_unit_range_meters` in dropship.h).
 static const void *find_member_in_range(const void *squad, V2 center) {
     int member_count;
-    void *const *members = get_members(squad, &member_count);
+    void *const *members = gc_get_members(squad, &member_count);
     for (int member_index = 0; member_index < member_count; member_index++) {
         const void *member = members[member_index];
         V2 offset = sub(get_entity_ground_point(member), center);
-        float range_meters = get_unit_range_meters(member, DROPSHIP_RANGE_METERS);
+        float range_meters = dropship_get_unit_range_meters(member, DROPSHIP_RANGE_METERS);
         if (length_squared(offset) <= range_meters * range_meters)
             return member;
     }
@@ -144,18 +132,18 @@ static const void *find_member_in_range(const void *squad, V2 center) {
 // `overlaps_member` tells whether a disc of `radius` at `point` would come closer than the
 // spawn gap to any squad member on the ground. Aircraft and carried members take no ground room.
 static bool overlaps_member(void *session, V2 point, float radius) {
-    void *const *squads = get_session_squads(session);
+    void *const *squads = dropship_get_session_squads(session);
     for (int slot_index = 0; slot_index < SQUAD_SLOT_COUNT; slot_index++) {
         if (!squads[slot_index])
             continue;
         int member_count;
-        void *const *members = get_members(squads[slot_index], &member_count);
+        void *const *members = gc_get_members(squads[slot_index], &member_count);
         for (int member_index = 0; member_index < member_count; member_index++) {
             const void *member = members[member_index];
-            const void *type = read_pointer(member, ENTITY_TYPE);
-            if (is_aircraft_type(type) || read_pointer(member, ENTITY_CARRIER))
+            const void *type = gc_read_pointer(member, ENTITY_TYPE);
+            if (dropship_is_aircraft_type(type) || gc_read_pointer(member, ENTITY_CARRIER))
                 continue;
-            float reach = radius + read_float(type, TYPE_RADIUS) + SPAWN_GAP_METERS;
+            float reach = radius + gc_read_float(type, TYPE_RADIUS) + SPAWN_GAP_METERS;
             V2 offset = sub(get_entity_ground_point(member), point);
             if (length_squared(offset) < reach * reach)
                 return true;
@@ -178,8 +166,9 @@ static bool find_free_point(void *session, V2 center, float toward_angle, float 
                             int terrain_class, V2 *point, float *angle) {
     float spacing = 2 * radius + SPAWN_GAP_METERS;
     float first_ring_radius = CALLED_DROPSHIP_OBSTACLE_METERS + SHIP_GAP_METERS + radius;
-    for (float ring_radius = first_ring_radius; ring_radius <= SPAWN_SEARCH_METERS;
-         ring_radius += spacing) {
+    int last_ring_index = (int)floorf((SPAWN_SEARCH_METERS - first_ring_radius) / spacing);
+    for (int ring_index = 0; ring_index <= last_ring_index; ring_index++) {
+        float ring_radius = first_ring_radius + (float)ring_index * spacing;
         // Neighbor tries on a ring lie one spacing apart along the arc, up to half a turn on
         // each side.
         float angle_step = spacing / ring_radius;
@@ -190,7 +179,7 @@ static bool find_free_point(void *session, V2 center, float toward_angle, float 
             float try_angle = toward_angle + side * (float)step_count * angle_step;
             V2 try_direction = v2(sinf(try_angle), cosf(try_angle));
             V2 candidate = add(center, mul(try_direction, ring_radius));
-            if (!is_circle_clear(candidate, radius + SPAWN_GAP_METERS, terrain_class))
+            if (!maps_is_circle_clear(candidate, radius + SPAWN_GAP_METERS, terrain_class))
                 continue;
             if (overlaps_member(session, candidate, radius))
                 continue;
@@ -209,30 +198,30 @@ static void add_member_at(void *session, void *squad, const void *type, const vo
                           V2 point, float direction) {
     float height = ((GroundHeightFunction)GROUND_HEIGHT_ADDRESS)(point.x, point.y);
     float position[3] = {point.x, height, point.y};
-    const uint8_t *team = get_squad_team(squad);
-    const void *name = get_field_address(squad, SQUAD_NAME);
+    const uint8_t *team = gc_get_squad_team(squad);
+    const void *name = gc_get_field_address(squad, SQUAD_NAME);
 
     // The entity is created unsent and sent only after it joins the squad, as the game squad
     // fill makes its members.
     CreateEntityFunction create_entity = (CreateEntityFunction)CREATE_ENTITY_ADDRESS;
-    void *entity = create_entity(session, NO_OWNER, NO_SQUAD_ID, type, position, team,
-                                 weapon_data, direction, name, false);
+    void *entity = create_entity(session, NO_OWNER, NO_SQUAD_ID, type, position, team, weapon_data,
+                                 direction, name, false);
     ((AddMemberFunction)ADD_MEMBER_ADDRESS)(squad, entity);
     ((SendEntityFunction)SEND_ENTITY_ADDRESS)(session, entity);
 }
 
 
-// `repeat_squad_order` gives `squad` its current move order again, also while it drives, which
-// lays out every member in the formation. A squad that attacks or guards gets none. `note_squad_refilled`
-// makes the formation bridge take this order as a new one, not as a repeat of the order the
-// squad already follows.
+// `repeat_squad_order` gives `squad` its current move order again, also while it drives, to lay
+// out every member in the formation. A squad that attacks or guards gets none.
+// `bridge_note_squad_refilled` makes the formation bridge take this order as a new one, not as a
+// repeat of the order the squad already follows.
 static void repeat_squad_order(void *squad) {
     // A pending order, for example one the player gave in this frame, also lays out every
     // member, and writing over it would replace it.
-    if (read_int(squad, SQUAD_PENDING_ORDER) != NO_PENDING_ORDER)
+    if (gc_read_int(squad, SQUAD_PENDING_ORDER) != NO_PENDING_ORDER)
         return;
     // A move order would end the attack. TODO: confirm that the new member joins the attack.
-    int squad_state = read_int(squad, SQUAD_STATE);
+    int squad_state = gc_read_int(squad, SQUAD_STATE);
     if (squad_state == SQUAD_STATE_ATTACKING)
         return;
     // The guard update queues no order while the squad stands by the ship. After a repeated
@@ -240,34 +229,34 @@ static void repeat_squad_order(void *squad) {
     if (squad_state == SQUAD_STATE_GUARDING)
         return;
 
-    // The order is written as `Squad::OrderMove` (0x50ab30) writes it, which only stores these
-    // fields. Calling the function would make the backward move hook on it (reverse_order.c)
+    // The order is written as `Squad::OrderMove` (0x50ab30) writes it; that function only stores
+    // these fields. Calling the function would make the backward move hook on it (reverse_order.c)
     // read the reverse key now.
     // Every kind of move sets the current destination, and `Squad::Stop` sets it to the member
     // centroid. The order fields could still hold an older order after queued or direct moves.
     // A quiet order keeps the order queue.
-    write_float(squad, SQUAD_ORDER_DESTINATION_X, read_float(squad, SQUAD_DESTINATION_X));
-    write_float(squad, SQUAD_ORDER_DESTINATION_Y, read_float(squad, SQUAD_DESTINATION_Y));
-    write_float(squad, SQUAD_ORDER_FACING_X, read_float(squad, SQUAD_FACING_X));
-    write_float(squad, SQUAD_ORDER_FACING_Y, read_float(squad, SQUAD_FACING_Y));
-    write_byte(squad, SQUAD_ORDER_IS_QUIET, 1);
-    write_int(squad, SQUAD_PENDING_ORDER, PENDING_MOVE_ORDER);
-    note_squad_refilled(squad);
+    gc_write_float(squad, SQUAD_ORDER_DESTINATION_X, gc_read_float(squad, SQUAD_DESTINATION_X));
+    gc_write_float(squad, SQUAD_ORDER_DESTINATION_Y, gc_read_float(squad, SQUAD_DESTINATION_Y));
+    gc_write_float(squad, SQUAD_ORDER_FACING_X, gc_read_float(squad, SQUAD_FACING_X));
+    gc_write_float(squad, SQUAD_ORDER_FACING_Y, gc_read_float(squad, SQUAD_FACING_Y));
+    gc_write_byte(squad, SQUAD_ORDER_IS_QUIET, 1);
+    gc_write_int(squad, SQUAD_PENDING_ORDER, PENDING_MOVE_ORDER);
+    bridge_note_squad_refilled(squad);
 }
 
 
 // `bring_back_member` adds a copy of `member` to `squad` at a free point next to the ship
 // around `center`, facing away from the ship. Returns false if no free point is found.
 static bool bring_back_member(void *session, void *squad, const void *member, V2 center) {
-    const void *type = read_pointer(member, ENTITY_TYPE);
-    const void *weapon = read_pointer(member, ENTITY_WEAPON);
+    const void *type = gc_read_pointer(member, ENTITY_TYPE);
+    const void *weapon = gc_read_pointer(member, ENTITY_WEAPON);
     const void *weapon_data = NULL;
     if (weapon)
-        weapon_data = read_pointer(weapon, WEAPON_DATA_RECORD);
+        weapon_data = gc_read_pointer(weapon, WEAPON_DATA_RECORD);
 
     // Search first on the side of the ship where `member` stands.
-    float radius = read_float(type, TYPE_RADIUS);
-    int terrain_class = read_byte(type, TYPE_TERRAIN_CLASS);
+    float radius = gc_read_float(type, TYPE_RADIUS);
+    int terrain_class = gc_read_byte(type, TYPE_TERRAIN_CLASS);
     V2 to_member = sub(get_entity_ground_point(member), center);
     float toward_angle = atan2f(to_member.x, to_member.y);
     V2 point;
@@ -277,19 +266,19 @@ static bool bring_back_member(void *session, void *squad, const void *member, V2
 
     // The filled count is restored after the member joins. Adding a member raises it; the lost
     // count would otherwise not drop, and the squad would get new members without end.
-    uint8_t filled_count = read_byte(squad, SQUAD_FILLED_COUNT);
+    uint8_t filled_count = gc_read_byte(squad, SQUAD_FILLED_COUNT);
     add_member_at(session, squad, type, weapon_data, point, angle);
-    write_byte(squad, SQUAD_FILLED_COUNT, filled_count);
+    gc_write_byte(squad, SQUAD_FILLED_COUNT, filled_count);
 
     // Note the squad before its member list goes out; the client hook then keeps the squad
     // charges and selection. A full list leaves the game handling unchanged.
     if (pending_member_list_count < MAX_PENDING_MEMBER_LISTS) {
-        pending_member_lists[pending_member_list_count] = read_u16(squad, SQUAD_ID);
+        pending_member_lists[pending_member_list_count] = gc_read_u16(squad, SQUAD_ID);
         pending_member_list_count++;
     }
-    void *client = read_pointer(squad, SQUAD_CLIENT);
+    void *client = gc_read_pointer(squad, SQUAD_CLIENT);
     ((SendMemberIdsFunction)SEND_MEMBER_IDS_ADDRESS)(squad, client);
-    write_log("dropship reinforcement: 1 member back at (%.1f, %.1f)", point.x, point.y);
+    mod_write_log("dropship: reinforcement: 1 member back at (%.1f, %.1f)", point.x, point.y);
     repeat_squad_order(squad);
     return true;
 }
@@ -314,16 +303,16 @@ static bool take_pending_member_list(uint16_t squad_id) {
 // by a returning member, the hook keeps both; the server refills charges only for whole squads.
 static void THISCALL hook_set_controlled_entities(void *client_squad, void *game_interface,
                                                   void *message, const void *team) {
-    if (!take_pending_member_list(read_u16(client_squad, CLIENT_SQUAD_ID))) {
+    if (!take_pending_member_list(gc_read_u16(client_squad, CLIENT_SQUAD_ID))) {
         original_set_controlled_entities(client_squad, game_interface, message, team);
         return;
     }
 
     // Save the charges and selection, run the game handler, then restore them.
     uint8_t charges[CLIENT_SQUAD_CHARGES_SIZE];
-    uint8_t *squad_charges = get_field_address(client_squad, CLIENT_SQUAD_CHARGES);
+    uint8_t *squad_charges = gc_get_field_address(client_squad, CLIENT_SQUAD_CHARGES);
     memcpy(charges, squad_charges, sizeof charges);
-    bool is_selected = read_byte(client_squad, CLIENT_SQUAD_IS_SELECTED) != 0;
+    bool is_selected = gc_read_byte(client_squad, CLIENT_SQUAD_IS_SELECTED) != 0;
     original_set_controlled_entities(client_squad, game_interface, message, team);
     memcpy(squad_charges, charges, sizeof charges);
     if (is_selected)
@@ -331,10 +320,10 @@ static void THISCALL hook_set_controlled_entities(void *client_squad, void *game
 }
 
 
-bool install_reinforcement_hook(InstallHookFunction install_hook) {
-    original_set_controlled_entities = install_hook(SET_CONTROLLED_ENTITIES_ADDRESS,
-                                                    SET_CONTROLLED_ENTITIES_STOLEN_BYTES,
-                                                    (const void *)hook_set_controlled_entities);
+bool dropship_install_reinforcement_hook(InstallHookFunction install_hook) {
+    original_set_controlled_entities =
+        install_hook(SET_CONTROLLED_ENTITIES_ADDRESS, SET_CONTROLLED_ENTITIES_STOLEN_BYTES,
+                     (const void *)hook_set_controlled_entities);
     return original_set_controlled_entities != NULL;
 }
 
@@ -342,10 +331,10 @@ bool install_reinforcement_hook(InstallHookFunction install_hook) {
 // `get_member_interval_seconds` returns the wait before the next member of a squad comes back,
 // picked by the type of `member`: aircraft wait the longest, and infantry on foot the shortest.
 static double get_member_interval_seconds(const void *member) {
-    const void *type = read_pointer(member, ENTITY_TYPE);
-    if (is_aircraft_type(type))
+    const void *type = gc_read_pointer(member, ENTITY_TYPE);
+    if (dropship_is_aircraft_type(type))
         return AIRCRAFT_MEMBER_INTERVAL_SECONDS;
-    bool is_foot = read_int(type, TYPE_CATEGORY) == FOOT_CATEGORY;
+    bool is_foot = gc_read_int(type, TYPE_CATEGORY) == FOOT_CATEGORY;
     return is_foot ? FOOT_MEMBER_INTERVAL_SECONDS : MEMBER_INTERVAL_SECONDS;
 }
 
@@ -356,8 +345,8 @@ static double get_member_interval_seconds(const void *member) {
 static bool update_member_wait(int slot_index, const void *squad, const void *member,
                                double clock) {
     MemberWait *wait = &member_waits[slot_index];
-    int hit_point_sum = sum_hit_points(squad);
-    double fire_time_sum = sum_next_fire_times(squad);
+    int hit_point_sum = dropship_sum_hit_points(squad);
+    double fire_time_sum = dropship_sum_next_fire_times(squad);
 
     // A wait restarts for a new squad in the slot, or after updates stopped, for example while
     // the squad was out of range or busy. A new wait starts without a pause for damage.
@@ -386,7 +375,8 @@ static bool update_member_wait(int slot_index, const void *squad, const void *me
 
 
 // `is_reinforcing_state` tells whether a squad in `squad_state` can get members back: while it
-// stands idle, moves, searches a route, attacks, or guards the dropship. A squad that does anything else gets none.
+// stands idle, moves, searches a route, attacks, or guards the dropship. A squad that does
+// anything else gets none.
 static bool is_reinforcing_state(int squad_state) {
     bool is_driving = squad_state == SQUAD_STATE_MOVING || squad_state == SQUAD_STATE_SEARCHING;
     bool is_idle_or_attacking =
@@ -396,23 +386,24 @@ static bool is_reinforcing_state(int squad_state) {
 }
 
 
-void reinforce_near_dropship(void *session, const float *center, uint8_t team) {
+void dropship_reinforce_near(void *session, const float *center, uint8_t team) {
     V2 center_point = v2(center[0], center[2]);
-    double clock = get_game_clock();
-    void *const *squads = get_session_squads(session);
+    double clock = gc_get_game_clock();
+    void *const *squads = dropship_get_session_squads(session);
     for (int slot_index = 0; slot_index < SQUAD_SLOT_COUNT; slot_index++) {
         // Only player squads of the dropship team qualify, in the states that
         // `is_reinforcing_state` accepts.
         void *squad = squads[slot_index];
-        if (!squad || read_byte(squad, SQUAD_TEAM) != team || !read_pointer(squad, SQUAD_CLIENT))
+        if (!squad || gc_read_byte(squad, SQUAD_TEAM) != team ||
+            !gc_read_pointer(squad, SQUAD_CLIENT))
             continue;
-        if (!is_reinforcing_state(read_int(squad, SQUAD_STATE)))
+        if (!is_reinforcing_state(gc_read_int(squad, SQUAD_STATE)))
             continue;
 
         // A squad with no member left has none to copy, and a full squad needs none.
         int member_count;
-        get_members(squad, &member_count);
-        int lost_count = read_byte(squad, SQUAD_FILLED_COUNT) - member_count;
+        gc_get_members(squad, &member_count);
+        int lost_count = gc_read_byte(squad, SQUAD_FILLED_COUNT) - member_count;
         if (member_count == 0 || lost_count <= 0)
             continue;
 

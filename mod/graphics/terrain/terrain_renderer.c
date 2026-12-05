@@ -18,60 +18,48 @@
 #include <d3d.h>
 
 #include "mod.h"
+#include "fast_math.h"
+#include "graphics.h"
+#include "profiler.h"
 #include "game_object.h"
-#include "../../interface/ui/ui_scale.h"
+#include "gc_application.h"
+#include "gc_drawing.h"
+#include "gc_screen.h"
+#include "screen_scale.h"
 
-// The terrain draw (0x43b7a0) calls the quadtree walk once per frame. The walk calls the tile
-// draw for each visible tile at level 2, after it binds the tile texture, and then walks the
-// static models of the tile. Their first bytes: `push -1; push imm32` (7 bytes) for the walk, and
-// `push ebp; mov ebp, esp; push -1; push imm32` (10 bytes) for the tile draw.
-#define WALK_ADDRESS 0x43bae0
-#define WALK_STOLEN_BYTES 7
-#define TILE_DRAW_ADDRESS 0x43c4c0
-#define TILE_DRAW_STOLEN_BYTES 10
-#define TILE_LEVEL 2                                // quadtree level of a 4 x 4 cell tile
+// The terrain draw (0x43b7a0) calls the quadtree walk (`TERRAIN_WALK_ADDRESS`) once per frame.
+// The walk calls the tile draw for each visible tile at level 2, after it binds the tile texture,
+// and then walks the static models of the tile. Their first bytes: `push -1; push imm32` (7
+// bytes) for the walk, and `push ebp; mov ebp, esp; push -1; push imm32` (10 bytes) for the tile
+// draw.
+#define TILE_LEVEL 2        // quadtree level of a 4 x 4 cell tile
 #define TILE_SIDE_CELLS 4
 #define TILE_SIDE_VERTICES (TILE_SIDE_CELLS + 1)
 #define TILE_VERTEX_COUNT (TILE_SIDE_VERTICES * TILE_SIDE_VERTICES)
 #define CORNER_COUNT 4
-#define CELL_TRIANGLE_CORNERS 6                     // 2 triangles per cell
+#define CELL_TRIANGLE_CORNERS 6        // 2 triangles per cell
 #define TILE_INDEX_COUNT (TILE_SIDE_CELLS * TILE_SIDE_CELLS * CELL_TRIANGLE_CORNERS)
-#define VERTEX_CELL_X 0x84                          // corner record: map cell x (int)
-#define VERTEX_CELL_Y 0x88                          // corner record: map cell y (int)
-
-#define SETTINGS_POINTER_ADDRESS 0x6a8094
-#define SETTINGS_IS_CLOUD_ON 0x7e4                  // byte: cloud shadows on the terrain
-#define RENDERER_POINTER_ADDRESS 0x6a8090
-#define RENDERER_DEVICE 0x40                        // the `IDirect3DDevice7` of the renderer
+#define VERTEX_CELL_X 0x84        // corner record: map cell x (int)
+#define VERTEX_CELL_Y 0x88        // corner record: map cell y (int)
 
 // Terrain object fields (settings `+0x850`).
-#define TERRAIN_TILE_GRID 4
-#define TERRAIN_CLOUD_MAP 0xc
-#define TERRAIN_HEIGHTMAP 0x10
-#define TERRAIN_TILE_TEXTURES 0x18                  // array of game textures, by tile name index
-#define TERRAIN_CLOUD_OFFSET 0x28
+#define TERRAIN_TILE_TEXTURES 0x18        // array of game textures, by tile name index
 // Byte: the walk starts at level 9 while it is set, and at level 7 otherwise (TODO: confirm its
 // meaning).
 #define TERRAIN_IS_LEVEL_9_WALK 0x30
-#define TERRAIN_ADDED_LIGHT 0x34
-#define TILE_TEXTURE_BIND_SLOT 1                    // texture object method, no arguments
+#define TILE_TEXTURE_BIND_SLOT 1        // texture object method, no arguments
 
 // The walk and the subdivision vertices (0x43b290) index the heightmap and the tile grid with
-// shifts and masks read from these globals. The renderer uses fixed values, and handles only the
-// maps of 512 x 512 cells with a tile grid of 128 x 128 tiles.
-#define MAP_SHIFT_ADDRESS 0x66eda0
-#define MAP_MASK_ADDRESS 0x6ad67c
-#define GRID_SHIFT_ADDRESS 0x6ad670
-#define GRID_MASK_ADDRESS 0x6ad674
+// shifts and masks read from game globals (`MAP_SHIFT_ADDRESS` and the others in gc_drawing.h).
+// The renderer uses fixed values, and handles only the maps of 512 x 512 cells with a tile grid
+// of 128 x 128 tiles.
 #define MAP_SHIFT 9
 #define MAP_MASK 511
 #define GRID_SHIFT 7
 #define GRID_MASK 127
 #define TILE_GRID_SIDE 128
-#define MAP_CELL_BYTES 4                            // height, then lightmap red, green, blue
-#define MAP_CELL_LIGHTMAP 1                         // byte offset of the lightmap red
-#define MAP_CELL_METERS 12.5f
-#define TILE_NAME_MASK 0x3f                         // grid byte bits 0 to 5: tile name index
+#define MAP_CELL_LIGHTMAP 1        // byte offset of the lightmap red
+#define TILE_NAME_MASK 0x3f        // grid byte bits 0 to 5: tile name index
 #define MAX_TILE_TEXTURES 64
 
 // The subdivision vertices take min(255, cloud level x lightmap byte + added light byte) for each
@@ -80,37 +68,21 @@
 // at 0x6116ec. The tile draw converts each channel through the color table (`[0x6ade00]`), takes
 // the fog color from the fog table at index round(`[0x6ad9ec]` x w), at most 255, and scales the
 // texture coordinates (docs/game/drawing.md, "Polygon pipeline").
-#define CLOUD_MAP_SIDE 128
-#define CLOUD_MAP_MASK 127
-#define CLOUD_STEP_SHIFT 8                          // cloud offset steps per cell: 1 << 8
-#define CLOUD_FRACTION_MASK 0xff
-#define CLOUDLESS_LEVEL_ADDRESS 0x6116ec            // float, 150 / 255
 #define ADDED_LIGHT_SIDE 128
 #define ADDED_LIGHT_MASK 127
 #define MAX_COLOR_LEVEL 255.0f
-#define COLOR_CHANNEL_COUNT 3                       // red, green, blue
-#define RED_CHANNEL_SHIFT 16                        // bit position of red in a D3D color
+#define COLOR_CHANNEL_COUNT 3        // red, green, blue
+#define RED_CHANNEL_SHIFT 16         // bit position of red in a D3D color
 #define CHANNEL_BITS 8
-#define COLOR_TABLE_POINTER_ADDRESS 0x6ade00
-#define FOG_SCALE_ADDRESS 0x6ad9ec
-#define FOG_TABLE_ADDRESS 0x6ad9f0                  // 256 colors, from renderer slot 21
 #define FOG_TABLE_LAST_INDEX 255
-#define TEXTURE_U_SCALE_ADDRESS 0x66edcc
-#define TEXTURE_V_SCALE_ADDRESS 0x66edd0
 #define OPAQUE_ALPHA 0xff000000u
 
 // The walk copies the camera matrix (view `+0x474`) to 0x6ad5a8. It works on row vectors:
 // clip point = (x, height, y, 1) x matrix. The tile draw projects each clip point to screen
 // x = `[0x6addfc]` x / w + `[0x6addf8]`, screen y = `[0x6addf4]` y / w + `[0x6addf0]`, and
 // depth = 0.98 z / w (double at 0x6116c8).
-#define CAMERA_MATRIX_ADDRESS 0x6ad5a8
-#define SCREEN_X_SCALE_ADDRESS 0x6addfc
-#define SCREEN_X_OFFSET_ADDRESS 0x6addf8
-#define SCREEN_Y_SCALE_ADDRESS 0x6addf4
-#define SCREEN_Y_OFFSET_ADDRESS 0x6addf0
-#define DEPTH_SCALE_ADDRESS 0x6116c8
 #define MATRIX_SIDE 4
-#define MATRIX_W_COLUMN 3                           // the column that gives the clip w
+#define MATRIX_W_COLUMN 3        // the column that gives the clip w
 
 // Untransformed vertices with two texture coordinate pairs: one for the tile texture, and one for
 // the bump texture that renderer slot 29 adds in stage 1 while bump mapping is on. `WORD` indices
@@ -179,7 +151,7 @@ typedef struct {
     float camera_matrix[MATRIX_SIDE * MATRIX_SIDE];
 } FrameInputs;
 
-// Mod config, whose `terrain_renderer` setting the walk hook reads at each terrain draw.
+// Mod config. The walk hook reads its `terrain_renderer` setting at each terrain draw.
 static const ModConfig *renderer_config;
 static WalkFunction original_walk;
 static TileDrawFunction original_tile_draw;
@@ -206,22 +178,22 @@ static const GUID TNL_HAL_DEVICE_GUID = {
 // `is_renderer_usable` returns whether the renderer can draw the terrain of the current frame:
 // the setting is on, the game objects exist, and the map and settings are ones it handles.
 static bool is_renderer_usable(const void *terrain) {
-    const void *settings = read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
-    const void *renderer = read_pointer((const void *)RENDERER_POINTER_ADDRESS, 0);
+    const void *settings = gc_read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
+    const void *renderer = gc_read_pointer((const void *)RENDERER_POINTER_ADDRESS, 0);
     bool is_setting_on = renderer_config && renderer_config->is_terrain_renderer_on;
     if (!is_setting_on || !settings || !renderer)
         return false;
 
     // The renderer handles only the walks that start at level 9.
-    if (!read_byte(terrain, TERRAIN_IS_LEVEL_9_WALK))
+    if (!gc_read_byte(terrain, TERRAIN_IS_LEVEL_9_WALK))
         return false;
 
     // The game's index shifts and masks must match the fixed values that the renderer uses.
-    bool is_map_layout = read_int((const void *)MAP_SHIFT_ADDRESS, 0) == MAP_SHIFT &&
-                         read_int((const void *)MAP_MASK_ADDRESS, 0) == MAP_MASK;
-    bool is_grid_layout = read_int((const void *)GRID_SHIFT_ADDRESS, 0) == GRID_SHIFT &&
-                          read_int((const void *)GRID_MASK_ADDRESS, 0) == GRID_MASK;
-    return is_map_layout && is_grid_layout && read_pointer(renderer, RENDERER_DEVICE);
+    bool is_map_layout = gc_read_int((const void *)MAP_SHIFT_ADDRESS, 0) == MAP_SHIFT &&
+                         gc_read_int((const void *)MAP_MASK_ADDRESS, 0) == MAP_MASK;
+    bool is_grid_layout = gc_read_int((const void *)GRID_SHIFT_ADDRESS, 0) == GRID_SHIFT &&
+                          gc_read_int((const void *)GRID_MASK_ADDRESS, 0) == GRID_MASK;
+    return is_map_layout && is_grid_layout && gc_read_pointer(renderer, RENDERER_DEVICE);
 }
 
 
@@ -247,8 +219,8 @@ static void THISCALL hook_tile_draw(void *terrain, void *corner_0, void *corner_
     int first_cell_x = INT_MAX;
     int first_cell_y = INT_MAX;
     for (int corner_index = 0; corner_index < CORNER_COUNT; corner_index++) {
-        int cell_x = read_int(corners[corner_index], VERTEX_CELL_X);
-        int cell_y = read_int(corners[corner_index], VERTEX_CELL_Y);
+        int cell_x = gc_read_int(corners[corner_index], VERTEX_CELL_X);
+        int cell_y = gc_read_int(corners[corner_index], VERTEX_CELL_Y);
         cell_xs[corner_index] = cell_x;
         cell_ys[corner_index] = cell_y;
         first_cell_x = cell_x < first_cell_x ? cell_x : first_cell_x;
@@ -275,9 +247,10 @@ static void THISCALL hook_tile_draw(void *terrain, void *corner_0, void *corner_
     }
 
     // The tile grid byte of the tile selects its texture by tile name index.
-    const uint8_t *grid = read_pointer(terrain, TERRAIN_TILE_GRID);
-    int grid_index = ((first_cell_y >> TILE_LEVEL) & GRID_MASK) << GRID_SHIFT;
-    grid_index += (first_cell_x >> TILE_LEVEL) & GRID_MASK;
+    const uint8_t *grid = gc_read_pointer(terrain, TERRAIN_TILE_GRID);
+    uint32_t grid_row = ((uint32_t)first_cell_y >> TILE_LEVEL) & GRID_MASK;
+    uint32_t grid_column = ((uint32_t)first_cell_x >> TILE_LEVEL) & GRID_MASK;
+    uint32_t grid_index = (grid_row << GRID_SHIFT) + grid_column;
     tile->texture_index = grid[grid_index] & TILE_NAME_MASK;
     tile_count++;
 }
@@ -286,54 +259,61 @@ static void THISCALL hook_tile_draw(void *terrain, void *corner_0, void *corner_
 // `read_frame_inputs` reads into `inputs` the game values that the vertices of the current
 // terrain draw need.
 static void read_frame_inputs(const void *terrain, FrameInputs *inputs) {
-    const void *settings = read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
-    inputs->heightmap = read_pointer(terrain, TERRAIN_HEIGHTMAP);
-    inputs->cloud_map = read_pointer(terrain, TERRAIN_CLOUD_MAP);
-    inputs->added_light = get_field_address(terrain, TERRAIN_ADDED_LIGHT);
-    inputs->color_table = read_pointer((const void *)COLOR_TABLE_POINTER_ADDRESS, 0);
+    const void *settings = gc_read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
+    inputs->heightmap = gc_read_pointer(terrain, TERRAIN_HEIGHTMAP);
+    inputs->cloud_map = gc_read_pointer(terrain, TERRAIN_CLOUD_MAP);
+    inputs->added_light = gc_get_field_address(terrain, TERRAIN_ADDED_LIGHT);
+    inputs->color_table = gc_read_pointer((const void *)COLOR_TABLE_POINTER_ADDRESS, 0);
     inputs->fog_table = (const uint32_t *)FOG_TABLE_ADDRESS;
-    inputs->cloud_offset = read_int(terrain, TERRAIN_CLOUD_OFFSET);
-    inputs->is_cloud_on = read_byte(settings, SETTINGS_IS_CLOUD_ON) && inputs->cloud_map;
-    inputs->cloudless_level = read_float((const void *)CLOUDLESS_LEVEL_ADDRESS, 0);
-    inputs->fog_scale = read_float((const void *)FOG_SCALE_ADDRESS, 0);
-    inputs->u_scale = read_float((const void *)TEXTURE_U_SCALE_ADDRESS, 0);
-    inputs->v_scale = read_float((const void *)TEXTURE_V_SCALE_ADDRESS, 0);
+    inputs->cloud_offset = gc_read_int(terrain, TERRAIN_CLOUD_OFFSET);
+    inputs->is_cloud_on = gc_read_byte(settings, SETTINGS_IS_CLOUD_ON) && inputs->cloud_map;
+    inputs->cloudless_level = gc_read_float((const void *)CLOUDLESS_LEVEL_ADDRESS, 0);
+    inputs->fog_scale = gc_read_float((const void *)FOG_SCALE_ADDRESS, 0);
+    inputs->u_scale = gc_read_float((const void *)TEXTURE_U_SCALE_ADDRESS, 0);
+    inputs->v_scale = gc_read_float((const void *)TEXTURE_V_SCALE_ADDRESS, 0);
     memcpy(inputs->camera_matrix, (const void *)CAMERA_MATRIX_ADDRESS,
            sizeof inputs->camera_matrix);
 }
 
 
-// `find_cloud_level` returns the cloud level, from 0 to 1, at map cell (`cell_x`, `cell_y`), as
-// the subdivision vertices (0x43b290) compute it.
+// `find_cloud_level` returns the cloud level, from 0 to 1, at map cell (`cell_x`, `cell_y`),
+// as the subdivision vertices (0x43b290) compute it.
 static float find_cloud_level(const FrameInputs *inputs, int cell_x, int cell_y) {
     if (!inputs->is_cloud_on)
         return inputs->cloudless_level;
-    int position = (cell_x << CLOUD_STEP_SHIFT) + inputs->cloud_offset;
-    int column = (position >> CLOUD_STEP_SHIFT) & CLOUD_MAP_MASK;
-    int next_column = (column + 1) & CLOUD_MAP_MASK;
-    const uint8_t *row = &inputs->cloud_map[(cell_y & CLOUD_MAP_MASK) * CLOUD_MAP_SIDE];
+    int position = cell_x * CLOUD_STEPS_PER_CELL + inputs->cloud_offset;
+    uint32_t column = ((uint32_t)position >> CLOUD_STEP_SHIFT) & CLOUD_MAP_MASK;
+    uint32_t next_column = (column + 1) & CLOUD_MAP_MASK;
+    uint32_t row_index = (uint32_t)cell_y & CLOUD_MAP_MASK;
+    const uint8_t *row = &inputs->cloud_map[row_index * CLOUD_MAP_SIDE];
     int level = row[column];
-    level += ((row[next_column] - level) * (position & CLOUD_FRACTION_MASK)) >> CLOUD_STEP_SHIFT;
-    return level / MAX_COLOR_LEVEL;
+    // The game shifts the level change right, which rounds it down. A plain division would round
+    // a negative change toward zero instead.
+    int fraction = (int)((uint32_t)position & CLOUD_FRACTION_MASK);
+    level += floor_divide((row[next_column] - level) * fraction, CLOUD_STEPS_PER_CELL);
+    return (float)level / MAX_COLOR_LEVEL;
 }
 
 
 // `find_vertex_color` returns the opaque diffuse color of the vertex at map cell (`cell_x`,
-// `cell_y`), whose heightmap entry is `cell`, from its lightmap, the cloud level, and the added
-// light, converted through the game's color table.
+// `cell_y`) from its lightmap, the cloud level, and the added light, converted through the game's
+// color table. `cell` is the heightmap entry of that map cell.
 static uint32_t find_vertex_color(const FrameInputs *inputs, const uint8_t *cell, int cell_x,
                                   int cell_y) {
     float cloud_level = find_cloud_level(inputs, cell_x, cell_y);
-    int light_index = (cell_x & ADDED_LIGHT_MASK) * ADDED_LIGHT_SIDE + (cell_y & ADDED_LIGHT_MASK);
+    uint32_t light_row = (uint32_t)cell_x & ADDED_LIGHT_MASK;
+    uint32_t light_column = (uint32_t)cell_y & ADDED_LIGHT_MASK;
+    uint32_t light_index = light_row * ADDED_LIGHT_SIDE + light_column;
     const uint8_t *added_light = &inputs->added_light[light_index * MAP_CELL_BYTES];
     const uint8_t *lightmap = &cell[MAP_CELL_LIGHTMAP];
     uint32_t color = OPAQUE_ALPHA;
     for (int channel_index = 0; channel_index < COLOR_CHANNEL_COUNT; channel_index++) {
-        float level = cloud_level * lightmap[channel_index] + added_light[channel_index];
+        float level =
+            cloud_level * (float)lightmap[channel_index] + (float)added_light[channel_index];
         if (level > MAX_COLOR_LEVEL)
             level = MAX_COLOR_LEVEL;
         long table_index = lrintf(level);
-        int shift = RED_CHANNEL_SHIFT - CHANNEL_BITS * channel_index;
+        uint32_t shift = (uint32_t)(RED_CHANNEL_SHIFT - CHANNEL_BITS * channel_index);
         color |= (uint32_t)inputs->color_table[table_index] << shift;
     }
     return color;
@@ -366,7 +346,9 @@ static void build_tile_vertices(const FrameInputs *inputs, const TileRecord *til
             // shares of the tile between the vertex and the two sides opposite that corner.
             int cell_x = tile->first_cell_x + column;
             int cell_y = tile->first_cell_y + row;
-            int cell_index = ((cell_y & MAP_MASK) << MAP_SHIFT) + (cell_x & MAP_MASK);
+            uint32_t map_row = (uint32_t)cell_y & MAP_MASK;
+            uint32_t map_column = (uint32_t)cell_x & MAP_MASK;
+            uint32_t cell_index = (map_row << MAP_SHIFT) + map_column;
             const uint8_t *cell = &inputs->heightmap[cell_index * MAP_CELL_BYTES];
             float column_share = (float)column / TILE_SIDE_CELLS;
             float row_share = (float)row / TILE_SIDE_CELLS;
@@ -391,9 +373,9 @@ static void build_tile_vertices(const FrameInputs *inputs, const TileRecord *til
             // The height byte is the height in meters, without the game's blend toward coarser
             // heights at distance.
             TerrainVertex *vertex = &vertices[row * TILE_SIDE_VERTICES + column];
-            vertex->x = cell_x * MAP_CELL_METERS;
+            vertex->x = (float)cell_x * MAP_CELL_METERS;
             vertex->height = cell[0];
-            vertex->y = cell_y * MAP_CELL_METERS;
+            vertex->y = (float)cell_y * MAP_CELL_METERS;
             vertex->diffuse = find_vertex_color(inputs, cell, cell_x, cell_y);
             vertex->specular = find_fog_color(inputs, vertex->x, vertex->height, vertex->y);
             vertex->u = u * inputs->u_scale;
@@ -432,21 +414,21 @@ static void build_projection(const FrameInputs *inputs, const D3DVIEWPORT7 *view
                              D3DMATRIX *projection) {
     float x_scale;
     float y_scale;
-    find_screen_vertex_scale(&x_scale, &y_scale);
+    screen_scale_find_vertex_factors(&x_scale, &y_scale);
     float width = (float)viewport->dwWidth;
     float height = (float)viewport->dwHeight;
-    float screen_x_scale = read_float((const void *)SCREEN_X_SCALE_ADDRESS, 0);
-    float screen_x_offset = read_float((const void *)SCREEN_X_OFFSET_ADDRESS, 0);
-    float screen_y_scale = read_float((const void *)SCREEN_Y_SCALE_ADDRESS, 0);
-    float screen_y_offset = read_float((const void *)SCREEN_Y_OFFSET_ADDRESS, 0);
+    float screen_x_scale = gc_read_float((const void *)VIEWPORT_X_SCALE_ADDRESS, 0);
+    float screen_x_offset = gc_read_float((const void *)VIEWPORT_X_OFFSET_ADDRESS, 0);
+    float screen_y_scale = gc_read_float((const void *)VIEWPORT_Y_SCALE_ADDRESS, 0);
+    float screen_y_offset = gc_read_float((const void *)VIEWPORT_Y_OFFSET_ADDRESS, 0);
 
     // Direct3D maps x / w from -1 to 1 onto the viewport width, and y / w from 1 to -1 onto its
     // height, top to bottom. With these factors and shifts, x / w and y / w give the game's screen
-    // position, converted to screen pixels by the interface scale factors (ui_scale.c).
+    // position, converted to screen pixels by the interface scale factors (screen_scale.c).
     float x_factor = 2 * x_scale * screen_x_scale / width;
-    float x_shift = 2 * (x_scale * screen_x_offset - viewport->dwX) / width - 1;
+    float x_shift = 2 * (x_scale * screen_x_offset - (float)viewport->dwX) / width - 1;
     float y_factor = -2 * y_scale * screen_y_scale / height;
-    float y_shift = 1 - 2 * (y_scale * screen_y_offset - viewport->dwY) / height;
+    float y_shift = 1 - 2 * (y_scale * screen_y_offset - (float)viewport->dwY) / height;
 
     // In each row, the new x entry is `x_factor` x + `x_shift` w, and the same for y; the z and
     // w entries stay the game's.
@@ -473,14 +455,14 @@ static void log_device_caps(IDirect3DDevice7 *device) {
     D3DDEVICEDESC7 description;
     memset(&description, 0, sizeof description);
     if (FAILED(device->lpVtbl->GetCaps(device, &description))) {
-        write_log("terrain renderer: device caps unknown");
+        mod_write_log("terrain: renderer: device caps unknown");
         return;
     }
     bool is_hardware = (description.dwDevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT) != 0;
     bool is_tnl_device = !memcmp(&description.deviceGUID, &TNL_HAL_DEVICE_GUID, sizeof(GUID));
-    write_log("terrain renderer: %s transform, %s device, %d tiles in the first frame",
-              is_hardware ? "hardware" : "software", is_tnl_device ? "TnL HAL" : "other",
-              tile_count);
+    mod_write_log("terrain: renderer: %s transform, %s device, %d tiles in the first frame",
+                  is_hardware ? "hardware" : "software", is_tnl_device ? "TnL HAL" : "other",
+                  tile_count);
 }
 
 
@@ -524,16 +506,15 @@ static void draw_tile_group(IDirect3DDevice7 *device, const FrameInputs *inputs,
 
         // Only the first failure is logged; a failing draw would otherwise add a line in every
         // frame.
-        double profile_start = profile_now_debug();
-        DWORD vertex_count = (DWORD)(draw_tile_count * TILE_VERTEX_COUNT);
-        DWORD index_count = (DWORD)(draw_tile_count * TILE_INDEX_COUNT);
-        HRESULT result = device->lpVtbl->DrawIndexedPrimitive(device, D3DPT_TRIANGLELIST,
-                                                              TERRAIN_VERTEX_FORMAT, draw_vertices,
-                                                              vertex_count, draw_indices,
-                                                              index_count, 0);
-        profile_add_debug(PROFILE_RENDERER_DRAW_CALLS, profile_start);
+        double profile_start = profiler_now();
+        DWORD vertex_count = (DWORD)draw_tile_count * TILE_VERTEX_COUNT;
+        DWORD index_count = (DWORD)draw_tile_count * TILE_INDEX_COUNT;
+        HRESULT result = device->lpVtbl->DrawIndexedPrimitive(
+            device, D3DPT_TRIANGLELIST, TERRAIN_VERTEX_FORMAT, draw_vertices, vertex_count,
+            draw_indices, index_count, 0);
+        profiler_add(PROFILE_RENDERER_DRAW_CALLS, profile_start);
         if (FAILED(result) && !is_draw_error_logged) {
-            write_log("terrain renderer: draw failed (0x%08lx)", (unsigned long)result);
+            mod_write_log("terrain: renderer: draw failed (0x%08lx)", (unsigned long)result);
             is_draw_error_logged = true;
         }
     }
@@ -541,13 +522,13 @@ static void draw_tile_group(IDirect3DDevice7 *device, const FrameInputs *inputs,
 
 
 // `draw_collected_tiles` draws the tiles collected during the walk, one texture at a time, and
-// then restores the render states and viewport that it changes. The other terrain states come
-// from renderer slot 29, which the game sets before the walk (TODO: confirm that the model walks
-// keep them).
+// then restores the render states and viewport that it changes. The game calls renderer slot 29
+// before the walk, and the other terrain states come from that call (TODO: confirm that the model
+// walks keep them).
 static void draw_collected_tiles(const void *terrain) {
-    const void *renderer = read_pointer((const void *)RENDERER_POINTER_ADDRESS, 0);
-    IDirect3DDevice7 *device = read_pointer(renderer, RENDERER_DEVICE);
-    void *const *textures = read_pointer(terrain, TERRAIN_TILE_TEXTURES);
+    const void *renderer = gc_read_pointer((const void *)RENDERER_POINTER_ADDRESS, 0);
+    IDirect3DDevice7 *device = gc_read_pointer(renderer, RENDERER_DEVICE);
+    void *const *textures = (void *const *)gc_read_pointer(terrain, TERRAIN_TILE_TEXTURES);
     log_device_caps(device);
     FrameInputs inputs;
     read_frame_inputs(terrain, &inputs);
@@ -568,7 +549,8 @@ static void draw_collected_tiles(const void *terrain) {
     // With untransformed vertices, Direct3D lighting would replace the vertex colors, and a fog
     // vertex mode would replace the fog color of each vertex with a fog from the camera depth.
     // Without clipping, the triangles that cross the near plane would be drawn wrong. The
-    // transforms stay set afterward; the game draws screen-space vertices, which skip them.
+    // transforms stay set afterward; the game draws screen-space vertices, and these vertices
+    // skip the transforms.
     D3DMATRIX identity;
     D3DMATRIX projection;
     float identity_values[MATRIX_SIDE * MATRIX_SIDE] = {1, 0, 0, 0, 0, 1, 0, 0,
@@ -591,7 +573,7 @@ static void draw_collected_tiles(const void *terrain) {
         void *texture = textures ? textures[texture_index] : NULL;
         if (group_counts[texture_index] == 0 || !texture)
             continue;
-        void *const *texture_methods = read_pointer(texture, 0);
+        void *const *texture_methods = gc_read_vtable(texture);
         BindTextureFunction bind_texture = texture_methods[TILE_TEXTURE_BIND_SLOT];
         bind_texture(texture);
         draw_tile_group(device, &inputs, &tile_order[group_starts[texture_index]],
@@ -603,11 +585,11 @@ static void draw_collected_tiles(const void *terrain) {
     device->lpVtbl->SetRenderState(device, D3DRENDERSTATE_CLIPPING, clipping);
     device->lpVtbl->SetViewport(device, &game_viewport);
 
-    // The interface scale hooks (ui_scale.c) put themselves back after each hooked call, but most
-    // device calls above, such as `SetRenderState`, are not hooked. The Direct3D runtime can
+    // The interface scale hooks (screen_scale.c) put themselves back after each hooked call, but
+    // most device calls above, such as `SetRenderState`, are not hooked. The Direct3D runtime can
     // replace the hooked methods during those calls; the game's next draws would then miss the
     // interface scale.
-    keep_device_hooks();
+    screen_scale_keep_device_hooks();
 }
 
 
@@ -628,24 +610,25 @@ static void THISCALL hook_walk(void *terrain, void *corner_0, void *corner_1, vo
     if (!is_root || !is_collecting)
         return;
     is_collecting = false;
-    double profile_start = profile_now_debug();
+    double profile_start = profiler_now();
     draw_collected_tiles(terrain);
-    profile_add_debug(PROFILE_TERRAIN_RENDERER, profile_start);
+    profiler_add(PROFILE_TERRAIN_RENDERER, profile_start);
 }
 
 
-// `install_terrain_renderer` hooks the tile draw and the walk, also while `terrain_renderer` is
+// `terrain_install_renderer` hooks the tile draw and the walk, also while `terrain_renderer` is
 // off. A change in the options then needs no game restart. Without the tile draw hook, the walk
 // stays unhooked.
-void install_terrain_renderer(InstallHookFunction install_hook, const ModConfig *config) {
+void terrain_install_renderer(InstallHookFunction install_hook, const ModConfig *config) {
     renderer_config = config;
-    original_tile_draw = install_hook(TILE_DRAW_ADDRESS, TILE_DRAW_STOLEN_BYTES,
-                                      (const void *)hook_tile_draw);
+    original_tile_draw =
+        install_hook(TILE_DRAW_ADDRESS, TILE_DRAW_STOLEN_BYTES, (const void *)hook_tile_draw);
     if (!original_tile_draw) {
-        write_log("hook of the terrain tile draw failed: game terrain draw");
+        mod_write_log("terrain: hook of the terrain tile draw failed: game terrain draw");
         return;
     }
-    original_walk = install_hook(WALK_ADDRESS, WALK_STOLEN_BYTES, (const void *)hook_walk);
+    original_walk =
+        install_hook(TERRAIN_WALK_ADDRESS, TERRAIN_WALK_STOLEN_BYTES, (const void *)hook_walk);
     if (!original_walk)
-        write_log("hook of the terrain walk failed: game terrain draw");
+        mod_write_log("terrain: hook of the terrain walk failed: game terrain draw");
 }

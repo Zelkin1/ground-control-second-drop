@@ -1,0 +1,12 @@
+base:
+game: base
+core: base game
+loader: base game
+pathfinding: base game
+interface: base game core pathfinding
+graphics: base game core pathfinding
+gameplay: base game core pathfinding graphics interface
+sound: base game core interface
+main: base game core pathfinding interface graphics gameplay sound
+simulator: base game pathfinding
+tests: base game core pathfinding graphics

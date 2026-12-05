@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    env:
+      WERROR: "1"
+      LLVM_MINGW_RELEASE: "20261006"
+      LLVM_MINGW_SHA256: 24847b37a951c8583c3f7ec061de2eb87f6394215c8ef3fdc4565ed0835396e1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Get the pinned llvm-mingw
+        run: |
+          archive_name="llvm-mingw-${LLVM_MINGW_RELEASE}-msvcrt-x86_64"
+          release_url="https://github.com/mstorsjo/llvm-mingw/releases/download"
+          curl -fsSL -o "$RUNNER_TEMP/llvm-mingw.zip" \
+            "$release_url/${LLVM_MINGW_RELEASE}/${archive_name}.zip"
+          echo "${LLVM_MINGW_SHA256}  $RUNNER_TEMP/llvm-mingw.zip" | sha256sum --check
+          mkdir -p tools/toolchain
+          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP/llvm-mingw"
+          mv "$RUNNER_TEMP/llvm-mingw/$archive_name" tools/toolchain/llvm-mingw
+
+      - name: Check the formatting
+        run: python -I tools/check_format.py
+
+      - name: Build the mod
+        run: bash mod/build.sh
+
+      - name: Run the lint check
+        run: python -I tools/check_lint.py
+
+      - name: Check that docs/SWITCHES.md is current
+        run: git diff --exit-code -- docs/SWITCHES.md
+
+      - name: Build the simulator
+        run: bash simulator/build.sh
+
+      - name: Run the unit tests
+        run: bash tests/run_tests.sh

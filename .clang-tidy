@@ -1,0 +1,14 @@
+Checks: >-
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  -bugprone-easily-swappable-parameters,
+  -clang-analyzer-optin.core.FixedAddressDereference,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-security.FloatLoopCounter,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+CheckOptions:
+  bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true
+  bugprone-signed-char-misuse.CharTypedefsToIgnore: 'int8_t'
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*[/\\](mod|simulator[/\\]src|tests)[/\\].*'

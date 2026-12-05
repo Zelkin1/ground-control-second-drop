@@ -6,7 +6,7 @@
 // and the game reads the archive copy instead.
 //
 // The hook replaces the gc.exe import table slot of `CreateFileA`, since the loader's
-// `install_hook` only patches function starts with a C function. On a key press, the game
+// `loader_install_hook` only patches function starts with a C function. On a key press, the game
 // textures that have a replacement are reloaded in place. docs/game/drawing.md, section
 // "Textures", describes the game texture objects.
 //
@@ -19,41 +19,38 @@
 #include <windows.h>
 
 #include "mod.h"
+#include "graphics.h"
 #include "game_object.h"
+#include "gc_application.h"
+#include "gc_drawing.h"
 
-#define KEY_DOWN_BIT 0x8000                    // bit set by `GetAsyncKeyState()` while held
-#define CREATE_FILE_IMPORT_ADDRESS 0x60d124    // import table slot of `CreateFileA`
-#define GAME_SETTINGS_POINTER_ADDRESS 0x6a8094 // pointer to the game settings block
-#define SETTINGS_FIRST_TEXTURE 0x868           // settings block: head of the game texture list
+#define KEY_DOWN_BIT 0x8000                 // bit set by `GetAsyncKeyState()` while held
+#define SETTINGS_FIRST_TEXTURE 0x868        // settings block: head of the game texture list
 
 // Offsets in a game texture
-#define TEXTURE_NEXT 0x34                      // next game texture in the list, or NULL
-#define TEXTURE_NAME 0x2c                      // name without extension, such as `textures/NAME`
-#define TEXTURE_DEVICE_TEXTURE 0x3c            // device texture, which holds the surface
+#define TEXTURE_NEXT 0x34                  // next game texture in the list, or NULL
+#define TEXTURE_NAME 0x2c                  // name without extension, such as `textures/NAME`
+#define TEXTURE_DEVICE_TEXTURE 0x3c        // device texture; it holds the surface
 
 // Offsets of the fields that a device texture holds and the game texture copies
-#define TEXTURE_WIDTH 0x10
-#define TEXTURE_HEIGHT 0x14
-#define TEXTURE_U_SCALE 0x18                   // share of the surface that the image covers
+#define TEXTURE_U_SCALE 0x18        // share of the surface that the image covers
 #define TEXTURE_V_SCALE 0x1c
-#define TEXTURE_IS_OFFSCREEN_SURFACE 0x20      // set when the load made a 2D offscreen surface
+#define TEXTURE_IS_OFFSCREEN_SURFACE 0x20        // set when the load made a 2D offscreen surface
 
-#define RELOAD_TEXTURE_ADDRESS 0x44eb90        // texture reload, thiscall on a device texture
-#define BOUND_TEXTURE_ADDRESS 0x6b08d8         // device texture that the texture bind set last
-#define LOOSE_TEXTURE_PATTERN "textures\\*.tga" // replacement files, relative to data/
+#define LOOSE_TEXTURE_PATTERN "textures\\*.tga"        // replacement files, relative to data/
 #define TEXTURE_FOLDER_NAME "textures"
-#define MOD_TEXTURE_PREFIX "gcsd_"              // name start of the mod-only files
-#define MAX_REPLACED_TEXTURES 256              // later replacement files are not reloaded
-#define TEXTURE_NAME_BUFFER_SIZE 64            // buffer size, with the terminating zero
+#define MOD_TEXTURE_PREFIX "gcsd_"         // name start of the mod-only files
+#define MAX_REPLACED_TEXTURES 256          // later replacement files are not reloaded
+#define TEXTURE_NAME_BUFFER_SIZE 64        // buffer size, with the terminating zero
 
 typedef HANDLE(WINAPI *CreateFileFunction)(LPCSTR path, DWORD access, DWORD share_mode,
                                            LPSECURITY_ATTRIBUTES security, DWORD disposition,
                                            DWORD flags, HANDLE template_file);
 typedef void(THISCALL *ReloadTextureFunction)(void *device_texture);
 
-static CreateFileFunction game_create_file;    // `CreateFileA` that the import slot held
+static CreateFileFunction game_create_file;        // `CreateFileA` that the import slot held
 static bool is_import_hooked;
-static bool is_original_mode;                  // false at each core load: replacement textures
+static bool is_original_mode;        // false at each core load: replacement textures
 static bool was_switch_key_down;
 // Base names without extension of the replacement files, found at the last key press
 static char replaced_names[MAX_REPLACED_TEXTURES][TEXTURE_NAME_BUFFER_SIZE];
@@ -95,8 +92,7 @@ static HANDLE WINAPI hook_create_file(LPCSTR path, DWORD access, DWORD share_mod
         SetLastError(ERROR_FILE_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
     }
-    return game_create_file(path, access, share_mode, security, disposition, flags,
-                            template_file);
+    return game_create_file(path, access, share_mode, security, disposition, flags, template_file);
 }
 
 
@@ -107,34 +103,37 @@ static bool write_import(CreateFileFunction function) {
     DWORD old_protection;
     if (!VirtualProtect(slot, sizeof function, PAGE_READWRITE, &old_protection))
         return false;
-    memcpy(slot, &function, sizeof function);
+    memcpy(slot, (const void *)&function, sizeof function);
     VirtualProtect(slot, sizeof function, old_protection, &old_protection);
     return true;
 }
 
 
-// `install_texture_switch` keeps the `CreateFileA` that the import slot holds, for the calls that
-// the hook passes on and for `stop_texture_switch`, then writes the hook into the slot.
-void install_texture_switch(void) {
-    memcpy(&game_create_file, (const void *)CREATE_FILE_IMPORT_ADDRESS, sizeof game_create_file);
+// `textures_install_texture_switch` keeps the `CreateFileA` that the import slot holds, for the
+// calls that the hook passes on and for `textures_stop_texture_switch`, then writes the hook into
+// the slot.
+void textures_install_texture_switch(void) {
+    memcpy((void *)&game_create_file, (const void *)CREATE_FILE_IMPORT_ADDRESS,
+           sizeof game_create_file);
     is_import_hooked = write_import(hook_create_file);
     if (!is_import_hooked)
-        write_log("texture switch: could not hook CreateFileA; F11 shows the mod textures only");
+        mod_write_log("textures: texture switch: could not hook CreateFileA; F11 shows the mod "
+                      "textures only");
 }
 
 
-// `stop_texture_switch` writes the kept `CreateFileA` back into the import slot. As with the
-// device vtable in `stop_ui_scale`, the slot would otherwise point into the unloaded core.
-void stop_texture_switch(void) {
+// `textures_stop_texture_switch` writes the kept `CreateFileA` back into the import slot. As with
+// the device vtable in `ui_scale_stop`, the slot would otherwise point into the unloaded core.
+void textures_stop_texture_switch(void) {
     if (is_import_hooked)
         write_import(game_create_file);
     is_import_hooked = false;
 }
 
 
-// `is_original_texture_mode` returns whether the game reads the original textures from its
-// archives instead of the replacement files.
-bool is_original_texture_mode(void) {
+// `textures_is_original_texture_mode` returns whether the game reads the original textures from
+// its archives instead of the replacement files.
+bool textures_is_original_texture_mode(void) {
     return is_original_mode;
 }
 
@@ -185,21 +184,21 @@ static bool is_replaced_texture(const char *texture_name) {
 
 
 // `reload_texture` loads the file of the game texture `texture` again, through the game texture
-// reload (0x44eb90), which releases the surface of the device texture and runs the load.
+// reload (0x44eb90). The reload releases the surface of the device texture and runs the load.
 static void reload_texture(void *texture) {
-    void *device_texture = read_pointer(texture, TEXTURE_DEVICE_TEXTURE);
+    void *device_texture = gc_read_pointer(texture, TEXTURE_DEVICE_TEXTURE);
     if (!device_texture)
         return;
     ((ReloadTextureFunction)RELOAD_TEXTURE_ADDRESS)(device_texture);
 
-    // The game texture keeps copies of these device texture fields, which the new file can
-    // change. The game's renderer reload (0x44ebb0) copies them back in the same way.
-    write_int(texture, TEXTURE_WIDTH, read_int(device_texture, TEXTURE_WIDTH));
-    write_int(texture, TEXTURE_HEIGHT, read_int(device_texture, TEXTURE_HEIGHT));
-    write_float(texture, TEXTURE_U_SCALE, read_float(device_texture, TEXTURE_U_SCALE));
-    write_float(texture, TEXTURE_V_SCALE, read_float(device_texture, TEXTURE_V_SCALE));
-    write_byte(texture, TEXTURE_IS_OFFSCREEN_SURFACE,
-               read_byte(device_texture, TEXTURE_IS_OFFSCREEN_SURFACE));
+    // The game texture keeps copies of these device texture fields, and the new file can change
+    // the fields. The game's renderer reload (0x44ebb0) copies them back in the same way.
+    gc_write_int(texture, TEXTURE_WIDTH, gc_read_int(device_texture, TEXTURE_WIDTH));
+    gc_write_int(texture, TEXTURE_HEIGHT, gc_read_int(device_texture, TEXTURE_HEIGHT));
+    gc_write_float(texture, TEXTURE_U_SCALE, gc_read_float(device_texture, TEXTURE_U_SCALE));
+    gc_write_float(texture, TEXTURE_V_SCALE, gc_read_float(device_texture, TEXTURE_V_SCALE));
+    gc_write_byte(texture, TEXTURE_IS_OFFSCREEN_SURFACE,
+                  gc_read_byte(device_texture, TEXTURE_IS_OFFSCREEN_SURFACE));
 }
 
 
@@ -207,16 +206,16 @@ static void reload_texture(void *texture) {
 // `replaced_names`, and returns how many it reloaded. The hook decides which file each reload
 // reads: the replacement file in mod mode, or the archive copy in original mode.
 static int reload_replaced_textures(void) {
-    const void *settings = *(void **)GAME_SETTINGS_POINTER_ADDRESS;
+    const void *settings = *(void **)SETTINGS_POINTER_ADDRESS;
     if (!settings)
         return 0;
 
     // The list names keep their folder, such as `textures/NAME`; only their base names are
     // compared.
     int reloaded_count = 0;
-    void *texture = read_pointer(settings, SETTINGS_FIRST_TEXTURE);
-    for (; texture; texture = read_pointer(texture, TEXTURE_NEXT)) {
-        const char *name = read_pointer(texture, TEXTURE_NAME);
+    void *texture = gc_read_pointer(settings, SETTINGS_FIRST_TEXTURE);
+    for (; texture; texture = gc_read_pointer(texture, TEXTURE_NEXT)) {
+        const char *name = gc_read_pointer(texture, TEXTURE_NAME);
         if (!name || !is_replaced_texture(name))
             continue;
         reload_texture(texture);
@@ -230,20 +229,20 @@ static int reload_replaced_textures(void) {
 }
 
 
-// `note_texture_switch_frame` flips the mode when `TEXTURE_SWITCH_KEY` goes down, and logs the
-// mode and the number of reloaded textures. Holding the key does not flip it again.
-void note_texture_switch_frame(void) {
-    bool is_key_down = (GetAsyncKeyState(TEXTURE_SWITCH_KEY) & KEY_DOWN_BIT) != 0;
+// `textures_note_texture_switch_frame` flips the mode when `TEXTURE_SWITCH_KEY` goes down, and
+// logs the mode and the number of reloaded textures. Holding the key does not flip it again.
+void textures_note_texture_switch_frame(void) {
+    bool is_key_down = ((uint16_t)GetAsyncKeyState(TEXTURE_SWITCH_KEY) & KEY_DOWN_BIT) != 0;
     bool is_press = is_key_down && !was_switch_key_down;
     was_switch_key_down = is_key_down;
     if (!is_press || !is_import_hooked)
         return;
 
-    // The replacement files are listed again at each press, which picks up files added during
-    // the game.
+    // The replacement files are listed again at each press. The new list then holds the files
+    // added during the game.
     is_original_mode = !is_original_mode;
     find_replaced_textures();
     int reloaded_count = reload_replaced_textures();
-    write_log("texture switch: %s textures, %d reloaded",
-              is_original_mode ? "original" : "mod", reloaded_count);
+    mod_write_log("textures: texture switch: %s textures, %d reloaded",
+                  is_original_mode ? "original" : "mod", reloaded_count);
 }

@@ -1,5 +1,5 @@
-// Tree shapes: `build_tree_template` builds one detailed tree in model space, as bark quads for
-// the trunk and branches and leaf cards (flat textured quads) around them. trees.c places,
+// Tree shapes: `trees_build_tree_template` builds one detailed tree in model space, as bark quads
+// for the trunk and branches and leaf cards (flat textured quads) around them. trees.c places,
 // lights, and draws the templates. Model `x` and `y` lie flat, and `height` points up.
 //
 // The crown is an ellipsoid built from the size of the game's tree model (trees.c). The trunk
@@ -18,8 +18,8 @@
 #include <stdint.h>
 
 #include "tree_shape.h"
-#include "../grass/grass_ground.h"
-#include "../grass/grass_random.h"
+#include "grass_ground.h"
+#include "grass_random.h"
 
 #define FULL_TURN 6.28318531f
 // Successive branches turn by the golden angle around the crown center. It spreads any number of
@@ -48,31 +48,32 @@
 #define BRANCH_SIDES 4
 #define BRANCH_SEGMENTS 3
 #define MIN_BRANCH_COUNT 9
-#define EXTRA_BRANCH_COUNT 3                    // random extra branches: 0 up to, not including, 3
+#define EXTRA_BRANCH_COUNT 3        // random extra branches: 0 up to, not including, 3
 #define LEAVES_PER_BRANCH 13
-#define LEADER_LEAF_COUNT 9                     // leaf cards at the trunk top
+#define LEADER_LEAF_COUNT 9        // leaf cards at the trunk top
 
-// `crown_radius` (trees.c) is measured to the outer corners of the game's leaf cards, which stick
-// out past the leafy part of their texture. The crown ellipsoid uses this share of it.
+// `crown_radius` (trees.c) is measured to the outer corners of the game's leaf cards. These
+// corners stick out past the leafy part of the card texture. The crown ellipsoid uses this share
+// of `crown_radius`.
 #define CROWN_RADIUS_SHARE 0.7f
-#define TRUNK_RADIUS_SHARE 0.07f                // trunk foot radius, per unit of tree height
-#define TRUNK_FOOT_FLARE 1.6f                   // widens the lowest trunk ring
-#define TRUNK_TOP_RADIUS_SHARE 0.3f             // trunk top radius, per unit of foot radius
-#define TRUNK_LEAN_SHARE 0.6f                   // trunk top moves this share toward crown center
-#define TRUNK_TOP_RISE 0.25f                    // trunk top above crown center, in half heights
-#define TRUNK_BEND_SHARE 0.05f                  // largest control point shift per flat axis,
-                                                // per unit of trunk height
+#define TRUNK_RADIUS_SHARE 0.07f           // trunk foot radius, per unit of tree height
+#define TRUNK_FOOT_FLARE 1.6f              // widens the lowest trunk ring
+#define TRUNK_TOP_RADIUS_SHARE 0.3f        // trunk top radius, per unit of foot radius
+#define TRUNK_LEAN_SHARE 0.6f              // trunk top moves this share toward crown center
+#define TRUNK_TOP_RISE 0.25f               // trunk top above crown center, in half heights
+// Largest control point shift per flat axis, per unit of trunk height.
+#define TRUNK_BEND_SHARE 0.05f
 // The branch starts spread from 10% to 60% of the crown height, from the crown bottom.
 #define BRANCH_START_LOW 0.1f
 #define BRANCH_START_RANGE 0.5f
 // The branch slope runs from -0.2 to 0.7: tip height over flat tip distance, in crown semi-axes.
 #define BRANCH_LOWEST_RISE (-0.2f)
 #define BRANCH_RISE_RANGE 0.9f
-#define BRANCH_REACH 0.8f                       // tips lie on the crown shrunk to this share
-#define BRANCH_MIN_CLIMB 0.1f                   // lowest tip climb, per unit of crown height
-#define BRANCH_RADIUS_SHARE 0.5f                // branch start radius, per unit of trunk radius
-#define BRANCH_TIP_RADIUS_SHARE 0.15f           // branch tip radius, per unit of start radius
-#define BRANCH_BOW 0.15f                        // middle control point lift, per branch length
+#define BRANCH_REACH 0.8f                    // tips lie on the crown shrunk to this share
+#define BRANCH_MIN_CLIMB 0.1f                // lowest tip climb, per unit of crown height
+#define BRANCH_RADIUS_SHARE 0.5f             // branch start radius, per unit of trunk radius
+#define BRANCH_TIP_RADIUS_SHARE 0.15f        // branch tip radius, per unit of start radius
+#define BRANCH_BOW 0.15f                     // middle control point lift, per branch length
 
 // Leaf anchors span the branch curve from 0.35 to its tip at 1, and the trunk curve from 0.8 to
 // its top at 1.
@@ -80,16 +81,16 @@
 #define LEAF_RANGE 0.65f
 #define LEADER_LEAF_START 0.8f
 #define LEADER_LEAF_RANGE 0.2f
-#define CARD_SHADE_VARIETY 0.1f                 // largest random card shade change, either way
+#define CARD_SHADE_VARIETY 0.1f        // largest random card shade change, either way
 // Card lengths run from 0.38 to 0.6 flat crown radii.
 #define LEAF_MIN_SIZE 0.38f
 #define LEAF_SIZE_RANGE 0.22f
 // Card width per unit of length. The leaf texture (`Nature_TreeLeafs_1.tga`) is 128 x 256
 // pixels; wider cards would stretch it.
 #define LEAF_ASPECT 0.5f
-#define LEAF_UP_BIAS 0.35f                      // tilts the cards up from the crown normal
-#define LEAF_TURN_JITTER 0.6f                   // largest random card tilt, per axis
-#define LEAF_INSET 0.1f                         // card length share behind its anchor
+#define LEAF_UP_BIAS 0.35f           // tilts the cards up from the crown normal
+#define LEAF_TURN_JITTER 0.6f        // largest random card tilt, per axis
+#define LEAF_INSET 0.1f              // card length share behind its anchor
 
 // The game models `Nature_Treeflock_2` to `_4` stand on a wide square pyramid that shows
 // mangrove stilt roots. Their detailed trees get thin roots from the trunk down to the ground
@@ -99,48 +100,48 @@
 // them fork near the ground. All root ends lie at `trunk_bottom`. TODO: confirm that it is the
 // ground level of the model.
 #define STILT_ROOT_MIN_COUNT 15
-#define STILT_ROOT_EXTRA_COUNT 7                // random extra roots: 0 up to, not including, 7
+#define STILT_ROOT_EXTRA_COUNT 7        // random extra roots: 0 up to, not including, 7
 #define STILT_ROOT_SIDES 4
 #define STILT_ROOT_SEGMENTS 3
 // The control point lies from 0.15 to 0.45 root drops (start height minus end height) below the
-// root start. It stays above the straight line from start to end, which lies 0.5 drops below the
-// start at the knee (`STILT_ROOT_KNEE`), and the root bows outward.
+// root start. It stays above the straight line from start to end, and the root bows outward. At
+// the knee (`STILT_ROOT_KNEE`), that line lies 0.5 drops below the start.
 #define STILT_ROOT_MIN_CONTROL_DROP 0.15f
 #define STILT_ROOT_CONTROL_DROP_RANGE 0.3f
 // A fork leaves its root at the curve parameter 0.5 to 0.75, and ends 0.85 to 1.2 times as far
 // from the model's vertical axis as the root end.
-#define STILT_FORK_CHANCE 0.4f                  // share of the roots that fork
+#define STILT_FORK_CHANCE 0.4f        // share of the roots that fork
 #define STILT_FORK_MIN_SHARE 0.5f
 #define STILT_FORK_SHARE_RANGE 0.25f
-#define STILT_FORK_TURN 0.4f                    // largest turn off the root direction, in radians
+#define STILT_FORK_TURN 0.4f        // largest turn off the root direction, in radians
 #define STILT_FORK_MIN_REACH 0.85f
 #define STILT_FORK_REACH_RANGE 0.35f
-#define STILT_FORK_CONTROL_DROP 0.3f            // control point drop, per unit of fork drop
-#define STILT_FORK_RADIUS_SHARE 0.8f            // fork start radius, per unit of local root radius
+#define STILT_FORK_CONTROL_DROP 0.3f        // control point drop, per unit of fork drop
+#define STILT_FORK_RADIUS_SHARE 0.8f        // fork start radius, per unit of local root radius
 #define STILT_FORK_SIDES 3
 #define STILT_FORK_SEGMENTS 2
-#define STILT_TRUNK_FOOT_SHARE 0.4f             // trunk foot height, per unit of `stilt_root_top`
+#define STILT_TRUNK_FOOT_SHARE 0.4f        // trunk foot height, per unit of `stilt_root_top`
 // Roots start on the trunk from 0.5 to 1.2 times `stilt_root_top`, and end on the ground from 0.8
 // to 1.6 times `stilt_root_spread` away from the model's vertical axis.
 #define STILT_ROOT_LOWEST_START 0.5f
 #define STILT_ROOT_START_RANGE 0.7f
 #define STILT_ROOT_MIN_REACH 0.8f
 #define STILT_ROOT_REACH_RANGE 0.8f
-#define STILT_ROOT_ANGLE_JITTER 0.3f            // largest random turn, per unit of root spacing
-#define STILT_ROOT_KNEE 0.5f                    // control point share of the flat root length
-#define STILT_ROOT_BEND_JITTER 0.12f            // largest sideways control point shift, per unit
-                                                // of root reach
-#define STILT_ROOT_RADIUS_SHARE 0.4f            // root start radius, per unit of trunk foot radius
-#define STILT_ROOT_TIP_SHARE 0.6f               // root end radius, per unit of start radius
+#define STILT_ROOT_ANGLE_JITTER 0.3f        // largest random turn, per unit of root spacing
+#define STILT_ROOT_KNEE 0.5f                // control point share of the flat root length
+// Largest sideways control point shift, per unit of root reach.
+#define STILT_ROOT_BEND_JITTER 0.12f
+#define STILT_ROOT_RADIUS_SHARE 0.4f        // root start radius, per unit of trunk foot radius
+#define STILT_ROOT_TIP_SHARE 0.6f           // root end radius, per unit of start radius
 
 // The mangrove values follow a photo of real mangroves: a slim trunk, upright branches, a round
 // dense crown about as wide as tall, and light gray-brown bark. They were tuned on offline
 // renders against the photo, and the look takes priority over the quad count.
-#define MANGROVE_CROWN_RADIUS_SHARE 0.45f       // crown ellipsoid share of `crown_radius`
-#define MANGROVE_TRUNK_RADIUS_SHARE 0.035f      // trunk foot radius, per unit of tree height
+#define MANGROVE_CROWN_RADIUS_SHARE 0.45f         // crown ellipsoid share of `crown_radius`
+#define MANGROVE_TRUNK_RADIUS_SHARE 0.035f        // trunk foot radius, per unit of tree height
 #define MANGROVE_MIN_BRANCH_COUNT 18
 #define MANGROVE_LEAVES_PER_BRANCH 15
-#define MANGROVE_LEADER_LEAF_COUNT 20           // leaf cards at the trunk top
+#define MANGROVE_LEADER_LEAF_COUNT 20        // leaf cards at the trunk top
 // The branch starts spread from the crown bottom up to 45% of the crown height, and the branch
 // slope runs from -0.9 to 1.
 #define MANGROVE_BRANCH_START_LOW 0.0f
@@ -150,37 +151,37 @@
 // This share of the branch slope follows the branch start order, and the rest is random. With
 // fully random slopes, the crown would take a vase shape.
 #define MANGROVE_RISE_ORDER_SHARE 0.7f
-#define MANGROVE_BARK_SHADE 1.25f               // bark shade factor; lightens the bark
+#define MANGROVE_BARK_SHADE 1.25f        // bark shade factor; lightens the bark
 
 // `add_rounded_base` rounds the edge of the mangrove trunk foot with a quarter-circle fillet and
 // closes it with a flat disc. The trunk would otherwise end in an open ring above the ground.
-#define BASE_FILLET_SHARE 0.35f                 // fillet radius, per unit of trunk foot radius
+#define BASE_FILLET_SHARE 0.35f        // fillet radius, per unit of trunk foot radius
 #define BASE_FILLET_SEGMENTS 3
-#define FILLET_TURNS 0.25f                      // fillet arc: a quarter turn
+#define FILLET_TURNS 0.25f        // fillet arc: a quarter turn
 // Each mangrove also gets 3 or 4 base roots, from the trunk foot down to the ground 0.25 to 0.5
 // times `stilt_root_spread` away from the model's vertical axis.
 #define BASE_ROOT_MIN_COUNT 3
-#define BASE_ROOT_EXTRA_COUNT 2                 // random extra roots: 0 up to, not including, 2
-#define BASE_ROOT_START_SHARE 0.5f              // start offset from the trunk axis, per unit of
-                                                // trunk foot radius
+#define BASE_ROOT_EXTRA_COUNT 2        // random extra roots: 0 up to, not including, 2
+// Start offset from the trunk axis, per unit of trunk foot radius.
+#define BASE_ROOT_START_SHARE 0.5f
 #define BASE_ROOT_MIN_REACH 0.25f
 #define BASE_ROOT_REACH_RANGE 0.25f
-#define BASE_ROOT_SPREAD_SHARE 0.2f             // control point share of the flat root length
-#define BASE_ROOT_DROP_SHARE 0.5f               // control point drop, per unit of root drop
+#define BASE_ROOT_SPREAD_SHARE 0.2f        // control point share of the flat root length
+#define BASE_ROOT_DROP_SHARE 0.5f          // control point drop, per unit of root drop
 
-#define SHADE_MIN 0.45f                         // shade near the crown center
-#define SHADE_DEPTH_START 0.2f                  // depth in semi-axes where the shade starts to
-                                                // rise, up to 1 at the crown surface
-#define HEIGHT_SHADE_MIN 0.8f                   // shade factor at the crown bottom, 1 at the top
+#define SHADE_MIN 0.45f        // shade near the crown center
+// Depth in semi-axes where the shade starts to rise, up to 1 at the crown surface.
+#define SHADE_DEPTH_START 0.2f
+#define HEIGHT_SHADE_MIN 0.8f        // shade factor at the crown bottom, 1 at the top
 
 // `Crown` is the crown ellipsoid.
 typedef struct {
     ModelPoint center;
-    float flat_radius;                          // horizontal semi-axis
-    float half_height;                          // vertical semi-axis
-    float bottom;                               // height of the lowest point
-    float top;                                  // height of the highest point
-    float height;                               // `top` minus `bottom`
+    float flat_radius;        // horizontal semi-axis
+    float half_height;        // vertical semi-axis
+    float bottom;             // height of the lowest point
+    float top;                // height of the highest point
+    float height;             // `top` minus `bottom`
 } Crown;
 
 // `Curve` is a quadratic Bezier curve from `start` to `end`, pulled toward `control`.
@@ -192,11 +193,11 @@ typedef struct {
 
 // `TubeBase` is the rounded foot of a tube: its lowest ring and the fillet below it.
 typedef struct {
-    ModelPoint center;                          // center of the lowest tube ring
-    ModelPoint up;                              // unit tube direction at its foot
-    ModelPoint first_axis;                      // unit axes of the ring plane (`find_ring_axes`)
+    ModelPoint center;            // center of the lowest tube ring
+    ModelPoint up;                // unit tube direction at its foot
+    ModelPoint first_axis;        // unit axes of the ring plane (`find_ring_axes`)
     ModelPoint second_axis;
-    float radius;                               // radius of the lowest tube ring
+    float radius;        // radius of the lowest tube ring
     float fillet_radius;
 } TubeBase;
 
@@ -214,8 +215,8 @@ typedef struct {
     float branch_start_range;
     float branch_lowest_rise;
     float branch_rise_range;
-    float rise_order_share;                     // branch slope share that follows the start order
-    float bark_shade;                           // factor on the shade of all bark vertices
+    float rise_order_share;        // branch slope share that follows the start order
+    float bark_shade;              // factor on the shade of all bark vertices
 } TreeStyle;
 
 static const TreeStyle BROADLEAF_STYLE = {
@@ -323,8 +324,8 @@ static ModelPoint find_curve_point(const Curve *curve, float share) {
 static ModelPoint find_curve_direction(const Curve *curve, float share) {
     ModelPoint first_leg = subtract_points(curve->control, curve->start);
     ModelPoint second_leg = subtract_points(curve->end, curve->control);
-    ModelPoint direction = add_points(scale_point(first_leg, 1 - share),
-                                      scale_point(second_leg, share));
+    ModelPoint direction =
+        add_points(scale_point(first_leg, 1 - share), scale_point(second_leg, share));
     ModelPoint up = {
         .height = 1,
     };
@@ -335,9 +336,9 @@ static ModelPoint find_curve_direction(const Curve *curve, float share) {
 // `make_random_offset` returns a random vector with each coordinate from -1 to 1.
 static ModelPoint make_random_offset(uint32_t *random_state) {
     return (ModelPoint){
-        .x = next_signed_random(random_state),
-        .height = next_signed_random(random_state),
-        .y = next_signed_random(random_state),
+        .x = grass_next_signed_random(random_state),
+        .height = grass_next_signed_random(random_state),
+        .y = grass_next_signed_random(random_state),
     };
 }
 
@@ -376,8 +377,9 @@ static ModelPoint find_crown_normal(const Crown *crown, ModelPoint point) {
 static float find_shade(const Crown *crown, ModelPoint point) {
     ModelPoint offset = find_crown_offset(crown, point);
     float depth = sqrtf(find_dot_product(offset, offset));
-    float depth_shade = SHADE_MIN + (1 - SHADE_MIN) * smooth_step(SHADE_DEPTH_START, 1, depth);
-    float height_share = clamp_unit((point.height - crown->bottom) / crown->height);
+    float depth_shade =
+        SHADE_MIN + (1 - SHADE_MIN) * grass_smooth_step(SHADE_DEPTH_START, 1, depth);
+    float height_share = grass_clamp_unit((point.height - crown->bottom) / crown->height);
     float height_shade = HEIGHT_SHADE_MIN + (1 - HEIGHT_SHADE_MIN) * height_share;
     return depth_shade * height_shade;
 }
@@ -420,12 +422,12 @@ static TreeVertex make_ring_vertex(const Crown *crown, const Curve *center_curve
     ModelPoint first_axis;
     ModelPoint second_axis;
     find_ring_axes(find_curve_direction(center_curve, share), &first_axis, &second_axis);
-    float angle = FULL_TURN * side_index / side_count;
+    float angle = FULL_TURN * (float)side_index / (float)side_count;
     ModelPoint first_part = scale_point(first_axis, cosf(angle));
     ModelPoint second_part = scale_point(second_axis, sinf(angle));
     ModelPoint normal = add_points(first_part, second_part);
     ModelPoint position = add_points(center, scale_point(normal, radius));
-    return make_vertex(crown, position, normal, (float)side_index / side_count, share);
+    return make_vertex(crown, position, normal, (float)side_index / (float)side_count, share);
 }
 
 
@@ -437,15 +439,15 @@ static void add_tube(TreeTemplate *tree, const Crown *crown, const Curve *center
                      int segment_count) {
     for (int segment_index = 0; segment_index < segment_count; segment_index++) {
         // Curve parameters and radii of the segment's lower and upper rings.
-        float low_share = (float)segment_index / segment_count;
-        float high_share = (float)(segment_index + 1) / segment_count;
+        float low_share = (float)segment_index / (float)segment_count;
+        float high_share = (float)(segment_index + 1) / (float)segment_count;
         float low_radius = start_radius + (end_radius - start_radius) * low_share;
         float high_radius = start_radius + (end_radius - start_radius) * high_share;
         if (segment_index == 0)
             low_radius *= foot_flare;
 
-        // The corners follow the order of `add_tuft` (grass_tuft.c), which `draw_grass_vertices`
-        // expects: bottom left, bottom right, top left, top right.
+        // `grass_draw_vertices` expects the corner order of `grass_add_tuft` (grass_tuft.c):
+        // bottom left, bottom right, top left, top right.
         for (int side_index = 0; side_index < side_count; side_index++) {
             // A quad past the end of the bark list would overflow it; the rest of the tube is
             // left out.
@@ -478,7 +480,7 @@ static void add_tube(TreeTemplate *tree, const Crown *crown, const Curve *center
 static TreeVertex make_base_vertex(const Crown *crown, const TubeBase *base, float fillet_turns,
                                    int side_index, int side_count) {
     // Unit flat direction of the corner from the ring center.
-    float angle = FULL_TURN * side_index / side_count;
+    float angle = FULL_TURN * (float)side_index / (float)side_count;
     ModelPoint first_part = scale_point(base->first_axis, cosf(angle));
     ModelPoint second_part = scale_point(base->second_axis, sinf(angle));
     ModelPoint around = add_points(first_part, second_part);
@@ -493,13 +495,13 @@ static TreeVertex make_base_vertex(const Crown *crown, const TubeBase *base, flo
     ModelPoint position = subtract_points(ring_point, scale_point(base->up, drop));
     ModelPoint outward_part = scale_point(around, fillet_cosine);
     ModelPoint normal = subtract_points(outward_part, scale_point(base->up, fillet_sine));
-    return make_vertex(crown, position, normal, (float)side_index / side_count, 0);
+    return make_vertex(crown, position, normal, (float)side_index / (float)side_count, 0);
 }
 
 
-// `add_rounded_base` closes the foot of the tube around `center_curve`, whose lowest ring has
-// `radius` and `side_count` sides. It adds the bark quads of a fillet below that ring, then a
-// flat disc that closes the fillet.
+// `add_rounded_base` closes the foot of the tube around `center_curve`; the lowest tube ring has
+// `radius` and `side_count` sides. The function adds the bark quads of a fillet below that ring,
+// then a flat disc that closes the fillet.
 static void add_rounded_base(TreeTemplate *tree, const Crown *crown, const Curve *center_curve,
                              float radius, int side_count) {
     TubeBase base = {
@@ -513,8 +515,8 @@ static void add_rounded_base(TreeTemplate *tree, const Crown *crown, const Curve
     // Fillet rings, in the corner order of `add_tube`. The ring at the larger arc angle lies
     // lower, and gives the bottom corners.
     for (int segment_index = 0; segment_index < BASE_FILLET_SEGMENTS; segment_index++) {
-        float high_turns = FILLET_TURNS * segment_index / BASE_FILLET_SEGMENTS;
-        float low_turns = FILLET_TURNS * (segment_index + 1) / BASE_FILLET_SEGMENTS;
+        float high_turns = FILLET_TURNS * (float)segment_index / BASE_FILLET_SEGMENTS;
+        float low_turns = FILLET_TURNS * (float)(segment_index + 1) / BASE_FILLET_SEGMENTS;
         for (int side_index = 0; side_index < side_count; side_index++) {
             if (tree->bark_vertex_count + TREE_QUAD_VERTICES > MAX_TREE_BARK_VERTICES)
                 return;
@@ -528,7 +530,7 @@ static void add_rounded_base(TreeTemplate *tree, const Crown *crown, const Curve
     }
 
     // Disc slices, one per side, facing down. Each quad repeats the disc center in its two bottom
-    // corners. `draw_grass_vertices` then draws one empty triangle and one slice from the center
+    // corners. `grass_draw_vertices` then draws one empty triangle and one slice from the center
     // to two neighboring ring corners.
     ModelPoint disc_offset = scale_point(base.up, base.fillet_radius);
     ModelPoint disc_center = subtract_points(base.center, disc_offset);
@@ -537,7 +539,7 @@ static void add_rounded_base(TreeTemplate *tree, const Crown *crown, const Curve
         if (tree->bark_vertex_count + TREE_QUAD_VERTICES > MAX_TREE_BARK_VERTICES)
             return;
         TreeVertex *quad = &tree->bark_vertices[tree->bark_vertex_count];
-        float hub_u = (side_index + 0.5f) / side_count;
+        float hub_u = ((float)side_index + 0.5f) / (float)side_count;
         TreeVertex hub = make_vertex(crown, disc_center, down, hub_u, 0);
         quad[0] = hub;
         quad[1] = hub;
@@ -569,21 +571,21 @@ static void add_leaf_card(TreeTemplate *tree, const Crown *crown, ModelPoint anc
     ModelPoint fallback_side = {
         .x = 1,
     };
-    ModelPoint side_axis = normalize_point(find_cross_product(length_axis, side_reference),
-                                           fallback_side);
+    ModelPoint side_axis =
+        normalize_point(find_cross_product(length_axis, side_reference), fallback_side);
 
     // Card corners; the card base lies a little behind the anchor, toward the crown inside.
-    float card_length = crown->flat_radius *
-                        (LEAF_MIN_SIZE + LEAF_SIZE_RANGE * next_random(random_state));
+    float card_length =
+        crown->flat_radius * (LEAF_MIN_SIZE + LEAF_SIZE_RANGE * grass_next_random(random_state));
     float half_width = card_length * LEAF_ASPECT / 2;
     ModelPoint base = subtract_points(anchor, scale_point(length_axis, card_length * LEAF_INSET));
     ModelPoint tip = add_points(base, scale_point(length_axis, card_length));
     ModelPoint side = scale_point(side_axis, half_width);
 
-    // The corners follow the order of `add_tuft` (grass_tuft.c), which `draw_grass_vertices`
-    // expects: bottom left, bottom right, top left, top right. The game loads TGA images with the
-    // top row first (docs/game/drawing.md, "Image loaders"), and `v` = 0 is the top row of the
-    // leaf image. The tip corners take it; the top of the leaf image then lies at the card tip.
+    // `grass_draw_vertices` expects the corner order of `grass_add_tuft` (grass_tuft.c): bottom
+    // left, bottom right, top left, top right. The game loads TGA images with the top row first
+    // (docs/game/drawing.md, "Image loaders"), and `v` = 0 is the top row of the leaf image. The
+    // tip corners take it; the top of the leaf image then lies at the card tip.
     TreeVertex *quad = &tree->leaf_vertices[tree->leaf_vertex_count];
     const ModelPoint corners[TREE_QUAD_VERTICES] = {
         subtract_points(base, side),
@@ -594,11 +596,11 @@ static void add_leaf_card(TreeTemplate *tree, const Crown *crown, ModelPoint anc
     const float corner_u[TREE_QUAD_VERTICES] = {0, 1, 0, 1};
     const float corner_v[TREE_QUAD_VERTICES] = {1, 1, 0, 0};
     // Only the tip corners sway in the wind (trees.c), scaled by the card length; the base corners
-    // stay on the branch. One random shade and one sway phase apply to the whole card, which then
-    // stays flat as it moves.
+    // stay on the branch. One random shade and one sway phase apply to the whole card. The card
+    // then stays flat as it moves.
     const float corner_sway_share[TREE_QUAD_VERTICES] = {0, 0, 1, 1};
-    float card_shade = 1 + CARD_SHADE_VARIETY * next_signed_random(random_state);
-    float sway_phase = next_random(random_state);
+    float card_shade = 1 + CARD_SHADE_VARIETY * grass_next_signed_random(random_state);
+    float sway_phase = grass_next_random(random_state);
     for (int corner_index = 0; corner_index < TREE_QUAD_VERTICES; corner_index++) {
         ModelPoint corner = corners[corner_index];
         TreeVertex vertex = make_vertex(crown, corner, find_crown_normal(crown, corner),
@@ -619,11 +621,12 @@ static Crown make_crown(const TreeSize *size, const TreeStyle *style) {
     float half_height = crown_height / 2;
     float radius_share = style->crown_radius_share;
     return (Crown){
-        .center = {
-            .x = size->crown_x,
-            .height = size->crown_bottom + half_height,
-            .y = size->crown_y,
-        },
+        .center =
+            {
+                .x = size->crown_x,
+                .height = size->crown_bottom + half_height,
+                .y = size->crown_y,
+            },
         .flat_radius = size->crown_radius * radius_share,
         .half_height = half_height,
         .bottom = size->crown_bottom,
@@ -634,7 +637,8 @@ static Crown make_crown(const TreeSize *size, const TreeStyle *style) {
 
 
 // `make_trunk_curve` returns the trunk curve, from the trunk foot at `foot_height` on the model's
-// vertical axis up to a point above the crown center. The trunk leans toward the crown, with a small random bend.
+// vertical axis up to a point above the crown center. The trunk leans toward the crown, with a
+// small random bend.
 static Curve make_trunk_curve(float foot_height, const Crown *crown, uint32_t *random_state) {
     ModelPoint foot = {
         .height = foot_height,
@@ -646,7 +650,7 @@ static Curve make_trunk_curve(float foot_height, const Crown *crown, uint32_t *r
     };
 
     // The control point moves only sideways from the middle. The trunk height then changes
-    // linearly along the curve, which `add_branch` relies on.
+    // linearly along the curve, and `add_branch` relies on this.
     float bend = (top.height - foot.height) * TRUNK_BEND_SHARE;
     ModelPoint bend_offset = scale_point(make_random_offset(random_state), bend);
     bend_offset.height = 0;
@@ -665,11 +669,10 @@ static Curve make_trunk_curve(float foot_height, const Crown *crown, uint32_t *r
 // little above the start. Its slope mixes a random share with the branch start order
 // `spread_share`, by the `rise_order_share` of `style`.
 static ModelPoint find_branch_end(const Crown *crown, const TreeStyle *style, float angle,
-                                  float start_height, float spread_share,
-                                  uint32_t *random_state) {
+                                  float start_height, float spread_share, uint32_t *random_state) {
     // With an ordered slope, the low branches reach the lower crown side and the high ones its
-    // top, which rounds the crown bottom.
-    float rise_random = next_random(random_state);
+    // top. This order rounds the crown bottom.
+    float rise_random = grass_next_random(random_state);
     float order_share = style->rise_order_share;
     float rise_share = rise_random * (1 - order_share) + spread_share * order_share;
 
@@ -695,7 +698,7 @@ static ModelPoint find_branch_end(const Crown *crown, const TreeStyle *style, fl
 // foot to 1 at the top. The trunk height changes linearly along its curve (`make_trunk_curve`).
 static float find_trunk_share(const Curve *trunk_curve, float height) {
     float trunk_span = trunk_curve->end.height - trunk_curve->start.height;
-    return clamp_unit((height - trunk_curve->start.height) / trunk_span);
+    return grass_clamp_unit((height - trunk_curve->start.height) / trunk_span);
 }
 
 
@@ -706,14 +709,15 @@ static void add_branch(TreeTemplate *tree, const Crown *crown, const TreeStyle *
                        const Curve *trunk_curve, float trunk_radius, int branch_index,
                        int branch_count, uint32_t *random_state) {
     // Branch start, on the part of the crown height that `style` sets for the branch starts.
-    float spread_share = (branch_index + next_random(random_state)) / branch_count;
+    float spread_share =
+        ((float)branch_index + grass_next_random(random_state)) / (float)branch_count;
     float start_share = style->branch_start_low + style->branch_start_range * spread_share;
     float start_height = crown->bottom + crown->height * start_share;
     float trunk_share = find_trunk_share(trunk_curve, start_height);
     ModelPoint start = find_curve_point(trunk_curve, trunk_share);
-    float angle = GOLDEN_ANGLE * branch_index + next_random(random_state);
-    ModelPoint end = find_branch_end(crown, style, angle, start.height, spread_share,
-                                     random_state);
+    float angle = GOLDEN_ANGLE * (float)branch_index + grass_next_random(random_state);
+    ModelPoint end =
+        find_branch_end(crown, style, angle, start.height, spread_share, random_state);
 
     // Branch curve, arched up by lifting its middle control point.
     ModelPoint middle = scale_point(add_points(start, end), 0.5f);
@@ -735,7 +739,8 @@ static void add_branch(TreeTemplate *tree, const Crown *crown, const TreeStyle *
     // Leaf cards, anchored on the curve, one in each equal slice of the outer branch part.
     int leaf_count = style->leaves_per_branch;
     for (int leaf_index = 0; leaf_index < leaf_count; leaf_index++) {
-        float leaf_share = (leaf_index + next_random(random_state)) / leaf_count;
+        float leaf_share =
+            ((float)leaf_index + grass_next_random(random_state)) / (float)leaf_count;
         ModelPoint anchor = find_curve_point(&branch_curve, LEAF_START + LEAF_RANGE * leaf_share);
         add_leaf_card(tree, crown, anchor, random_state);
     }
@@ -747,7 +752,8 @@ static void add_branch(TreeTemplate *tree, const Crown *crown, const TreeStyle *
 static void add_leader_leaves(TreeTemplate *tree, const Crown *crown, const Curve *trunk_curve,
                               int leaf_count, uint32_t *random_state) {
     for (int leaf_index = 0; leaf_index < leaf_count; leaf_index++) {
-        float leaf_share = (leaf_index + next_random(random_state)) / leaf_count;
+        float leaf_share =
+            ((float)leaf_index + grass_next_random(random_state)) / (float)leaf_count;
         float curve_share = LEADER_LEAF_START + LEADER_LEAF_RANGE * leaf_share;
         ModelPoint anchor = find_curve_point(trunk_curve, curve_share);
         add_leaf_card(tree, crown, anchor, random_state);
@@ -761,14 +767,15 @@ static void add_leader_leaves(TreeTemplate *tree, const Crown *crown, const Curv
 static Curve make_stilt_root_curve(const TreeSize *size, const Curve *trunk_curve, float angle,
                                    uint32_t *random_state) {
     // Root start, at a random height on the trunk.
-    float start_random = next_random(random_state);
+    float start_random = grass_next_random(random_state);
     float start_share = STILT_ROOT_LOWEST_START + STILT_ROOT_START_RANGE * start_random;
     float start_height = size->stilt_root_top * start_share;
     float trunk_share = find_trunk_share(trunk_curve, start_height);
     ModelPoint start = find_curve_point(trunk_curve, trunk_share);
 
     // Root end, at the trunk foot height of the game model.
-    float reach_share = STILT_ROOT_MIN_REACH + STILT_ROOT_REACH_RANGE * next_random(random_state);
+    float reach_share =
+        STILT_ROOT_MIN_REACH + STILT_ROOT_REACH_RANGE * grass_next_random(random_state);
     float reach = size->stilt_root_spread * reach_share;
     ModelPoint end = {
         .x = cosf(angle) * reach,
@@ -780,10 +787,10 @@ static Curve make_stilt_root_curve(const TreeSize *size, const Curve *trunk_curv
     // sideways at random, at right angles to `angle`. The root then bows outward and bends a
     // little to one side.
     float drop = start.height - end.height;
-    float bend = STILT_ROOT_BEND_JITTER * reach * next_signed_random(random_state);
-    float control_random = next_random(random_state);
-    float control_drop = STILT_ROOT_MIN_CONTROL_DROP +
-                         STILT_ROOT_CONTROL_DROP_RANGE * control_random;
+    float bend = STILT_ROOT_BEND_JITTER * reach * grass_next_signed_random(random_state);
+    float control_random = grass_next_random(random_state);
+    float control_drop =
+        STILT_ROOT_MIN_CONTROL_DROP + STILT_ROOT_CONTROL_DROP_RANGE * control_random;
     ModelPoint control = {
         .x = start.x + (end.x - start.x) * STILT_ROOT_KNEE - sinf(angle) * bend,
         .height = start.height - drop * control_drop,
@@ -798,17 +805,19 @@ static Curve make_stilt_root_curve(const TreeSize *size, const Curve *trunk_curv
 
 
 // `add_root_fork` adds the bark tube of a fork that leaves the stilt root `root_curve` near the
-// ground. `angle` is the flat root direction and `root_start_radius` the root start radius. The fork
-// turns at random from `angle`, and ends on the ground near the root end.
+// ground. `angle` is the flat root direction and `root_start_radius` the root start radius. The
+// fork turns at random from `angle`, and ends on the ground near the root end.
 static void add_root_fork(TreeTemplate *tree, const TreeSize *size, const Crown *crown,
                           const Curve *root_curve, float angle, float root_start_radius,
                           uint32_t *random_state) {
     // Fork curve, with its control point halfway along it and a little below the fork start.
-    float fork_share = STILT_FORK_MIN_SHARE + STILT_FORK_SHARE_RANGE * next_random(random_state);
+    float fork_share =
+        STILT_FORK_MIN_SHARE + STILT_FORK_SHARE_RANGE * grass_next_random(random_state);
     ModelPoint start = find_curve_point(root_curve, fork_share);
-    float fork_angle = angle + STILT_FORK_TURN * next_signed_random(random_state);
+    float fork_angle = angle + STILT_FORK_TURN * grass_next_signed_random(random_state);
     float root_reach = hypotf(root_curve->end.x, root_curve->end.y);
-    float reach_share = STILT_FORK_MIN_REACH + STILT_FORK_REACH_RANGE * next_random(random_state);
+    float reach_share =
+        STILT_FORK_MIN_REACH + STILT_FORK_REACH_RANGE * grass_next_random(random_state);
     float reach = root_reach * reach_share;
     ModelPoint end = {
         .x = cosf(fork_angle) * reach,
@@ -837,19 +846,18 @@ static void add_root_fork(TreeTemplate *tree, const TreeSize *size, const Crown 
 // `STILT_ROOT_ANGLE_JITTER` of the root spacing, either way.
 static float find_root_angle(float first_angle, int root_index, int root_count,
                              uint32_t *random_state) {
-    float jitter = STILT_ROOT_ANGLE_JITTER * next_signed_random(random_state);
-    return first_angle + FULL_TURN * (root_index + jitter) / root_count;
+    float jitter = STILT_ROOT_ANGLE_JITTER * grass_next_signed_random(random_state);
+    return first_angle + FULL_TURN * ((float)root_index + jitter) / (float)root_count;
 }
 
 
 // `add_stilt_roots` adds the bark tubes of the stilt roots and their forks. The roots are spread
 // evenly around the trunk from a random first direction, and each one turns a little at random.
 static void add_stilt_roots(TreeTemplate *tree, const TreeSize *size, const Crown *crown,
-                            const Curve *trunk_curve, float trunk_radius,
-                            uint32_t *random_state) {
-    int root_count = STILT_ROOT_MIN_COUNT +
-                     (int)(next_random(random_state) * STILT_ROOT_EXTRA_COUNT);
-    float first_angle = FULL_TURN * next_random(random_state);
+                            const Curve *trunk_curve, float trunk_radius, uint32_t *random_state) {
+    int root_count =
+        STILT_ROOT_MIN_COUNT + (int)(grass_next_random(random_state) * STILT_ROOT_EXTRA_COUNT);
+    float first_angle = FULL_TURN * grass_next_random(random_state);
     float start_radius = trunk_radius * STILT_ROOT_RADIUS_SHARE;
     float end_radius = start_radius * STILT_ROOT_TIP_SHARE;
     for (int root_index = 0; root_index < root_count; root_index++) {
@@ -857,7 +865,7 @@ static void add_stilt_roots(TreeTemplate *tree, const TreeSize *size, const Crow
         Curve root_curve = make_stilt_root_curve(size, trunk_curve, angle, random_state);
         add_tube(tree, crown, &root_curve, start_radius, end_radius, 1, STILT_ROOT_SIDES,
                  STILT_ROOT_SEGMENTS);
-        if (next_random(random_state) < STILT_FORK_CHANCE)
+        if (grass_next_random(random_state) < STILT_FORK_CHANCE)
             add_root_fork(tree, size, crown, &root_curve, angle, start_radius, random_state);
     }
 }
@@ -876,7 +884,8 @@ static Curve make_base_root_curve(const TreeSize *size, const Curve *trunk_curve
         .height = foot.height,
         .y = foot.y + sinf(angle) * start_offset,
     };
-    float reach_share = BASE_ROOT_MIN_REACH + BASE_ROOT_REACH_RANGE * next_random(random_state);
+    float reach_share =
+        BASE_ROOT_MIN_REACH + BASE_ROOT_REACH_RANGE * grass_next_random(random_state);
     float reach = size->stilt_root_spread * reach_share;
     ModelPoint end = {
         .x = cosf(angle) * reach,
@@ -900,19 +909,19 @@ static Curve make_base_root_curve(const TreeSize *size, const Curve *trunk_curve
 }
 
 
-// `add_base_roots` adds the bark tubes of the base roots, which leave the trunk foot. As in
+// `add_base_roots` adds the bark tubes of the base roots. These roots leave the trunk foot. As in
 // `add_stilt_roots`, they are spread evenly around the trunk, and each one turns a little.
 static void add_base_roots(TreeTemplate *tree, const TreeSize *size, const Crown *crown,
                            const Curve *trunk_curve, float trunk_radius, uint32_t *random_state) {
-    int root_count = BASE_ROOT_MIN_COUNT +
-                     (int)(next_random(random_state) * BASE_ROOT_EXTRA_COUNT);
-    float first_angle = FULL_TURN * next_random(random_state);
+    int root_count =
+        BASE_ROOT_MIN_COUNT + (int)(grass_next_random(random_state) * BASE_ROOT_EXTRA_COUNT);
+    float first_angle = FULL_TURN * grass_next_random(random_state);
     float start_radius = trunk_radius * STILT_ROOT_RADIUS_SHARE;
     float end_radius = start_radius * STILT_ROOT_TIP_SHARE;
     for (int root_index = 0; root_index < root_count; root_index++) {
         float angle = find_root_angle(first_angle, root_index, root_count, random_state);
-        Curve root_curve = make_base_root_curve(size, trunk_curve, trunk_radius, angle,
-                                                random_state);
+        Curve root_curve =
+            make_base_root_curve(size, trunk_curve, trunk_radius, angle, random_state);
         add_tube(tree, crown, &root_curve, start_radius, end_radius, 1, STILT_ROOT_SIDES,
                  STILT_ROOT_SEGMENTS);
     }
@@ -943,9 +952,9 @@ static void find_template_bounds(TreeTemplate *tree) {
 }
 
 
-// `build_tree_template` builds the bark and leaf quads of one tree in `tree`, for the game model
-// size `size`. The same `seed` always gives the same tree.
-void build_tree_template(const TreeSize *size, uint32_t seed, TreeTemplate *tree) {
+// `trees_build_tree_template` builds the bark and leaf quads of one tree in `tree`, for the game
+// model size `size`. The same `seed` always gives the same tree.
+void trees_build_tree_template(const TreeSize *size, uint32_t seed, TreeTemplate *tree) {
     // `| 1` keeps the xorshift state nonzero; a zero state would stay zero and give the same
     // number forever.
     uint32_t random_state = hash_cell((int32_t)seed, 0, TEMPLATE_SALT) | 1;
@@ -974,9 +983,9 @@ void build_tree_template(const TreeSize *size, uint32_t seed, TreeTemplate *tree
     }
 
     // Branches with their leaves, then the trunk top leaves.
-    float extra_branch_random = next_random(&random_state);
-    int branch_count = style->min_branch_count +
-                       (int)(extra_branch_random * style->extra_branch_count);
+    float extra_branch_random = grass_next_random(&random_state);
+    int branch_count =
+        style->min_branch_count + (int)(extra_branch_random * (float)style->extra_branch_count);
     for (int branch_index = 0; branch_index < branch_count; branch_index++)
         add_branch(tree, &crown, style, &trunk_curve, trunk_radius, branch_index, branch_count,
                    &random_state);

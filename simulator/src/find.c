@@ -7,16 +7,16 @@
 #include "sim.h"
 #include "simulator.h"
 
-#define WORLD_MIN_METERS 10.0f            // route ends stay this far inside the map edges
-#define WORLD_MAX_METERS 6390.0f          // map size (6400 m) minus the same margin
-#define FIND_RANDOM_SEED 12345u           // fixed seed: each call lists the same routes
-#define MIN_SPOT_CLEARANCE_METERS 25.0f   // clearance needed at both route ends
-#define MAX_START_ATTEMPTS 1000           // start draws before the last one is kept
-#define MAX_SPOT_ATTEMPTS 2000            // failed start and end draws together
-#define MIN_ROUTE_METERS 250.0f           // shortest straight distance between the route ends
-#define ROUTE_RANGE_METERS 450.0f         // random part: route ends lie 250 to 700 m apart
-#define FIND_SEARCH_BUDGET 500            // node expansions; a slower search counts as failed
-#define TURN_DEGREES 30.0f                // smallest direction change that counts as a turn
+#define WORLD_MIN_METERS 10.0f                 // route ends stay this far inside the map edges
+#define WORLD_MAX_METERS 6390.0f               // map size (6400 m) minus the same margin
+#define FIND_RANDOM_SEED 12345u                // fixed seed: each call lists the same routes
+#define MIN_SPOT_CLEARANCE_METERS 25.0f        // clearance needed at both route ends
+#define MAX_START_ATTEMPTS 1000                // start draws before the last one is kept
+#define MAX_SPOT_ATTEMPTS 2000                 // failed start and end draws together
+#define MIN_ROUTE_METERS 250.0f                // shortest straight distance between route ends
+#define ROUTE_RANGE_METERS 450.0f              // random part: route ends lie 250 to 700 m apart
+#define FIND_SEARCH_BUDGET 500                 // node expansions; slower searches count as failed
+#define TURN_DEGREES 30.0f                     // smallest direction change that counts as a turn
 #define HALF_TURN_DEGREES 180
 #define MEASURE_STEP_METERS 2.0f          // distance between width samples along the path
 #define END_EXCLUSION_METERS 30.0f        // no width samples this close to a route end
@@ -24,12 +24,12 @@
 #define MIN_SEGMENT_METERS 1e-3f          // shorter path segments have no usable direction
 #define NO_PASSAGE_METERS 1e9f            // narrowest half width before the first sample
 
-// Chamfer distance costs: a straight step costs 3 and a diagonal step 4, which approximates the
-// ratio 1 : sqrt(2). Distances are thus counted in thirds of a cell.
+// Chamfer distance costs: a straight step costs 3 and a diagonal step 4. The ratio 3 : 4
+// approximates 1 : sqrt(2). Distances are thus counted in thirds of a cell.
 #define STRAIGHT_STEP_COST 3
 #define DIAGONAL_STEP_COST 4
-#define FAR_COST (1 << 28)                // distance of a cell not reached yet; far from overflow
-#define NEIGHBOR_COUNT 4                  // neighbors that each sweep has already visited
+#define FAR_COST (1 << 28)        // distance of a cell not reached yet; far from overflow
+#define NEIGHBOR_COUNT 4          // neighbors that each sweep has already visited
 
 // Cell visit order of relax_distances(): `FORWARD_SWEEP` starts at cell (0, 0) and goes row by
 // row, and `BACKWARD_SWEEP` starts at the last cell and goes the other way.
@@ -44,9 +44,9 @@ typedef struct {
 
 // Shape of a found path, computed by measure_route().
 typedef struct {
-    float length_meters;                  // path length from the start to the last path point
-    int turn_count;                       // direction changes larger than `TURN_DEGREES`
-    float narrowest_half_width_meters;    // smallest passage half width along the path
+    float length_meters;                      // path length from the start to the last path point
+    int turn_count;                           // direction changes larger than `TURN_DEGREES`
+    float narrowest_half_width_meters;        // smallest passage half width along the path
 } RouteShape;
 
 // Distance in meters from each cell to the nearest cell that blocks the measured terrain class,
@@ -139,7 +139,7 @@ static void compute_clearance(int terrain_class) {
     relax_distances(distance_thirds, FORWARD_SWEEP);
     relax_distances(distance_thirds, BACKWARD_SWEEP);
     for (int cell_index = 0; cell_index < cell_count; cell_index++) {
-        float cells = distance_thirds[cell_index] / (float)STRAIGHT_STEP_COST;
+        float cells = (float)distance_thirds[cell_index] / (float)STRAIGHT_STEP_COST;
         cell_clearance[cell_index] = cells * GC_CELL_METERS;
     }
     free(distance_thirds);
@@ -148,8 +148,8 @@ static void compute_clearance(int terrain_class) {
 
 // get_clearance returns the clearance of the cell that holds `point`, or 0 outside the grid.
 static float get_clearance(V2 point) {
-    int cell_x = get_cell_coordinate(point.x);
-    int cell_y = get_cell_coordinate(point.y);
+    int cell_x = sim_get_cell_coordinate(point.x);
+    int cell_y = sim_get_cell_coordinate(point.y);
     if (gc_is_outside_grid(cell_x, cell_y))
         return 0;
     int cell_index = get_cell_index(cell_x, cell_y);
@@ -175,7 +175,7 @@ static float get_half_width(V2 point) {
         for (int offset_x = -r; offset_x <= r; offset_x++) {
             if (offset_x * offset_x + offset_y * offset_y > r_squared)
                 continue;
-            V2 offset = v2(offset_x * GC_CELL_METERS, offset_y * GC_CELL_METERS);
+            V2 offset = v2((float)offset_x * GC_CELL_METERS, (float)offset_y * GC_CELL_METERS);
             float clearance = get_clearance(add(point, offset));
             if (clearance > half_width)
                 half_width = clearance;
@@ -187,8 +187,8 @@ static float get_half_width(V2 point) {
 
 // draw_map_point returns a random point on the map, drawn uniformly.
 static V2 draw_map_point(unsigned *random_state) {
-    float x = draw_random_fraction(random_state) * MAP_SIZE_METERS;
-    float y = draw_random_fraction(random_state) * MAP_SIZE_METERS;
+    float x = sim_draw_random_fraction(random_state) * MAP_SIZE_METERS;
+    float y = sim_draw_random_fraction(random_state) * MAP_SIZE_METERS;
     return v2(x, y);
 }
 
@@ -221,8 +221,8 @@ static bool draw_route_ends(unsigned *random_state, V2 *start, V2 *end) {
 
     // The end lies in a random direction from the start, on the map and in open terrain.
     for (;;) {
-        float angle = draw_random_fraction(random_state) * 2 * PI;
-        float range_fraction = draw_random_fraction(random_state);
+        float angle = sim_draw_random_fraction(random_state) * 2 * PI;
+        float range_fraction = sim_draw_random_fraction(random_state);
         float d = MIN_ROUTE_METERS + range_fraction * ROUTE_RANGE_METERS;        // start to end
         V2 offset = v2(cosf(angle) * d, sinf(angle) * d);
         *end = add(*start, offset);
@@ -245,16 +245,17 @@ static bool run_test_search(GcRequest *search, bool is_forward, V2 start, V2 end
     // game/mover_steps.c returns for a unit.
     float corner_gap = 2 * unit_type->radius;
     int terrain_class = unit_type->terrain_class;
-    float tolerance = 0;                             // the search must reach `end` itself
+    float tolerance = 0;        // the search must reach `end` itself
     gc_start_search(search, is_forward, start.x, start.y, end.x, end.y, terrain_class, corner_gap,
                     tolerance);
     return gc_update_search(search, FIND_SEARCH_BUDGET) == GC_SEARCH_FOUND;
 }
 
 
-// search_test_route searches a path for `unit_type` from `start` to `end` with the game search.
-// It stores the path in `path_points` and returns its point count, or 0 when no path is found.
-int search_test_route(V2 start, V2 end, const UnitType *unit_type) {
+// `find_search_test_route` searches a path for `unit_type` from `start` to `end` with the game
+// search. It stores the path in `sim_path_points` and returns its point count, or 0 when no path
+// is found.
+int find_search_test_route(V2 start, V2 end, const UnitType *unit_type) {
     GcRequest search;
     gc_init_request(&search);
 
@@ -265,13 +266,13 @@ int search_test_route(V2 start, V2 end, const UnitType *unit_type) {
         is_found = run_test_search(&search, GC_SEARCH_BACKWARD, start, end, unit_type);
     int point_count = 0;
     if (is_found)
-        point_count = gc_get_path(&search, path_points, MAX_WAYPOINTS);
+        point_count = gc_get_path(&search, sim_path_points, MAX_WAYPOINTS);
     gc_free_request(&search);
     return point_count;
 }
 
 
-// measure_route measures the path that `path_points` holds, with `point_count` points after
+// measure_route measures the path that `sim_path_points` holds, with `point_count` points after
 // `start`: its length, its turns, and the narrowest passage along it.
 static RouteShape measure_route(V2 start, V2 end, int point_count) {
     // Two segment directions with a smaller dot product than `turn_cosine` form a turn.
@@ -284,7 +285,7 @@ static RouteShape measure_route(V2 start, V2 end, int point_count) {
     V2 previous_point = start;
     V2 previous_direction = v2(0, 0);
     for (int point_index = 0; point_index < point_count; point_index++) {
-        V2 point = get_pair_point(path_points, point_index);
+        V2 point = sim_get_pair_point(sim_path_points, point_index);
         V2 segment = sub(point, previous_point);
         float length = len(segment);
         if (length < MIN_SEGMENT_METERS)
@@ -294,8 +295,11 @@ static RouteShape measure_route(V2 start, V2 end, int point_count) {
         if (has_previous_segment && dot(direction, previous_direction) < turn_cosine)
             shape.turn_count++;
 
-        // Points near the route ends are not sampled. TODO: confirm why.
-        for (float along = 0; along < length; along += MEASURE_STEP_METERS) {
+        // A float accumulator could add or drop a sample through rounding; an integer count
+        // cannot. Points near the route ends are not sampled. TODO: confirm why.
+        int sample_count = (int)ceilf(length / MEASURE_STEP_METERS);
+        for (int sample_index = 0; sample_index < sample_count; sample_index++) {
+            float along = (float)sample_index * MEASURE_STEP_METERS;
             V2 measured = add(previous_point, mul(direction, along));
             float d_start = len(sub(measured, start));        // distance from the route start
             float d_end = len(sub(measured, end));            // distance from the route end
@@ -319,7 +323,7 @@ static RouteShape measure_route(V2 start, V2 end, int point_count) {
 // route with a path, it prints the route ends, the straight distance, the ratio of path length to
 // straight distance, the turn count, and the narrowest passage half width.
 void find_spots(const char *searched_map_name, int try_count) {
-    load_map(searched_map_name);
+    maps_load_map(searched_map_name);
     compute_clearance(MEDIUM_TANK.terrain_class);
     unsigned random_state = FIND_RANDOM_SEED;
     printf("map %s: sx sy dx dy straight ratio turns narrowest(m)\n", searched_map_name);
@@ -330,7 +334,7 @@ void find_spots(const char *searched_map_name, int try_count) {
         V2 end;
         if (!draw_route_ends(&random_state, &start, &end))
             continue;
-        int point_count = search_test_route(start, end, &MEDIUM_TANK);
+        int point_count = find_search_test_route(start, end, &MEDIUM_TANK);
         if (point_count < 1)
             continue;
 

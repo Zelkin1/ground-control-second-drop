@@ -4,24 +4,24 @@
 #include "sim.h"
 
 
-// `get_corner_gap` returns the distance that a unit's path search keeps between blocked cell
+// `mover_get_corner_gap` returns the distance that a unit's path search keeps between blocked cell
 // corners and the path corners next to them: one unit diameter, as in the base game.
 // TODO: confirm why the game uses a diameter.
-float get_corner_gap(const Unit *unit) {
+float mover_get_corner_gap(const Unit *unit) {
     return 2 * unit->unit_type->radius;
 }
 
 
-// `search_path` runs a game path search from the unit's position to `destination`, with parked
-// squads marked as blocked cells for the time of the search. It returns true when a path was
-// found within `expansion_budget` node expansions; the path stays in `search`.
-bool search_path(const Unit *unit, V2 destination, float tolerance, int expansion_budget,
-                 GcRequest *search) {
+// `mover_search_path` runs a game path search from the unit's position to `destination`, with
+// parked squads marked as blocked cells for the time of the search. It returns true when a path
+// was found within `expansion_budget` node expansions; the path stays in `search`.
+bool mover_search_path(const Unit *unit, V2 destination, float tolerance, int expansion_budget,
+                       GcRequest *search) {
     gc_init_request(search);
     V2 from = unit->position;
     int terrain_class = unit->unit_type->terrain_class;
-    float corner_gap = get_corner_gap(unit);
-    stamp_parked_for_search(&squads[unit->squad_index], from, destination);
+    float corner_gap = mover_get_corner_gap(unit);
+    coordination_stamp_parked_for_search(&sim_squads[unit->squad_index], from, destination);
 
     // When the forward search fails or uses up its budget, a second search grows from the
     // destination back to the unit. TODO: confirm in which cases it finds a path.
@@ -34,12 +34,12 @@ bool search_path(const Unit *unit, V2 destination, float tolerance, int expansio
         is_found = gc_update_search(search, expansion_budget) == GC_SEARCH_FOUND;
     }
 
-    unstamp_parked();
+    coordination_unstamp_parked();
     return is_found;
 }
 
 
-// `steer_to` returns the steering input in [-1, 1] that turns the unit's heading toward
+// `mover_steer_to` returns the steering input in [-1, 1] that turns the unit's heading toward
 // `direction`, as the game's `SteerTo` (0x511400) does. The sign is -1 when `direction` lies
 // counterclockwise from the heading, with y pointing up.
 //
@@ -50,7 +50,7 @@ bool search_path(const Unit *unit, V2 destination, float tolerance, int expansio
 //                             \   |         /
 //                                 o
 //
-float steer_to(const Unit *unit, V2 direction) {
+float mover_steer_to(const Unit *unit, V2 direction) {
     bool is_left = direction.x * unit->heading.y < direction.y * unit->heading.x;
     float side = is_left ? -1.0f : 1.0f;
     float alignment = dot(direction, unit->heading);
@@ -65,34 +65,35 @@ float steer_to(const Unit *unit, V2 direction) {
 }
 
 
-// `steer_to_facing` steers toward the unit's facing direction, or returns 0 when the unit has
-// none.
-float steer_to_facing(const Unit *unit) {
+// `mover_steer_to_facing` steers toward the unit's facing direction, or returns 0 when the unit
+// has none.
+float mover_steer_to_facing(const Unit *unit) {
     if (length_squared(unit->facing) > 0)
-        return steer_to(unit, unit->facing);
+        return mover_steer_to(unit, unit->facing);
     return 0;
 }
 
 
-// `accelerate` adds one tick of acceleration along the drive direction, scaled by `throttle`.
-// The drive direction points backward while the unit reverses.
-void accelerate(Unit *unit, float throttle) {
-    float gain = unit->acceleration * tick_seconds * throttle;
-    V2 drive_direction = get_drive_direction(unit);
+// `mover_accelerate` adds one tick of acceleration along the drive direction, scaled by
+// `throttle`. The drive direction points backward while the unit reverses.
+void mover_accelerate(Unit *unit, float throttle) {
+    float gain = unit->acceleration * sim_tick_seconds * throttle;
+    V2 drive_direction = sim_get_drive_direction(unit);
     unit->velocity = add(unit->velocity, mul(drive_direction, gain));
 }
 
 
-// `accelerate_toward_speed` picks the throttle that would close the gap to `target_speed` over
-// `time_constant_seconds`. It never brakes: the throttle is clamped to [0, 1], and only friction
-// slows the unit down.
-void accelerate_toward_speed(Unit *unit, float target_speed, float time_constant_seconds) {
-    float v = dot(unit->velocity, get_drive_direction(unit));        // speed along drive direction
+// `mover_accelerate_toward_speed` picks the throttle that would close the gap to `target_speed`
+// over `time_constant_seconds`. It never brakes: the throttle is clamped to [0, 1], and only
+// friction slows the unit down.
+void mover_accelerate_toward_speed(Unit *unit, float target_speed, float time_constant_seconds) {
+    float v =
+        dot(unit->velocity, sim_get_drive_direction(unit));        // speed along drive direction
     float rate = (target_speed - v) / time_constant_seconds;
 
-    // The friction that `apply_friction()` removes each tick is added back. Otherwise, the unit
-    // would settle below `target_speed`.
-    float a = rate + unit->unit_type->friction;                      // acceleration needed
+    // The friction that `physics_apply_friction()` removes each tick is added back. Otherwise, the
+    // unit would settle below `target_speed`.
+    float a = rate + unit->unit_type->friction;        // acceleration needed
     float throttle = a / unit->acceleration;
-    accelerate(unit, clamp_float(throttle, 0, 1));
+    mover_accelerate(unit, clamp_float(throttle, 0, 1));
 }

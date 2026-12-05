@@ -7,43 +7,24 @@
 // docs/game/squads.md, section "Guard order", and docs/game/interface.md describe the game
 // functions.
 //
-// Addresses are locations in gc.exe, and offsets are byte positions inside game objects. A
-// `*_STOLEN_BYTES` value is the length of the whole instructions that a hook overwrites at the
-// start of the hooked function.
+// The gc.exe addresses and the stolen byte counts of the hooks are in the gc_*.h headers
+// (mod/game/), and the offsets below are byte positions inside game objects.
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <windows.h>
 
 #include "mod.h"
-#include "game_entity.h"
-#include "sim.h"
+#include "gc_input.h"
+#include "pathfinding.h"
 #include "dropship.h"
 
-// Game order builder, and the view mouse handler, which calls it for a click in the 3D view.
-// A return address between the handler start and end marks a call from that handler.
-#define ORDER_BUILDER_ADDRESS 0x4b6f90
-#define ORDER_BUILDER_STOLEN_BYTES 7
-#define VIEW_MOUSE_HANDLER_START 0x4d09f0
-#define VIEW_MOUSE_HANDLER_END 0x4d0f70
-#define INTERFACE_CURSOR_ENTITY 0x9e4          // game interface: 16-bit id of the cursor entity
-#define NO_ENTITY 600                          // entity id of an order or cursor without entity
-// Client entity table, an array of pointers indexed by entity id, and the offsets of the
-// entity type and of the position that the client shows, x, height, y floats.
-#define CLIENT_ENTITY_TABLE_ADDRESS 0x6e6320
-#define CLIENT_ENTITY_TYPE 4
-#define CLIENT_ENTITY_SHOWN_POSITION 0x44
-
-// Game `Squad::MoveTo`, and the guard update, which calls it to send a guarding squad to a
-// random point near the guarded entity. The guarded entity is at `SQUAD_GUARDED_ENTITY` in the
+// The guard update calls the game `Squad::MoveTo` to send a guarding squad to a random point
+// near the guarded entity. The guarded entity is at `SQUAD_GUARDED_ENTITY` in the
 // server squad.
-#define SQUAD_MOVE_ADDRESS 0x504df0
-#define SQUAD_MOVE_STOLEN_BYTES 6
-#define GUARD_UPDATE_START 0x50a270
-#define GUARD_UPDATE_END 0x50a5a0
 #define SQUAD_GUARDED_ENTITY 0x1e0
 // Smallest distance of a guard point from a called dropship center: the blocked disc plus a
-// chosen margin, which leaves room for the formation around the point.
+// chosen margin. The margin leaves room for the formation around the point.
 #define GUARD_MARGIN_METERS 15.0f
 #define MIN_GUARD_DISTANCE_METERS (CALLED_DROPSHIP_OBSTACLE_METERS + GUARD_MARGIN_METERS)
 // Below this distance from the center, a guard point has no usable direction away from it.
@@ -52,35 +33,26 @@
 // Game keyboard arrays, one byte per DirectInput key code: the key states of this frame and of
 // the last frame, and the key events. The game key handlers skip all keys while the int at
 // `KEY_BLOCK_ADDRESS` is set (TODO: confirm: chat text input).
-#define KEY_STATES_ADDRESS 0x69bebc
-#define LAST_KEY_STATES_ADDRESS 0x69bd98
-#define KEY_EVENTS_ADDRESS 0x69bc74
-#define KEY_BLOCK_ADDRESS 0x69bfe0
-// The retreat key is R. The game range key, which shows the ranges of the unit under the cursor
-// while held, is also R by default, and moves to T while the retreat key is on. The game reads
+// The retreat key is R. While held, the game range key shows the ranges of the unit under the
+// cursor. It is also R by default, and moves to T while the retreat key is on. The game reads
 // the range key from its binding table, where its default binding function writes R (at
 // 0x427adc). No other game binding uses T.
-#define RETREAT_KEY_CODE 0x13                 // DirectInput code of R
-#define RANGE_KEY_BINDING_ADDRESS 0x6a7fc2    // 16-bit key code of the range key
-#define GAME_RANGE_KEY_CODE 0x13              // DirectInput code of R
-#define MOVED_RANGE_KEY_CODE 0x14             // DirectInput code of T
+#define RETREAT_KEY_CODE 0x13            // DirectInput code of R
+#define GAME_RANGE_KEY_CODE 0x13         // DirectInput code of R
+#define MOVED_RANGE_KEY_CODE 0x14        // DirectInput code of T
 // The order builder gives a boarding order instead of the guard order while the cursor shape is
 // the APC shape (docs/game/interface.md, "Selection"). Shape 12 is `mouseguard`.
-#define INTERFACE_CURSOR_SHAPE 4              // int cursor shape, in the input object at `+4`
-#define CURSOR_SHAPE_GUARD 12
-#define CLIENT_ENTITY_TEAM 0x21               // team byte of a client entity
-// A client squad points to a vector of its 16-bit member entity ids.
-#define CLIENT_SQUAD_ENTITY_IDS 0x2c
+#define INTERFACE_CURSOR_SHAPE 4        // int cursor shape, in the input object at `+4`
 
 typedef void(THISCALL *OrderBuilderFunction)(void *game_interface, uint32_t entity_id,
                                              void *order);
 typedef uint32_t(THISCALL *SquadMoveFunction)(void *squad, const float *point,
-                                              int is_queue_cleared, float facing_x,
-                                              float facing_y, uint32_t flag);
+                                              int is_queue_cleared, float facing_x, float facing_y,
+                                              uint32_t flag);
 
 static OrderBuilderFunction original_order_builder;
 static SquadMoveFunction original_squad_move;
-// Set while the range key is on T because `update_range_key_binding` moved it there.
+// Set while the range key is on T because `dropship_update_range_key_binding` moved it there.
 static bool is_range_key_moved;
 
 
@@ -94,15 +66,15 @@ static const void *find_client_entity(int entity_id) {
 }
 
 
-// `is_called_dropship_under_cursor` tells whether the cursor of `game_interface` points at a
+// `dropship_is_called_under_cursor` tells whether the cursor of `game_interface` points at a
 // called dropship: whether the cursor entity is a landed dropship.
-bool is_called_dropship_under_cursor(const void *game_interface) {
-    const void *entity = find_client_entity(read_u16(game_interface, INTERFACE_CURSOR_ENTITY));
+bool dropship_is_called_under_cursor(const void *game_interface) {
+    const void *entity = find_client_entity(gc_read_u16(game_interface, INTERFACE_CURSOR_ENTITY));
     if (!entity)
         return false;
-    const void *type = read_pointer(entity, CLIENT_ENTITY_TYPE);
-    const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
-    return is_landed_dropship(type, position);
+    const void *type = gc_read_pointer(entity, CLIENT_ENTITY_TYPE);
+    const float *position = gc_get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
+    return dropship_is_landed(type, position);
 }
 
 
@@ -111,16 +83,19 @@ bool is_called_dropship_under_cursor(const void *game_interface) {
 // friendly entity, the order builder then makes the game's guard order (type 0x19).
 //
 // The view mouse handler passes the cursor entity only for a non-ally or a type with a mover
-// type, which is 0 for buildings such as the landed dropship. Without the hook, the click would
-// give a move to the ground under the ship, which the game drops on the blocked cells there.
+// type. The mover type is 0 for buildings such as the landed dropship. Without the hook, the
+// click would give a move to the ground under the ship. The game drops such a move on the
+// blocked cells there.
 static void THISCALL hook_order_builder(void *game_interface, uint32_t entity_id, void *order) {
     uintptr_t caller = (uintptr_t)__builtin_return_address(0);
-    bool is_view_click = caller >= VIEW_MOUSE_HANDLER_START && caller < VIEW_MOUSE_HANDLER_END;
+    // The view mouse handler calls the order builder for a click in the 3D view. Its code ends
+    // where the normal mode event handler starts.
+    bool is_view_click = caller >= VIEW_MOUSE_ADDRESS && caller < NORMAL_MODE_EVENTS_ADDRESS;
     // The entity id fills the low 16 bits of `entity_id`.
     bool is_ground_order = (uint16_t)entity_id == NO_ENTITY;
-    if (is_view_click && is_ground_order && is_called_dropship_under_cursor(game_interface)) {
-        entity_id = read_u16(game_interface, INTERFACE_CURSOR_ENTITY);
-        write_log("dropship guard: the selected squads guard the called dropship");
+    if (is_view_click && is_ground_order && dropship_is_called_under_cursor(game_interface)) {
+        entity_id = gc_read_u16(game_interface, INTERFACE_CURSOR_ENTITY);
+        mod_write_log("dropship: guard: the selected squads guard the called dropship");
     }
     original_order_builder(game_interface, entity_id, order);
 }
@@ -144,20 +119,20 @@ static bool is_retreat_key_pressed(void) {
 static bool find_selection_center(const void *game_interface, V2 *center) {
     V2 sum = v2(0, 0);
     int entity_count = 0;
-    const void *node = read_pointer(game_interface, INTERFACE_SQUAD_LIST);
+    const void *node = gc_read_pointer(game_interface, INTERFACE_SQUAD_LIST);
     while (node) {
-        const void *client_squad = read_pointer(node, NODE_OBJECT);
-        node = read_pointer(node, NODE_NEXT);
-        if (!read_byte(client_squad, CLIENT_SQUAD_IS_SELECTED))
+        const void *client_squad = gc_read_pointer(node, NODE_OBJECT);
+        node = gc_read_pointer(node, NODE_NEXT);
+        if (!gc_read_byte(client_squad, CLIENT_SQUAD_IS_SELECTED))
             continue;
-        const void *ids = read_pointer(client_squad, CLIENT_SQUAD_ENTITY_IDS);
-        const uint16_t *id = read_pointer(ids, VECTOR_BEGIN);
-        const uint16_t *end = read_pointer(ids, VECTOR_END);
+        const void *ids = gc_read_pointer(client_squad, CLIENT_SQUAD_ENTITY_IDS);
+        const uint16_t *id = gc_read_pointer(ids, VECTOR_BEGIN);
+        const uint16_t *end = gc_read_pointer(ids, VECTOR_END);
         for (; id != end; id++) {
             const void *entity = find_client_entity(*id);
             if (!entity)
                 continue;
-            const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
+            const float *position = gc_get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
             sum = add(sum, v2(position[0], position[2]));
             entity_count++;
         }
@@ -172,8 +147,8 @@ static bool find_selection_center(const void *game_interface, V2 *center) {
 // `find_nearest_called_dropship` returns the entity id of the landed dropship of an allied team
 // that is nearest to the map `point`, or `NO_ENTITY` when there is none.
 static int find_nearest_called_dropship(const void *game_interface, V2 point) {
-    const void *player = read_pointer(game_interface, INTERFACE_PLAYER);
-    const void *player_team = get_field_address(player, PLAYER_TEAM);
+    const void *player = gc_read_pointer(game_interface, INTERFACE_PLAYER);
+    const void *player_team = gc_get_field_address(player, PLAYER_TEAM);
     IsAlliedTeamFunction is_allied_team = (IsAlliedTeamFunction)IS_ALLIED_TEAM_ADDRESS;
     int nearest_id = NO_ENTITY;
     float nearest_distance_squared = 0;
@@ -181,11 +156,11 @@ static int find_nearest_called_dropship(const void *game_interface, V2 point) {
         const void *entity = find_client_entity(entity_id);
         if (!entity)
             continue;
-        const void *type = read_pointer(entity, CLIENT_ENTITY_TYPE);
-        const float *position = get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
-        if (!is_landed_dropship(type, position))
+        const void *type = gc_read_pointer(entity, CLIENT_ENTITY_TYPE);
+        const float *position = gc_get_field_address(entity, CLIENT_ENTITY_SHOWN_POSITION);
+        if (!dropship_is_landed(type, position))
             continue;
-        if (!is_allied_team(get_field_address(entity, CLIENT_ENTITY_TEAM), player_team))
+        if (!is_allied_team(gc_get_field_address(entity, CLIENT_ENTITY_TEAM), player_team))
             continue;
         V2 offset = sub(v2(position[0], position[2]), point);
         float distance_squared = length_squared(offset);
@@ -198,27 +173,27 @@ static int find_nearest_called_dropship(const void *game_interface, V2 point) {
 }
 
 
-// `update_range_key_binding` moves the game range key from R to T while `is_retreat_on` is set,
-// and back to R when it is cleared. It moves only a range key on R, and moves back only a key
-// that it moved and that is still on T; otherwise, it would undo a key that the player bound.
-void update_range_key_binding(bool is_retreat_on) {
+// `dropship_update_range_key_binding` moves the game range key from R to T while `is_retreat_on`
+// is set, and back to R when it is cleared. It moves only a range key on R, and moves back only a
+// key that it moved and that is still on T; otherwise, it would undo a key that the player bound.
+void dropship_update_range_key_binding(bool is_retreat_on) {
     uint16_t *binding = (uint16_t *)RANGE_KEY_BINDING_ADDRESS;
     if (is_retreat_on && *binding == GAME_RANGE_KEY_CODE) {
         *binding = MOVED_RANGE_KEY_CODE;
         is_range_key_moved = true;
-        write_log("dropship retreat: the game range key moved from R to T");
+        mod_write_log("dropship: retreat: the game range key moved from R to T");
     } else if (!is_retreat_on && is_range_key_moved && *binding == MOVED_RANGE_KEY_CODE) {
         *binding = GAME_RANGE_KEY_CODE;
         is_range_key_moved = false;
-        write_log("dropship retreat: the game range key back on R");
+        mod_write_log("dropship: retreat: the game range key back on R");
     }
 }
 
 
-// `give_retreat_order` fills `order` with the game's guard order on the called dropship nearest
-// to the selected squads when R was pressed in this frame. It leaves `order` unchanged without
-// a press, a selected squad member, or a called dropship.
-void give_retreat_order(void *game_interface, void *order) {
+// `dropship_give_retreat_order` fills `order` with the game's guard order on the called dropship
+// nearest to the selected squads when R was pressed in this frame. It leaves `order` unchanged
+// without a press, a selected squad member, or a called dropship.
+void dropship_give_retreat_order(void *game_interface, void *order) {
     if (!original_order_builder || !is_retreat_key_pressed())
         return;
     V2 center;
@@ -226,18 +201,19 @@ void give_retreat_order(void *game_interface, void *order) {
         return;
     int dropship_id = find_nearest_called_dropship(game_interface, center);
     if (dropship_id == NO_ENTITY) {
-        write_log("dropship retreat: no called dropship");
+        mod_write_log("dropship: retreat: no called dropship");
         return;
     }
 
-    // The order builder reads the cursor shape, which the guard shape replaces during the call.
+    // The order builder reads the cursor shape; the guard shape replaces it during the call.
     // Under the APC shape, it would give a boarding order instead.
-    int *cursor_shape = get_field_address(game_interface, INTERFACE_CURSOR_SHAPE);
+    int *cursor_shape = gc_get_field_address(game_interface, INTERFACE_CURSOR_SHAPE);
     int game_cursor_shape = *cursor_shape;
     *cursor_shape = CURSOR_SHAPE_GUARD;
     original_order_builder(game_interface, (uint32_t)dropship_id, order);
     *cursor_shape = game_cursor_shape;
-    write_log("dropship retreat: the selected squads guard the called dropship %d", dropship_id);
+    mod_write_log("dropship: retreat: the selected squads guard the called dropship %d",
+                  dropship_id);
 }
 
 
@@ -269,11 +245,11 @@ static uint32_t THISCALL hook_squad_move(void *squad, const float *point, int is
     // the field holds a valid pointer in other squad states.
     uintptr_t caller = (uintptr_t)__builtin_return_address(0);
     bool is_guard_move = caller >= GUARD_UPDATE_START && caller < GUARD_UPDATE_END;
-    const void *guarded = is_guard_move ? read_pointer(squad, SQUAD_GUARDED_ENTITY) : NULL;
+    const void *guarded = is_guard_move ? gc_read_pointer(squad, SQUAD_GUARDED_ENTITY) : NULL;
     if (!guarded)
         return original_squad_move(squad, point, is_queue_cleared, facing_x, facing_y, flag);
-    const float *center = get_field_address(guarded, ENTITY_X);
-    if (!is_landed_dropship(read_pointer(guarded, ENTITY_TYPE), center))
+    const float *center = gc_get_field_address(guarded, ENTITY_X);
+    if (!dropship_is_landed(gc_read_pointer(guarded, ENTITY_TYPE), center))
         return original_squad_move(squad, point, is_queue_cleared, facing_x, facing_y, flag);
 
     // `point` is read-only; the pushed point is a copy.
@@ -283,21 +259,21 @@ static uint32_t THISCALL hook_squad_move(void *squad, const float *point, int is
 }
 
 
-// `install_dropship_guard_hooks` hooks the order builder, then `Squad::MoveTo`. The squad move
+// `dropship_install_guard_hooks` hooks the order builder, then `Squad::MoveTo`. The squad move
 // hook only serves guard orders on called dropships, and is skipped if the order builder hook
 // fails. The result tells whether a right click can give the guard order.
-bool install_dropship_guard_hooks(InstallHookFunction install_hook) {
+bool dropship_install_guard_hooks(InstallHookFunction install_hook) {
     original_order_builder = install_hook(ORDER_BUILDER_ADDRESS, ORDER_BUILDER_STOLEN_BYTES,
                                           (const void *)hook_order_builder);
     if (!original_order_builder) {
-        write_log("hook of the order builder failed: a move click on a called dropship stays a "
-                  "move");
+        mod_write_log("dropship: hook of the order builder failed: a move click on a called "
+                      "dropship stays a move");
         return false;
     }
-    original_squad_move = install_hook(SQUAD_MOVE_ADDRESS, SQUAD_MOVE_STOLEN_BYTES,
-                                       (const void *)hook_squad_move);
+    original_squad_move =
+        install_hook(SQUAD_MOVE_ADDRESS, SQUAD_MOVE_STOLEN_BYTES, (const void *)hook_squad_move);
     if (!original_squad_move)
-        write_log("hook of the squad move failed: small squads guarding a called dropship may "
-                  "not move");
+        mod_write_log("dropship: hook of the squad move failed: small squads guarding a called "
+                      "dropship may not move");
     return true;
 }

@@ -9,27 +9,27 @@
 // dropship keeps the faction at offset 0x30, and its send function (0x50cc60) sends it to the
 // clients. The client dropship visual (0x4da180) then loads `CC_`, `WC_` or
 // `PX_Combatdropper.mdl` by this faction. Game faction numbers (0 Crayven, 1 Order, 2 Phoenix)
-// match the `FACTION_*` values of sim.h.
+// match the `FACTION_*` values of pathfinding.h.
 //
 // Only the listed drops change; custom missions with the same error keep the Crayven model.
-// A `*_STOLEN_BYTES` value is the length of the whole instructions that a hook overwrites at
-// the start of the hooked function.
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "mod.h"
-#include "sim.h"
+#include "gameplay.h"
+#include "pathfinding.h"
 #include "dropship.h"
 
-// The constructor starts with `push -1` (2 bytes) and `push 0x600499` (5 bytes).
-#define SERVER_DROPSHIP_CONSTRUCT_STOLEN_BYTES 7
+// The server dropship constructor starts with `push -1` (2 bytes) and `push 0x600499` (5 bytes).
+// Its hook overwrites these whole instructions (`SERVER_DROPSHIP_CONSTRUCT_STOLEN_BYTES`).
+
 // Largest distance between a dropship and a listed drop that still counts as that drop; 1 m is
 // a chosen value. The script action passes its position to the constructor unchanged.
 #define SAME_DROP_METERS 1.0f
 
-// A script drop that names the wrong force. `x` and `y` are the map position, the (x, z) values
-// of the script action, which the game passes to the constructor as the game position (x, 0, z).
+// A script drop that names the wrong force. `x` and `y` are the map position: the (x, z) values
+// of the script action. The game passes them to the constructor as the game position (x, 0, z).
 typedef struct {
     const char *map_file_name;
     float x;
@@ -97,13 +97,13 @@ static const WrongFactionDrop WRONG_FACTION_DROPS[] = {
 static ServerDropshipConstructFunction original_server_dropship_construct;
 
 
-// `get_map_file_name` returns the file name of the loaded map, the part of `map_name` after the
-// last slash, such as "MISSION14.slp" for "missions/MISSION14/MISSION14.slp". The folders are
+// `get_map_file_name` returns the file name of the loaded map: the part of `maps_map_name` after
+// the last slash, such as "MISSION14.slp" for "missions/MISSION14/MISSION14.slp". The folders are
 // skipped because the path prefix of the Dark Conspiracy maps is not known (TODO: confirm,
 // assumed ".../M4/M4.slp").
 static const char *get_map_file_name(void) {
-    const char *file_name = map_name;
-    for (const char *character = map_name; *character; character++) {
+    const char *file_name = maps_map_name;
+    for (const char *character = maps_map_name; *character; character++) {
         if (*character == '/' || *character == '\\')
             file_name = character + 1;
     }
@@ -119,7 +119,7 @@ static bool is_wrong_faction_drop(const float *position) {
     for (int drop_index = 0; drop_index < drop_count; drop_index++) {
         const WrongFactionDrop *drop = &WRONG_FACTION_DROPS[drop_index];
         // The map path mixes cases ("MISSION14.slp"), while the listed names are upper case.
-        if (_stricmp(drop->map_file_name, file_name))
+        if (_stricmp(drop->map_file_name, file_name) != 0)
             continue;
         V2 offset = v2(position[0] - drop->x, position[2] - drop->y);
         if (length_squared(offset) <= SAME_DROP_METERS * SAME_DROP_METERS)
@@ -142,20 +142,22 @@ static void *THISCALL hook_server_dropship_construct(void *dropship, const float
     bool is_script_drop = (int8_t)team < 0;
     if (is_script_drop && faction == FACTION_CRAYVEN && is_wrong_faction_drop(position)) {
         faction = FACTION_ORDER;
-        write_log("dropship faction fix: script dropship at (%.1f, %.1f) gets the Order model",
-                  position[0], position[2]);
+        mod_write_log(
+            "dropship: faction fix: script dropship at (%.1f, %.1f) gets the Order model",
+            position[0], position[2]);
     }
     return original_server_dropship_construct(dropship, position, direction, faction, team, name,
                                               flag, spawn_flag);
 }
 
 
-// `install_dropship_faction_fix` hooks the server dropship constructor. It works with or without
+// `dropship_install_faction_fix` hooks the server dropship constructor. It works with or without
 // the dropship call feature.
-void install_dropship_faction_fix(InstallHookFunction install_hook) {
+void dropship_install_faction_fix(InstallHookFunction install_hook) {
     original_server_dropship_construct =
         install_hook(SERVER_DROPSHIP_CONSTRUCT_ADDRESS, SERVER_DROPSHIP_CONSTRUCT_STOLEN_BYTES,
                      (const void *)hook_server_dropship_construct);
     if (!original_server_dropship_construct)
-        write_log("hook of the server dropship constructor failed: no dropship faction fix");
+        mod_write_log(
+            "dropship: hook of the server dropship constructor failed: no dropship faction fix");
 }

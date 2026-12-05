@@ -10,38 +10,38 @@
 // The formation modes change the line of sight and steer squads with an order on their own.
 
 // Waypoints and path searches
-#define SIGHT_TOUCH_MARGIN_METERS 0.5f          // see `is_in_sight()`
-#define SET_MOVE_SEARCH_BUDGET 200              // budget of the game's `SetMove` search
-#define REPATH_SEARCH_BUDGET 100                // larger of the game's budgets, 32 and 100
-#define WAYPOINT_TOLERANCE_METERS 1.0f          // search end tolerance before the last waypoint
-#define LOOK_AHEAD_PHASES 3                     // phases 0 to 2 look ahead, phase 3 checks sight
-#define REACH_EPSILON_METERS 0.1f               // see `repath_if_hidden()`
+#define SIGHT_TOUCH_MARGIN_METERS 0.5f        // see `is_in_sight()`
+#define SET_MOVE_SEARCH_BUDGET 200            // budget of the game's `SetMove` search
+#define REPATH_SEARCH_BUDGET 100              // larger of the game's budgets, 32 and 100
+#define WAYPOINT_TOLERANCE_METERS 1.0f        // search end tolerance before the last waypoint
+#define LOOK_AHEAD_PHASES 3                   // phases 0 to 2 look ahead, phase 3 checks sight
+#define REACH_EPSILON_METERS 0.1f             // see `repath_if_hidden()`
 
 // Throttle and steering (the game's `Steer`, 0x50ff40)
-#define ARRIVAL_STOP_DISTANCE_METERS 3.0f       // braking aims to stop this short of the waypoint
-#define BRAKING_START_FRACTION 0.5f             // see `compute_arrival_factor()`
-#define WAYPOINT_BEHIND_METERS -0.2f            // smaller along-heading offsets count as behind
-#define BEHIND_THROTTLE 0.5f                    // throttle toward a far waypoint behind the unit
-#define MIN_THROTTLE 0.6f                       // floor of the arrival throttle
-#define REORIENT_DONE_COSINE 0.95f              // a turn on the spot ends within about 18 degrees
+#define ARRIVAL_STOP_DISTANCE_METERS 3.0f        // braking aims to stop this short of the waypoint
+#define BRAKING_START_FRACTION 0.5f              // see `compute_arrival_factor()`
+#define WAYPOINT_BEHIND_METERS (-0.2f)           // smaller along-heading offsets count as behind
+#define BEHIND_THROTTLE 0.5f                     // throttle toward a far waypoint behind the unit
+#define MIN_THROTTLE 0.6f                        // floor of the arrival throttle
+#define REORIENT_DONE_COSINE 0.95f               // a turn on the spot ends within about 18 degrees
 
 // Base game avoidance (the game's `AvoidUnits`, 0x5101a0)
-#define QUERY_RADIUS_FACTOR 1.1f                // widening of the unit radius in the query
-#define QUERY_RADIUS_MARGIN_FACTOR 1.25f        // second widening, added by `AvoidUnits`
-#define LAST_WAYPOINT_TURN_COSINE 0.7f          // see `turn_at_last_waypoint()`
-#define PARKING_QUERY_SHORTFALL_METERS 1.0f     // see `turn_at_last_waypoint()`
-#define LOOK_DISTANCE_FACTOR 0.6f               // see `get_look_distance()`
+#define QUERY_RADIUS_FACTOR 1.1f                   // widening of the unit radius in the query
+#define QUERY_RADIUS_MARGIN_FACTOR 1.25f           // second widening, added by `AvoidUnits`
+#define LAST_WAYPOINT_TURN_COSINE 0.7f             // see `turn_at_last_waypoint()`
+#define PARKING_QUERY_SHORTFALL_METERS 1.0f        // see `turn_at_last_waypoint()`
+#define LOOK_DISTANCE_FACTOR 0.6f                  // see `get_look_distance()`
 #define MAX_LOOK_RADII 4.0f
 #define MIN_LOOK_RADII 1.5f
 #define BEHIND_LOOK_FACTOR 0.5f
-#define MAX_BLOCKER_TANGENT_SQUARED 100000.0f   // farther units are never blockers, about 316 m
-#define NEW_BLOCKER_RADII 2.4f                  // see `switch_blocker()`
-#define DRIVING_ON_AVOID_TICKS 2                // blockers up to this `avoid_ticks` drive on
-#define AVOIDANCE_TURN_STEERING 4.0f            // full lock after the clamp in `turn()`
-#define WAIT_SECONDS 2.0f                       // wait behind a faster blocker
-#define NEW_WAIT_TIMER_LIMIT_SECONDS -2.0f      // a new wait starts only below this timer value
-#define AVOIDANCE_TURN_LEFT 0                   // values of `avoidance_turn_side`; physics.c
-#define AVOIDANCE_TURN_RIGHT 1                  // flips between them with `!`
+#define MAX_BLOCKER_TANGENT_SQUARED 100000.0f     // farther units are never blockers, about 316 m
+#define NEW_BLOCKER_RADII 2.4f                    // see `switch_blocker()`
+#define DRIVING_ON_AVOID_TICKS 2                  // blockers up to this `avoid_ticks` drive on
+#define AVOIDANCE_TURN_STEERING 4.0f              // full lock after the clamp in `physics_turn()`
+#define WAIT_SECONDS 2.0f                         // wait behind a faster blocker
+#define NEW_WAIT_TIMER_LIMIT_SECONDS (-2.0f)      // a new wait starts only below this timer value
+#define AVOIDANCE_TURN_LEFT 0                     // values of `avoidance_turn_side`; physics.c
+#define AVOIDANCE_TURN_RIGHT 1                    // flips between them with `!`
 
 
 // `pop_waypoint` removes the first entry of the waypoint list and returns it. The list must not
@@ -69,19 +69,19 @@ static bool is_in_sight(const Unit *unit, V2 target) {
     int terrain_class = unit->unit_type->terrain_class;
     if (gc_cast_ray(from.x, from.y, target.x, target.y, terrain_class) != GC_RAY_CLEAR)
         return false;
-    if (!is_formation_mode())
+    if (!sim_is_formation_mode())
         return true;
 
     // Mod change: a line that passes within touching distance plus `SIGHT_TOUCH_MARGIN_METERS`
     // of a unit of a parked squad is hidden. Routes then go around parked squads; with the
     // zero-width ray of the game alone, they could run through them.
     V2 line = sub(target, from);
-    float l_squared = length_squared(line);                 // squared length of the line
-    for (int other_index = 0; other_index < unit_count; other_index++) {
-        const Unit *other = &units[other_index];
+    float l_squared = length_squared(line);        // squared length of the line
+    for (int other_index = 0; other_index < sim_unit_count; other_index++) {
+        const Unit *other = &sim_units[other_index];
         bool is_same_squad = other->squad_index == unit->squad_index;
         bool is_skipped = is_same_squad || other->is_carried;
-        if (is_skipped || is_squad_busy(&squads[other->squad_index]))
+        if (is_skipped || sim_is_squad_busy(&sim_squads[other->squad_index]))
             continue;
         float t = 0;        // point closest to `other`, as a share of the line
         if (l_squared > 0) {
@@ -103,15 +103,15 @@ static bool is_in_sight(const Unit *unit, V2 target) {
 // point becomes the current waypoint, and the unit turns toward it before it accelerates again.
 static bool find_path(Unit *unit, V2 destination, float tolerance, int budget) {
     GcRequest search;
-    bool is_found = search_path(unit, destination, tolerance, budget, &search);
+    bool is_found = mover_search_path(unit, destination, tolerance, budget, &search);
     if (is_found) {
-        // `path_points` receives the path as x, y pairs.
+        // `sim_path_points` receives the path as x, y pairs.
         int room = MAX_UNIT_WAYPOINTS - unit->waypoint_count;
-        int count = gc_get_path(&search, path_points, room);
+        int count = gc_get_path(&search, sim_path_points, room);
         size_t kept_bytes = (size_t)unit->waypoint_count * sizeof(V2);
         memmove(&unit->waypoints[count], &unit->waypoints[0], kept_bytes);
         for (int point_index = 0; point_index < count; point_index++)
-            unit->waypoints[point_index] = get_pair_point(path_points, point_index);
+            unit->waypoints[point_index] = sim_get_pair_point(sim_path_points, point_index);
         unit->waypoint_count += count;
         unit->is_reorienting = true;
         unit->waypoint = pop_waypoint(unit);
@@ -122,10 +122,11 @@ static bool find_path(Unit *unit, V2 destination, float tolerance, int budget) {
 }
 
 
-// `set_move` gives `unit` the route of its squad, like the game's `Mover::SetMove` (0x50e7e0).
-// The unit searches only its own way to the route; it then drives the route, with the last
-// route point replaced by `parking_position`, which it drives to without a search.
-void set_move(Unit *unit, const V2 *route, int route_count, V2 facing, V2 parking_position) {
+// `movement_set_move` gives `unit` the route of its squad, like the game's `Mover::SetMove`
+// (0x50e7e0). The unit searches only its own way to the route, and then drives the route with
+// the last route point replaced by `parking_position`. It drives to that point without a search.
+void movement_set_move(Unit *unit, const V2 *route, int route_count, V2 facing,
+                       V2 parking_position) {
     unit->blocker_index = NO_BLOCKER;
     unit->facing = facing;
     memcpy(&unit->waypoints[0], &route[0], (size_t)route_count * sizeof(V2));
@@ -154,9 +155,9 @@ void set_move(Unit *unit, const V2 *route, int route_count, V2 facing, V2 parkin
 }
 
 
-// `stop_at` makes `unit` stop at `point`, like the game's stop of a mover (0x50e690): the point
-// becomes its only waypoint, reached within the reach of the last waypoint.
-void stop_at(Unit *unit, V2 point) {
+// `movement_stop_at` makes `unit` stop at `point`, like the game's stop of a mover (0x50e690): the
+// point becomes its only waypoint, reached within the reach of the last waypoint.
+void movement_stop_at(Unit *unit, V2 point) {
     unit->waypoint = point;
     unit->is_stopped = false;
     unit->reach = unit->reach_last;
@@ -244,15 +245,15 @@ static float compute_arrival_factor(const Unit *unit) {
     if (!unit->is_last_waypoint)
         return unit->is_stopped ? 0.0f : 1.0f;
     V2 to_waypoint = sub(unit->waypoint, unit->position);
-    float d = len(to_waypoint);                                     // distance to the waypoint
+    float d = len(to_waypoint);        // distance to the waypoint
     if (d < unit->reach)
         return 0;
 
     // `k` compares the deceleration that stops the unit `ARRIVAL_STOP_DISTANCE_METERS` short of
     // the waypoint with friction alone. Closer than that, `d_stop` and `k` are negative.
-    float v = dot(mul(to_waypoint, 1 / d), unit->velocity);         // speed toward the waypoint
-    float d_stop = d - ARRIVAL_STOP_DISTANCE_METERS;                // braking distance
-    float decel = v * v / (2 * d_stop);                             // deceleration needed
+    float v = dot(mul(to_waypoint, 1 / d), unit->velocity);        // speed toward the waypoint
+    float d_stop = d - ARRIVAL_STOP_DISTANCE_METERS;               // braking distance
+    float decel = v * v / (2 * d_stop);                            // deceleration needed
     float k = decel / unit->unit_type->friction;
     if (k < BRAKING_START_FRACTION)
         return 1;
@@ -299,7 +300,7 @@ static float compute_game_steering(const Unit *unit) {
     if (is_steering_freely && is_close && is_not_ahead)
         return 0;
     if (d_squared > 0)
-        return steer_to(unit, to_waypoint);
+        return mover_steer_to(unit, to_waypoint);
     return 0;
 }
 
@@ -321,11 +322,11 @@ static void end_reorient(Unit *unit) {
 // the wait timer is positive, the unit keeps its saved heading without throttle, and friction
 // stops it; while it turns on the spot, it does not accelerate either.
 static float steer(Unit *unit) {
-    unit->wait_seconds -= tick_seconds;
+    unit->wait_seconds -= sim_tick_seconds;
     if (unit->wait_seconds > 0)
-        return steer_to(unit, unit->wait_heading);
+        return mover_steer_to(unit, unit->wait_heading);
     if (!unit->is_reorienting)
-        accelerate(unit, compute_game_throttle(unit));
+        mover_accelerate(unit, compute_game_throttle(unit));
     else
         end_reorient(unit);
     return compute_game_steering(unit);
@@ -336,14 +337,14 @@ static float steer(Unit *unit) {
 // `--squadfriends`, only units of one squad are friends, as the game compares entity +0x3e;
 // otherwise all units of one team are.
 static bool are_game_friends(const Unit *unit, const Unit *other) {
-    if (is_squad_friend_on)
+    if (switches_is_squad_friend_on)
         return unit->squad_index == other->squad_index;
     return unit->team == other->team;
 }
 
 
 // `query_corridor` stands in for the game's collision map query (0x4fef30). It writes to
-// `hit_indices` the units ahead of `unit_index` whose bodies reach into a corridor along
+// `hit_indices` the units ahead of `unit_index` with bodies that reach into a corridor along
 // `direction`, `length` long, and returns their count; `hit_indices` must hold `MAX_UNITS`.
 //
 //   Facing along `direction`, with the center of `unit_index` at o:
@@ -359,16 +360,16 @@ static bool are_game_friends(const Unit *unit, const Unit *other) {
 //   center line, and its near edge, as the game estimates it, lies within `length`.
 //
 static int query_corridor(int unit_index, V2 direction, float length, int *hit_indices) {
-    const Unit *unit = &units[unit_index];
+    const Unit *unit = &sim_units[unit_index];
     float radius = unit->unit_type->radius;
     float r_query = radius * QUERY_RADIUS_FACTOR * QUERY_RADIUS_MARGIN_FACTOR;
     int count = 0;
-    for (int other_index = 0; other_index < unit_count; other_index++) {
-        if (other_index == unit_index || units[other_index].is_carried)
+    for (int other_index = 0; other_index < sim_unit_count; other_index++) {
+        if (other_index == unit_index || sim_units[other_index].is_carried)
             continue;
 
-        // Only units whose center lies ahead of the center of `unit` count.
-        const Unit *other = &units[other_index];
+        // Only units with a center ahead of the center of `unit` count.
+        const Unit *other = &sim_units[other_index];
         V2 to_other = sub(other->position, unit->position);
         float ahead = dot(to_other, direction);
         if (ahead <= 0)
@@ -396,7 +397,7 @@ static int query_corridor(int unit_index, V2 direction, float length, int *hit_i
 // parking position when that lies more than about 45.6 degrees off its heading. It returns
 // whether the turn starts; an enemy unit in the corridor toward the position prevents it.
 static bool turn_at_last_waypoint(int unit_index, V2 direction, float distance) {
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
     if (!unit->is_last_waypoint || dot(direction, unit->heading) >= LAST_WAYPOINT_TURN_COSINE)
         return false;
 
@@ -406,7 +407,7 @@ static bool turn_at_last_waypoint(int unit_index, V2 direction, float distance) 
     float query_length = distance - PARKING_QUERY_SHORTFALL_METERS;
     int count = query_corridor(unit_index, direction, query_length, hit_indices);
     for (int hit_index = 0; hit_index < count; hit_index++) {
-        const Unit *other = &units[hit_indices[hit_index]];
+        const Unit *other = &sim_units[hit_indices[hit_index]];
         float r = unit->unit_type->radius + other->unit_type->radius;        // sum of radii
         float r_squared = other->unit_type->radius * other->unit_type->radius;
         float d_parking_squared = length_squared(sub(other->position, unit->waypoint));
@@ -423,7 +424,7 @@ static bool turn_at_last_waypoint(int unit_index, V2 direction, float distance) 
 }
 
 
-// `find_blocker` returns the unit among `hit_indices` whose body is nearest to `unit`, measured
+// `find_blocker` returns the unit among `hit_indices` with the body nearest to `unit`, measured
 // by the length of a tangent from the center of `unit` to that body, or `NO_BLOCKER`.
 //
 //   unit o------------------* tangent point
@@ -438,7 +439,7 @@ static int find_blocker(const Unit *unit, const int *hit_indices, int hit_count)
     float best_tangent_squared = MAX_BLOCKER_TANGENT_SQUARED;
     for (int hit_index = 0; hit_index < hit_count; hit_index++) {
         int other_index = hit_indices[hit_index];
-        const Unit *other = &units[other_index];
+        const Unit *other = &sim_units[other_index];
         float r_squared = other->unit_type->radius * other->unit_type->radius;
         float d_squared = length_squared(sub(other->position, unit->position));
         float tangent_squared = d_squared - r_squared;
@@ -492,12 +493,12 @@ static bool switch_blocker(Unit *unit, int blocker_index) {
         return false;
     end_wait(unit);
 
-    // Two blockers whose bodies are less than `NEW_BLOCKER_RADII` radii of `unit` apart count as
+    // Two blockers with bodies less than `NEW_BLOCKER_RADII` radii of `unit` apart count as
     // one obstacle, and the avoidance turn keeps its side.
     bool is_new_side = true;
     if (unit->blocker_index >= 0) {
-        const Unit *previous = &units[unit->blocker_index];
-        const Unit *blocker = &units[blocker_index];
+        const Unit *previous = &sim_units[unit->blocker_index];
+        const Unit *blocker = &sim_units[blocker_index];
         float own_spacing = unit->unit_type->radius * NEW_BLOCKER_RADII;
         float previous_radius = previous->unit_type->radius;
         float spacing = own_spacing + previous_radius + blocker->unit_type->radius;
@@ -513,10 +514,11 @@ static bool switch_blocker(Unit *unit, int blocker_index) {
 // `make_avoidance_turn` returns full steering lock away from `blocker`, or 0 while the unit
 // waits, and marks the unit as avoiding for `AVOID_TICKS` ticks.
 static float make_avoidance_turn(int unit_index, const Unit *blocker, bool is_new_side) {
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
 
     // Right means clockwise from the heading, with y pointing up; positive steering turns that
-    // way in `turn()`. As in the game, the unit copies the side of a blocker that avoids it.
+    // way in `physics_turn()`. As in the game, the unit copies the side of a blocker that
+    // avoids it.
     if (is_new_side) {
         V2 to_blocker = sub(blocker->position, unit->position);
         bool is_blocker_right = to_blocker.y * unit->heading.x <= to_blocker.x * unit->heading.y;
@@ -527,7 +529,7 @@ static float make_avoidance_turn(int unit_index, const Unit *blocker, bool is_ne
 
     unit->avoid_ticks = AVOID_TICKS;
     if (unit->wait_seconds <= 0) {
-        unit->avoidance_turn_seconds += tick_seconds;
+        unit->avoidance_turn_seconds += sim_tick_seconds;
         unit->is_avoidance_turning = true;
         bool is_left = unit->avoidance_turn_side == AVOIDANCE_TURN_LEFT;
         return is_left ? -AVOIDANCE_TURN_STEERING : AVOIDANCE_TURN_STEERING;
@@ -541,12 +543,12 @@ static float make_avoidance_turn(int unit_index, const Unit *blocker, bool is_ne
 // or turns away from it. The decision uses only current positions.
 static float avoid_units(int unit_index) {
     // `side_cooldown_seconds` limits the side flips of the blocking terrain slide in physics.c.
-    Unit *unit = &units[unit_index];
-    unit->side_cooldown_seconds -= tick_seconds;
+    Unit *unit = &sim_units[unit_index];
+    unit->side_cooldown_seconds -= sim_tick_seconds;
     if (unit->is_reorienting)
         return 0;
     V2 to_waypoint = sub(unit->waypoint, unit->position);
-    float d = len(to_waypoint);                                 // distance to the waypoint
+    float d = len(to_waypoint);        // distance to the waypoint
     V2 direction = v2(0, 0);
     if (d > 0)
         direction = mul(to_waypoint, 1 / d);
@@ -570,7 +572,7 @@ static float avoid_units(int unit_index) {
     bool is_new_side = switch_blocker(unit, blocker_index);
 
     // The unit keeps driving behind a friendly blocker that drives on.
-    const Unit *blocker = &units[blocker_index];
+    const Unit *blocker = &sim_units[blocker_index];
     bool is_friend = are_game_friends(unit, blocker);
     bool is_blocker_moving = !blocker->is_stopped && blocker->wait_seconds <= 0;
     bool is_driving_on = is_blocker_moving && blocker->avoid_ticks <= DRIVING_ON_AVOID_TICKS;
@@ -593,21 +595,21 @@ static float avoid_units(int unit_index) {
 // `steer_unit` returns the steering of `unit_index` for this tick. A moving unit follows the
 // formation steering, or the game steering plus the game avoidance.
 static float steer_unit(int unit_index, bool is_forming) {
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
     if (!unit->is_stopped) {
         if (is_forming)
-            return steer_in_formation(unit_index);
+            return formation_steer_member(unit_index);
         float steering = steer(unit);
         return steering + avoid_units(unit_index);
     }
 
     // A stopped unit of a moving squad steps aside for the other members in the hand-made
     // planning; otherwise it turns on the spot toward its final facing.
-    int squad_state = squads[unit->squad_index].state;
-    bool is_hand_made = is_hand_made_planning_active();
+    int squad_state = sim_squads[unit->squad_index].state;
+    bool is_hand_made = neural_is_hand_made_planning_active();
     if (is_hand_made && squad_state == SQUAD_MOVING)
-        return step_aside_for_members(unit_index);
-    return steer_to_facing(unit);
+        return formation_step_aside_for_members(unit_index);
+    return mover_steer_to_facing(unit);
 }
 
 
@@ -620,41 +622,42 @@ static void cancel_teleport(Unit *unit, V2 old_position) {
 }
 
 
-// `tick_mover` advances `unit_index` by one tick, like the game's `Tick` (0x50e5b0): it follows
-// the waypoints, steers, turns, applies friction and moves. A carried unit only rides along.
-void tick_mover(int unit_index) {
+// `movement_tick_mover` advances `unit_index` by one tick, like the game's `Tick` (0x50e5b0): it
+// follows the waypoints, steers, turns, applies friction and moves. A carried unit only rides
+// along.
+void movement_tick_mover(int unit_index) {
     // The steering of this tick sets the avoidance flags again.
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
     unit->is_avoidance_turning = false;
     unit->is_orca_avoiding = false;
     unit->avoid_ticks--;
     if (unit->avoid_ticks < 0)
         unit->avoid_ticks = 0;
 
-    if (is_chasing(unit))
-        board_if_close(unit);
+    if (boarding_is_chasing(unit))
+        boarding_board_if_close(unit);
     if (unit->is_carried) {
-        ride_in_carrier(unit);
+        boarding_ride_in_carrier(unit);
         return;
     }
 
     // In the formation modes, the formation steering replaces the waypoint list of the game
     // for squads that are not idle.
-    const Squad *squad = &squads[unit->squad_index];
-    bool is_forming = is_formation_mode() && squad->state != SQUAD_IDLE;
-    bool is_formation_boarder = is_formation_boarding_on && is_chasing(unit);
-    // WHY: with `--formationboarding`, the members still outside the carrier when their squad
+    const Squad *squad = &sim_squads[unit->squad_index];
+    bool is_forming = sim_is_formation_mode() && squad->state != SQUAD_IDLE;
+    bool is_formation_boarder = switches_is_formation_boarding_on && boarding_is_chasing(unit);
+    // With `--formationboarding`, the members still outside the carrier when their squad
     // arrives chase it with the game movement, as the mod lets them do in the game.
     if (is_formation_boarder)
-        is_forming = is_forming && is_squad_busy(squad);
-    if (is_chasing(unit) && !(is_formation_boarder && is_forming))
-        aim_at_carrier(unit);
+        is_forming = is_forming && sim_is_squad_busy(squad);
+    if (boarding_is_chasing(unit) && !(is_formation_boarder && is_forming))
+        boarding_aim_at_carrier(unit);
     else if (!is_forming)
         update_mover(unit);
     float steering = steer_unit(unit_index, is_forming);
-    turn(unit, steering);
-    apply_friction(unit);
+    physics_turn(unit, steering);
+    physics_apply_friction(unit);
     V2 old_position = unit->position;
-    integrate(unit_index);
+    physics_integrate(unit_index);
     cancel_teleport(unit, old_position);
 }

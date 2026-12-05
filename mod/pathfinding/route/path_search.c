@@ -1,30 +1,31 @@
 // The arithmetic follows the game rounding step by step: values the game keeps in 80-bit x87
 // registers are `long double` here, and values it stores in memory are rounded to `float` at
 // the same places. Comparisons such as `!(a >= b)` give the same outcome as the game's x87
-// compare flags, also for NaN values, and every list keeps the game's link order. Otherwise,
-// rare differences could change a path; `check_path_search()` compares both searches.
+// compare flags, also for NaN values, and every list keeps the game's link order. As a result,
+// the C search matches the game search step by step. Otherwise, rare differences could change
+// a path.
 
 #include <stdlib.h>
 #include <string.h>
 
+#include "fast_math.h"
 #include "sim.h"
 #include "path_search.h"
 
-#define FIXED_POINT_SCALE 65536.0f          // the game converts meters to 16.16 fixed point
+#define FIXED_POINT_SCALE 65536.0f        // the game converts meters to 16.16 fixed point
 #define FIXED_POINT_SHIFT 16
 // The game adds `CELL_NUDGE` (constant at 0x61264c), in cells, to the cell coordinates where
 // an outline trace starts. TODO: confirm its purpose in the game.
 #define CELL_NUDGE 0.001f
 // Weight of the distance to the target in `estimated_length`, the game value (float at 0x6116c4).
 #define HEURISTIC_WEIGHT 1.5f
-#define MAX_TRACE_STEPS 200                 // cells an outline trace visits before it gives up
-#define MAX_EXPANSIONS 500                  // game cap on expansions before the search fails
-#define NO_RAY_DELTA 999999.0f              // stands for an infinite step along an axis
-#define MIN_RAY_LENGTH_SQUARED 1e-5         // shorter rays have no direction
+#define MAX_TRACE_STEPS 200                // cells an outline trace visits before it gives up
+#define MAX_EXPANSIONS 500                 // game cap on expansions before the search fails
+#define NO_RAY_DELTA 999999.0f             // stands for an infinite step along an axis
+#define MIN_RAY_LENGTH_SQUARED 1e-5        // shorter rays have no direction
 #define LAST_CELL (GC_GRID_SIZE - 1)
 #define FIRST_POINT_CAPACITY 64
 #define FIRST_NODE_CAPACITY 256
-#define CELL_BYTE_SHIFT 2                   // log2 of `GC_CELLS_PER_BYTE`
 
 typedef struct {
     float x;
@@ -42,10 +43,11 @@ static float get_inverse_cell_size(void) {
 // Each grid row takes `GC_GRID_ROW_BYTES` bytes, with `GC_CELLS_PER_BYTE` cells of
 // `GC_BITS_PER_CELL` bits per byte. The cell with the lowest x is in the highest bits.
 static int read_cell(const uint8_t *grid, int cell_x, int cell_y) {
-    int byte_index = cell_y * GC_GRID_ROW_BYTES + (cell_x >> CELL_BYTE_SHIFT);
-    int index_in_byte = cell_x & (GC_CELLS_PER_BYTE - 1);
-    int shift = (GC_CELLS_PER_BYTE - 1 - index_in_byte) * GC_BITS_PER_CELL;
-    return (grid[byte_index] >> shift) & GC_CELL_VALUE_MASK;
+    int byte_column = floor_divide(cell_x, GC_CELLS_PER_BYTE);
+    int byte_index = cell_y * GC_GRID_ROW_BYTES + byte_column;
+    int index_in_byte = cell_x - byte_column * GC_CELLS_PER_BYTE;
+    uint32_t shift = (uint32_t)((GC_CELLS_PER_BYTE - 1 - index_in_byte) * GC_BITS_PER_CELL);
+    return (int)(((uint32_t)grid[byte_index] >> shift) & GC_CELL_VALUE_MASK);
 }
 
 
@@ -53,7 +55,7 @@ static int read_cell(const uint8_t *grid, int cell_x, int cell_y) {
 // game does.
 static int get_fixed_cell(float meters) {
     long double fixed = (long double)get_inverse_cell_size() * meters * FIXED_POINT_SCALE;
-    return (int)fixed >> FIXED_POINT_SHIFT;
+    return floor_divide((int)fixed, 1 << FIXED_POINT_SHIFT);
 }
 
 
@@ -189,17 +191,17 @@ static void close_node(PathSearch *search, int node_index) {
 
 // Ray that walks the grid cell by cell, through each cell border it crosses.
 typedef struct {
-    int cell_x;              // cell that the ray is in
+    int cell_x;        // cell that the ray is in
     int cell_y;
-    int step_x;              // +1 or -1: direction of the next cell along each axis
+    int step_x;        // +1 or -1: direction of the next cell along each axis
     int step_y;
-    float next_x;            // coordinate of the next vertical cell border
-    float next_y;            // coordinate of the next horizontal cell border
-    float delta_x;           // ray length per meter along x, or `NO_RAY_DELTA`
-    float delta_y;           // ray length per meter along y, or `NO_RAY_DELTA`
-    float direction_x;       // unit direction of the ray
+    float next_x;             // coordinate of the next vertical cell border
+    float next_y;             // coordinate of the next horizontal cell border
+    float delta_x;            // ray length per meter along x, or `NO_RAY_DELTA`
+    float delta_y;            // ray length per meter along y, or `NO_RAY_DELTA`
+    float direction_x;        // unit direction of the ray
     float direction_y;
-    float current_x;         // point where the ray entered the current cell
+    float current_x;        // point where the ray entered the current cell
     float current_y;
 } SearchRay;
 
@@ -333,7 +335,7 @@ static int cast_search_ray(const uint8_t *grid, float start_x, float start_y, fl
         hit->y = ray.current_y;
         step_ray(&ray);
         if (read_cell(grid, ray.cell_x, ray.cell_y) > terrain_class)
-            return make_cell_index(ray.cell_x, ray.cell_y);
+            return sim_make_cell_index(ray.cell_x, ray.cell_y);
         if (has_ray_reached_end(&ray, end_cell_x, end_cell_y))
             return GC_RAY_CLEAR;
     }
@@ -371,8 +373,8 @@ typedef struct {
 // `get_trace_cell` splits a cell index into its cell coordinates.
 static TraceCell get_trace_cell(int cell_index) {
     return (TraceCell){
-        .x = get_cell_x(cell_index),
-        .y = get_cell_y(cell_index),
+        .x = sim_get_cell_x(cell_index),
+        .y = sim_get_cell_y(cell_index),
     };
 }
 
@@ -558,8 +560,8 @@ static long double get_point_distance(float first_x, float first_y, float second
 }
 
 
-// `add_open_node` adds the point (`x`, `y`) as an open child of `parent_index`, which stands at
-// (`from_x`, `from_y`). It returns false when memory runs out.
+// `add_open_node` adds the point (`x`, `y`) as an open child of `parent_index`. The parent
+// stands at (`from_x`, `from_y`). It returns false when memory runs out.
 static bool add_open_node(PathSearch *search, int parent_index, float from_x, float from_y,
                           float x, float y) {
     // As usual in weighted A*, a weight above 1 favors nodes near the target over shorter
@@ -569,8 +571,8 @@ static bool add_open_node(PathSearch *search, int parent_index, float from_x, fl
     float parent_path_length = search->nodes[parent_index].path_length;
     long double estimated_length = to_target * HEURISTIC_WEIGHT + parent_path_length + way_length;
     long double path_length = (long double)way_length + parent_path_length;
-    int node_index = add_node(search, x, y, (float)path_length, (float)estimated_length,
-                              parent_index);
+    int node_index =
+        add_node(search, x, y, (float)path_length, (float)estimated_length, parent_index);
     if (node_index == NO_SEARCH_NODE)
         return false;
     insert_open(search, node_index);
@@ -607,7 +609,7 @@ static bool find_free_corner(PathSearch *search, const uint8_t *grid, TraceFunct
             return false;
         int nudged_y = get_nudged_cell(corner->y);
         int nudged_x = get_nudged_cell(corner->x);
-        int next_cell_index = make_cell_index(nudged_x, nudged_y);
+        int next_cell_index = sim_make_cell_index(nudged_x, nudged_y);
         *corner = trace(search, grid, from_x, from_y, next_cell_index);
     }
 }
@@ -625,8 +627,8 @@ static bool expand(PathSearch *search, const uint8_t *grid, int node_index, floa
         return true;
 
     SearchPoint hit;
-    int cell_index = cast_search_ray(grid, from_x, from_y, to_x, to_y, search->terrain_class,
-                                     &hit);
+    int cell_index =
+        cast_search_ray(grid, from_x, from_y, to_x, to_y, search->terrain_class, &hit);
     if (cell_index == GC_RAY_CLEAR) {
         if (!add_open_node(search, node_index, from_x, from_y, to_x, to_y))
             return false;
@@ -659,25 +661,25 @@ static bool expand(PathSearch *search, const uint8_t *grid, int node_index, floa
 }
 
 
-void init_path_search(PathSearch *search) {
+void route_init_path_search(PathSearch *search) {
     memset(search, 0, sizeof *search);
     search->open_head_index = NO_SEARCH_NODE;
 }
 
 
-void free_path_search(PathSearch *search) {
+void route_free_path_search(PathSearch *search) {
     free(search->nodes);
     free(search->expanded.points);
     free(search->scratch.points);
-    init_path_search(search);
+    route_init_path_search(search);
 }
 
 
-// `start_path_search` empties the tree and open list but keeps the buffers, then adds the root
-// node: the start for a forward search, and the destination for a backward one.
-void start_path_search(PathSearch *search, bool is_forward, float from_x, float from_y,
-                       float to_x, float to_y, int terrain_class, float corner_gap,
-                       float tolerance) {
+// `route_start_path_search` empties the tree and open list but keeps the buffers, then adds the
+// root node: the start for a forward search, and the destination for a backward one.
+void route_start_path_search(PathSearch *search, bool is_forward, float from_x, float from_y,
+                             float to_x, float to_y, int terrain_class, float corner_gap,
+                             float tolerance) {
     search->node_count = 0;
     search->open_head_index = NO_SEARCH_NODE;
     search->expanded.count = 0;
@@ -717,10 +719,10 @@ static bool is_head_done(const PathSearch *search, const PathSearchNode *head) {
 }
 
 
-// `update_path_search` expands the open node with the lowest `estimated_length` toward the
+// `route_update_path_search` expands the open node with the lowest `estimated_length` toward the
 // target, one node per budget unit, until the best open node is done or the search fails or
 // runs out of budget.
-int update_path_search(PathSearch *search, int expansion_budget) {
+int route_update_path_search(PathSearch *search, int expansion_budget) {
     const uint8_t *grid = gc_get_grid();
     search->is_found = false;
     if (expansion_budget < 1)
@@ -736,8 +738,8 @@ int update_path_search(PathSearch *search, int expansion_budget) {
         return GC_SEARCH_FOUND;
     }
 
-    // The open list is empty when `start_path_search()` could not add the root node, or after a
-    // failed search. Otherwise, `close_node()` would read `nodes[-1]`.
+    // The open list is empty when `route_start_path_search()` could not add the root node, or
+    // after a failed search. Otherwise, `close_node()` would read `nodes[-1]`.
     if (head_index == NO_SEARCH_NODE) {
         search->is_searching = false;
         return GC_SEARCH_FAILED;
@@ -766,8 +768,8 @@ int update_path_search(PathSearch *search, int expansion_budget) {
             break;
     }
 
-    // The budget test comes first. A search whose last allowed expansion makes the best open
-    // node done still reports `GC_SEARCH_RUNNING`.
+    // The budget test comes first. When the last allowed expansion makes the best open node
+    // done, the search still reports `GC_SEARCH_RUNNING`.
     bool has_failed = head_index == NO_SEARCH_NODE || search->expansion_count >= MAX_EXPANSIONS;
     if (has_failed)
         search->is_searching = false;
@@ -779,10 +781,10 @@ int update_path_search(PathSearch *search, int expansion_budget) {
 }
 
 
-// `get_path_search_points` follows the parent links from the best open node, which ends the
-// path, to the root. A backward tree already runs from the start to the destination; a forward
-// tree is written in reverse order.
-int get_path_search_points(const PathSearch *search, float *points, int max_points) {
+// `route_get_path_search_points` follows the parent links from the best open node to the root. The
+// best open node ends the path. A backward tree already runs from the start to the
+// destination; a forward tree is written in reverse order.
+int route_get_path_search_points(const PathSearch *search, float *points, int max_points) {
     int head_index = search->open_head_index;
     if (head_index == NO_SEARCH_NODE)
         return 0;

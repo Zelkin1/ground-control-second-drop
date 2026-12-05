@@ -3,8 +3,8 @@
 # folder OUT_DIR/FACTION. Each page shows each scenario at seed 0, except those of
 # `LEFT_OUT_SCENARIOS`, in these variants:
 #   - "original": the original game mode, shown as "Base game". Its runs add
-#     `BASE_GAME_SWITCHES`, which turn off the changes that also act in the original game mode, so
-#     that it stays the base game.
+#     `BASE_GAME_SWITCHES`. These switches turn off the changes that also act in the original game
+#     mode, so that it stays the base game.
 #   - "coord": formation following with the coordination between squads, shown as "Mod", with
 #     all default switches.
 #   - "new": the same as "coord" with `NEW_FEATURE_SWITCHES`, the new features that wait for

@@ -4,28 +4,28 @@
 // speed cap, then the collision push, the blocking terrain slide and the slope rescue. Two
 // fixes and one change of the formation modes differ from the game; their comments say so.
 
-#define MIN_PUSH_DISTANCE_SQUARED 1e-5f         // closer centers give no push direction
-#define PUSH_GAP_METERS 0.3f                    // gap between bodies after a push
-#define MIN_PUSHED_AWAY_SPEED -0.1f             // see `push_out()`
-#define SLOW_PUSH_SPEED 0.1f                    // slower units get `MIN_PUSH_SPEED`
+#define MIN_PUSH_DISTANCE_SQUARED 1e-5f        // closer centers give no push direction
+#define PUSH_GAP_METERS 0.3f                   // gap between bodies after a push
+#define MIN_PUSHED_AWAY_SPEED (-0.1f)          // see `push_out()`
+#define SLOW_PUSH_SPEED 0.1f                   // slower units get `MIN_PUSH_SPEED`
 #define MIN_PUSH_SPEED 0.2f
-#define SLIDE_OFFSET_CELLS 0.55f                // slide end, from the blocking cell center
-#define SIDE_COOLDOWN_SECONDS 2.0f              // shortest time between two side flips
-#define SLOPE_RESCUE_DIRECTION_COUNT 4          // +x, -x, +y and -y
+#define SLIDE_OFFSET_CELLS 0.55f              // slide end, from the blocking cell center
+#define SIDE_COOLDOWN_SECONDS 2.0f            // shortest time between two side flips
+#define SLOPE_RESCUE_DIRECTION_COUNT 4        // +x, -x, +y and -y
 #define SLOPE_RESCUE_STEP_CELLS 0.5f
-#define SLOPE_RESCUE_MAX_CELLS 20.0f            // fix: the game searches without end
-#define HIT_REACH_CELLS 1.0f                    // see `is_hit_off_ray()`
-#define WORLD_MIN_METERS 10.0f                  // map bounds of the game's `Integrate`
+#define SLOPE_RESCUE_MAX_CELLS 20.0f        // fix: the game searches without end
+#define HIT_REACH_CELLS 1.0f                // see `is_hit_off_ray()`
+#define WORLD_MIN_METERS 10.0f              // map bounds of the game's `Integrate`
 #define WORLD_MAX_METERS 6390.0f
-#define NO_UNIT -1
+#define NO_UNIT (-1)
 
 
-// `turn` turns `unit` by `steering` times its turn rate, like the game's `Turn` (0x511560). The
-// steering is clamped to full lock, -1 to 1, and the angle wraps around at 2 pi.
-void turn(Unit *unit, float steering) {
+// `physics_turn` turns `unit` by `steering` times its turn rate, like the game's `Turn`
+// (0x511560). The steering is clamped to full lock, -1 to 1, and the angle wraps around at 2 pi.
+void physics_turn(Unit *unit, float steering) {
     float s = clamp_float(steering, -1, 1);
     unit->last_turn_rate = unit->unit_type->turn_rate * s;
-    unit->angle += unit->unit_type->turn_rate * tick_seconds * s;
+    unit->angle += unit->unit_type->turn_rate * sim_tick_seconds * s;
     if (unit->angle >= 2 * PI)
         unit->angle -= 2 * PI;
     if (unit->angle < 0)
@@ -44,14 +44,14 @@ void turn(Unit *unit, float steering) {
 }
 
 
-// `apply_friction` slows `unit` by its friction and caps its speed at its top speed, like the
-// game's `Friction` (0x50fdf0). A velocity component that friction would reverse becomes 0.
-void apply_friction(Unit *unit) {
+// `physics_apply_friction` slows `unit` by its friction and caps its speed at its top speed, like
+// the game's `Friction` (0x50fdf0). A velocity component that friction would reverse becomes 0.
+void physics_apply_friction(Unit *unit) {
     float speed = len(unit->velocity);
     if (speed > 0) {
         V2 direction = mul(unit->velocity, 1 / speed);
-        float loss = unit->unit_type->friction * tick_seconds;
-        V2 v = sub(unit->velocity, mul(direction, loss));       // velocity after friction
+        float loss = unit->unit_type->friction * sim_tick_seconds;
+        V2 v = sub(unit->velocity, mul(direction, loss));        // velocity after friction
         if (v.x * unit->velocity.x <= 0)
             v.x = 0;
         if (v.y * unit->velocity.y <= 0)
@@ -68,9 +68,9 @@ void apply_friction(Unit *unit) {
 // `find_overlapping_unit` returns the first unit whose body overlaps the body of `unit_index`,
 // or `NO_UNIT`. Carried units are skipped.
 static int find_overlapping_unit(int unit_index) {
-    const Unit *unit = &units[unit_index];
-    for (int other_index = 0; other_index < unit_count; other_index++) {
-        const Unit *other = &units[other_index];
+    const Unit *unit = &sim_units[unit_index];
+    for (int other_index = 0; other_index < sim_unit_count; other_index++) {
+        const Unit *other = &sim_units[other_index];
         if (other_index == unit_index || other->is_carried)
             continue;
         float r = unit->unit_type->radius + other->unit_type->radius;
@@ -137,10 +137,10 @@ static bool try_move_without_slide(Unit *unit, V2 old_position, V2 *new_position
         return true;
 
     // The formation modes treat a move as clear when the hit cell lies far from the ray.
-    int hit_cell_x = get_cell_x(hit_cell_index);
-    int hit_cell_y = get_cell_y(hit_cell_index);
-    V2 hit_center = get_cell_center(hit_cell_x, hit_cell_y);
-    if (is_formation_mode() && is_hit_off_ray(hit_center, from, to))
+    int hit_cell_x = sim_get_cell_x(hit_cell_index);
+    int hit_cell_y = sim_get_cell_y(hit_cell_index);
+    V2 hit_center = sim_get_cell_center(hit_cell_x, hit_cell_y);
+    if (sim_is_formation_mode() && is_hit_off_ray(hit_center, from, to))
         return true;
 
     // A last ray step along y means that the ray entered the cell across an edge of constant y.
@@ -160,19 +160,19 @@ static bool try_move_without_slide(Unit *unit, V2 old_position, V2 *new_position
 // When it then overlaps a unit, it goes back to `old_position`, and `push_out` returns false.
 static bool push_out(int unit_index, const Unit *other, V2 old_position) {
     // With coincident centers, `away` stays zero and the unit lands on the center of `other`.
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
     V2 offset = sub(unit->position, other->position);
-    float d = len(offset);                                                  // center distance
+    float d = len(offset);        // center distance
     V2 away = v2(0, 0);
     if (d * d > MIN_PUSH_DISTANCE_SQUARED)
         away = mul(offset, 1 / d);
-    float r = other->unit_type->radius + unit->unit_type->radius;           // sum of radii
-    float d_push = r + PUSH_GAP_METERS;                                     // distance after push
+    float r = other->unit_type->radius + unit->unit_type->radius;        // sum of radii
+    float d_push = r + PUSH_GAP_METERS;                                  // distance after push
     unit->position = add(other->position, mul(away, d_push));
 
     // A unit that moves toward `other` faster than 0.1 m/s loses that velocity component.
     // Otherwise it gains its own speed away from `other`, or `MIN_PUSH_SPEED` when nearly still.
-    float v_away = dot(away, unit->velocity);           // speed away from `other`
+    float v_away = dot(away, unit->velocity);        // speed away from `other`
     if (v_away >= MIN_PUSHED_AWAY_SPEED) {
         float speed = len(unit->velocity);
         float v_push = speed < SLOW_PUSH_SPEED ? MIN_PUSH_SPEED : speed;
@@ -201,7 +201,7 @@ static bool push_out(int unit_index, const Unit *other, V2 old_position) {
 //
 static void rescue_from_slope(Unit *unit) {
     int terrain_class = unit->unit_type->terrain_class;
-    float d_cells = SLOPE_RESCUE_STEP_CELLS;                // search distance in cells
+    float d_cells = SLOPE_RESCUE_STEP_CELLS;        // search distance in cells
     while (d_cells < SLOPE_RESCUE_MAX_CELLS) {
         float d = GC_CELL_METERS * d_cells;
         V2 position = unit->position;
@@ -229,12 +229,12 @@ static void rescue_from_slope(Unit *unit) {
 static void apply_physics(int unit_index, V2 old_position) {
     // Change of the formation modes: units of parked squads are never pushed, unless
     // `--parkedpush` is on. A failed push ends the physics of this tick.
-    Unit *unit = &units[unit_index];
+    Unit *unit = &sim_units[unit_index];
     int other_index = find_overlapping_unit(unit_index);
-    bool is_parked = !is_squad_busy(&squads[unit->squad_index]);
-    bool is_never_pushed = !is_parked_push_on && is_formation_mode() && is_parked;
+    bool is_parked = !sim_is_squad_busy(&sim_squads[unit->squad_index]);
+    bool is_never_pushed = !switches_is_parked_push_on && sim_is_formation_mode() && is_parked;
     bool must_push = other_index != NO_UNIT && !is_never_pushed;
-    if (must_push && !push_out(unit_index, &units[other_index], old_position))
+    if (must_push && !push_out(unit_index, &sim_units[other_index], old_position))
         return;
 
     // As in the game, the slide is tried up to three times. When the third try is still
@@ -266,12 +266,12 @@ static void apply_physics(int unit_index, V2 old_position) {
 }
 
 
-// `integrate` moves `unit_index` by its velocity for one tick, keeps it within the map bounds
-// like the game's `Integrate` (0x5109e0), and then resolves its collisions.
-void integrate(int unit_index) {
-    Unit *unit = &units[unit_index];
+// `physics_integrate` moves `unit_index` by its velocity for one tick, keeps it within the map
+// bounds like the game's `Integrate` (0x5109e0), and then resolves its collisions.
+void physics_integrate(int unit_index) {
+    Unit *unit = &sim_units[unit_index];
     V2 old_position = unit->position;
-    unit->position = add(unit->position, mul(unit->velocity, tick_seconds));
+    unit->position = add(unit->position, mul(unit->velocity, sim_tick_seconds));
     unit->position.x = clamp_float(unit->position.x, WORLD_MIN_METERS, WORLD_MAX_METERS);
     unit->position.y = clamp_float(unit->position.y, WORLD_MIN_METERS, WORLD_MAX_METERS);
     apply_physics(unit_index, old_position);

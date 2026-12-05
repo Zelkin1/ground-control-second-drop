@@ -15,6 +15,7 @@
 #include <d3d.h>
 
 #include "mod.h"
+#include "graphics.h"
 
 // PCI vendor ids that `GetDeviceIdentifier` returns in `dwVendorId`.
 #define NVIDIA_VENDOR_ID 0x10de
@@ -29,8 +30,8 @@ typedef HRESULT(WINAPI *CreateDirectDrawFunction)(GUID *driver_guid, void **dire
                                                   REFIID interface_guid, IUnknown *outer);
 
 // Copies of `IID_IDirect3DHALDevice`, `IID_IDirect3DTnLHalDevice`, `IID_IDirectDraw7`, and
-// `IID_IDirect3D7` from d3d.h and ddraw.h. The build links no dxguid library, which would define
-// them.
+// `IID_IDirect3D7` from d3d.h and ddraw.h. The dxguid library would define them, but the build
+// does not link it.
 static const GUID HAL_DEVICE_GUID = {
     0x84e63de0, 0x46aa, 0x11cf, {0x81, 0x6f, 0x00, 0x00, 0xc0, 0x20, 0x15, 0x6e}};
 static const GUID TNL_HAL_DEVICE_GUID = {
@@ -46,15 +47,15 @@ static void **create_device_entry;
 static CreateDeviceFunction original_create_device;
 
 
-// `write_entry` writes `method` to the method table entry at `entry`, which lies in read-only
+// `write_entry` writes `method` to the method table entry at `entry`. The entry lies in read-only
 // ddraw.dll memory. Returns false, with the entry unchanged, when its page cannot be made
 // writable.
 static bool write_entry(void **entry, void *method) {
     DWORD old_protection;
-    if (!VirtualProtect(entry, sizeof *entry, PAGE_READWRITE, &old_protection))
+    if (!VirtualProtect((void *)entry, sizeof *entry, PAGE_READWRITE, &old_protection))
         return false;
     *entry = method;
-    VirtualProtect(entry, sizeof *entry, old_protection, &old_protection);
+    VirtualProtect((void *)entry, sizeof *entry, old_protection, &old_protection);
     return true;
 }
 
@@ -63,15 +64,14 @@ static bool write_entry(void **entry, void *method) {
 // the game asks for the HAL device. The other devices, such as RGB emulation, are created as
 // asked.
 static HRESULT WINAPI hook_create_device(IDirect3D7 *direct3d, REFCLSID device_guid,
-                                         IDirectDrawSurface7 *surface,
-                                         IDirect3DDevice7 **device) {
+                                         IDirectDrawSurface7 *surface, IDirect3DDevice7 **device) {
     bool is_hal_device = !memcmp(device_guid, &HAL_DEVICE_GUID, sizeof(GUID));
     if (is_hal_device) {
         HRESULT result = original_create_device(direct3d, &TNL_HAL_DEVICE_GUID, surface, device);
         bool is_created = SUCCEEDED(result);
-        write_log("hardware transform: TnL HAL device %s (0x%08lx)",
-                  is_created ? "created" : "failed, HAL device instead",
-                  (unsigned long)result);
+        mod_write_log("hardware_transform: TnL HAL device %s (0x%08lx)",
+                      is_created ? "created" : "failed, HAL device instead",
+                      (unsigned long)result);
         if (is_created)
             return result;
     }
@@ -118,14 +118,14 @@ static const char *find_vendor_name(DWORD vendor_id) {
 static void log_gpu(IDirectDraw7 *direct_draw) {
     DDDEVICEIDENTIFIER2 identifier = {0};
     if (FAILED(direct_draw->lpVtbl->GetDeviceIdentifier(direct_draw, &identifier, 0))) {
-        write_log("GPU: no device identifier");
+        mod_write_log("hardware_transform: GPU: no device identifier");
         return;
     }
     // The driver version `liDriverVersion` is left out; `GetDeviceIdentifier` can leave it at 0.
-    write_log("GPU: %s, %s (vendor 0x%04lx, device 0x%04lx), driver %s",
-              find_vendor_name(identifier.dwVendorId), identifier.szDescription,
-              (unsigned long)identifier.dwVendorId, (unsigned long)identifier.dwDeviceId,
-              identifier.szDriver);
+    mod_write_log("hardware_transform: GPU: %s, %s (vendor 0x%04lx, device 0x%04lx), driver %s",
+                  find_vendor_name(identifier.dwVendorId), identifier.szDescription,
+                  (unsigned long)identifier.dwVendorId, (unsigned long)identifier.dwDeviceId,
+                  identifier.szDriver);
 }
 
 
@@ -136,8 +136,8 @@ static HRESULT CALLBACK note_device(LPSTR description, LPSTR name, LPD3DDEVICEDE
     (void)description;
     (void)name;
     bool *is_transform_device_found = context;
-    bool is_transform_device = !memcmp(&device_desc->deviceGUID, &TNL_HAL_DEVICE_GUID,
-                                       sizeof(GUID));
+    bool is_transform_device =
+        !memcmp(&device_desc->deviceGUID, &TNL_HAL_DEVICE_GUID, sizeof(GUID));
     if (is_transform_device && (device_desc->dwDevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT))
         *is_transform_device_found = true;
     return D3DENUMRET_OK;
@@ -149,12 +149,13 @@ static HRESULT CALLBACK note_device(LPSTR description, LPSTR name, LPD3DDEVICEDE
 static bool has_transform_device(IDirect3D7 *direct3d) {
     bool is_transform_device_found = false;
     if (FAILED(direct3d->lpVtbl->EnumDevices(direct3d, note_device, &is_transform_device_found))) {
-        write_log("GPU: device list not available, the game keeps the HAL device");
+        mod_write_log(
+            "hardware_transform: GPU: device list not available, the game keeps the HAL device");
         return false;
     }
-    write_log("GPU: hardware transform %s", is_transform_device_found
-                                                ? "supported, the mod uses the TnL HAL device"
-                                                : "not supported, the game keeps the HAL device");
+    mod_write_log("hardware_transform: GPU: hardware transform %s",
+                  is_transform_device_found ? "supported, the mod uses the TnL HAL device"
+                                            : "not supported, the game keeps the HAL device");
     return is_transform_device_found;
 }
 
@@ -167,14 +168,14 @@ static void hook_device_creation(IDirect3D7 *direct3d) {
     if (write_entry(entry, (void *)hook_create_device))
         create_device_entry = entry;
     else
-        write_log("hardware transform: device creation not hooked");
+        mod_write_log("hardware_transform: device creation not hooked");
 }
 
 
-// `install_hardware_transform` logs the graphics card, and hooks the device creation when the card
+// `hardware_transform_install` logs the graphics card, and hooks the device creation when the card
 // lists the T&L HAL device with hardware transform. It then releases the temporary DirectDraw
 // object and its Direct3D interface.
-void install_hardware_transform(void) {
+void hardware_transform_install(void) {
     IDirectDraw7 *direct_draw;
     IDirect3D7 *direct3d = create_direct3d(&direct_draw);
     if (direct_draw)
@@ -186,15 +187,15 @@ void install_hardware_transform(void) {
             hook_device_creation(direct3d);
         direct3d->lpVtbl->Release(direct3d);
     } else {
-        write_log("GPU: no Direct3D 7 object, the game keeps its device");
+        mod_write_log("hardware_transform: GPU: no Direct3D 7 object, the game keeps its device");
     }
     if (direct_draw)
         direct_draw->lpVtbl->Release(direct_draw);
 }
 
 
-// `stop_hardware_transform` writes the ddraw.dll method back into the `CreateDevice` entry.
-void stop_hardware_transform(void) {
+// `hardware_transform_stop` writes the ddraw.dll method back into the `CreateDevice` entry.
+void hardware_transform_stop(void) {
     if (create_device_entry)
         write_entry(create_device_entry, (void *)original_create_device);
     create_device_entry = NULL;

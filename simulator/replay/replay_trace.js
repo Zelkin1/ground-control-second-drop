@@ -1,7 +1,7 @@
 // This file holds the trace of the replay page and the functions that read it. It is the first
 // script of the page. The other scripts (replay_map.js, replay_strip.js, replay_side.js and
-// replay.js) use its names, and some of them use the names as they load, which would fail if this
-// script ran later. replay_template.html loads it, and make_replay.py copies it into a script
+// replay.js) use its names, and some of them use the names as they load. These uses would fail if
+// this script ran later. replay_template.html loads it, and make_replay.py copies it into a script
 // element of the saved page, so that the page is one file.
 
 // Trace: make_replay.py replaces the comment and the `null` after `TRACE =` on the
@@ -15,7 +15,7 @@
 // - `frames` holds the frames, laid out as the comment above `FRAME_TIME_INDEX` describes.
 // - `squads` holds, for each squad, `type` (the unit type), `moving` (0 for a parked squad),
 //   `route`, `parking` (the final parking positions, where the members stop at the destination),
-//   `lanes` and the numbers whose keys are in `TABLE_ROWS` (replay_side.js).
+//   `lanes` and the numbers with keys in `TABLE_ROWS` (replay_side.js).
 // - `grid` holds the cells of the map around the area that the run uses, as `drawCells`
 //   (replay_map.js) describes.
 const TRACE = /*TRACE_JSON*/null;
@@ -30,9 +30,9 @@ const DEFAULT_MODE = "original"; // A run or a page address without a mode means
 // A frame is a flat array that `write_trace_frame` in simulator/src/metrics.c writes. It holds the
 // time in seconds, then `NUMBERS_PER_UNIT` numbers for each unit, in the order of `run.units`.
 // `UNIT_FIELD` gives the index of each number among them. The first three numbers are x and y in
-// meters, with y pointing up, and the heading in radians, which points along (sin heading,
-// cos heading). Then come the x and y of the point that the unit drives to, which is its current
-// base game waypoint, and the state bits of the unit.
+// meters, with y pointing up, and the heading in radians. The heading points along (sin heading,
+// cos heading). Then come the x and y of the point that the unit drives to, and the state bits of
+// the unit. This point is the current base game waypoint of the unit.
 const FRAME_TIME_INDEX = 0;
 const FIRST_UNIT_INDEX = 1;
 const NUMBERS_PER_UNIT = 6;
@@ -65,8 +65,7 @@ const readUnitY = (frame, unitIndex) => readUnitNumber(frame, unitIndex, UNIT_FI
 const readUnitBits = (frame, unitIndex) => readUnitNumber(frame, unitIndex, UNIT_FIELD.bits);
 
 // ------------------------------------------------------------------------------------------------
-// `getDuration` returns the length of the shown run in seconds, which is the time of its last
-// frame.
+// `getDuration` returns the length of the shown run in seconds, the time of its last frame.
 // ------------------------------------------------------------------------------------------------
 const getDuration = () => readFrameTime(run.frames[run.frames.length - 1]);
 
@@ -81,7 +80,8 @@ function clamp(value, min, max) {
 // `findFramePair` finds the frames just before and just after the moment `timeSeconds`. It takes
 // frame k to be at about k times `TRACE.frame_dt`.
 // Result: It returns `before` and `after`, the two frames, `beforeIndex`, the index of `before`,
-//   and `blend`, from 0 to 1, which tells how far the moment is from `before` toward `after`.
+//   and `blend`. `blend` goes from 0 to 1 and tells how far the moment is from `before` toward
+//   `after`.
 // Edge case: At the last frame and after it, `before` and `after` are both the last frame.
 // ------------------------------------------------------------------------------------------------
 function findFramePair(timeSeconds) {
@@ -102,8 +102,8 @@ function findFramePair(timeSeconds) {
 }
 
 // ------------------------------------------------------------------------------------------------
-// `interpolateUnitState` returns the state of a unit at the moment of `framePair`, which
-// `findFramePair` returns.
+// `interpolateUnitState` returns the state of a unit at the moment of `framePair`.
+// `findFramePair` returns this pair.
 // Result: It returns `x`, `y`, `heading`, `waypointX`, `waypointY` and `bits`. The position and
 //   the heading are blended between the two frames.
 // Edge case: The waypoint and the state bits change in steps, so they are not blended.

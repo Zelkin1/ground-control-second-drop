@@ -13,20 +13,20 @@
 // 6400 m wide from the origin, 200 blocks of 32 m (TODO: confirm the map size).
 #define MAX_CACHED_BLOCKS 1024
 #define MAP_BLOCK_SIDE 200
-#define NO_SLOT (-1)                          // slot index of no slot
+#define NO_SLOT (-1)        // slot index of no slot
 
 static BlockCache caches[MAX_CACHED_BLOCKS];
 // Slot number of each block, by block y, then block x: the slot index + 1, or 0 for no slot. The
 // zeroed table then gives no slot to any block.
 static int16_t block_slots[MAP_BLOCK_SIDE][MAP_BLOCK_SIDE];
-static int used_slot_count;                   // slots taken since the last drop, from index 0
-static unsigned cache_frame;                  // number of the current frame
-static unsigned cache_ground_version;         // ground version of the cached values
+static int used_slot_count;                  // slots taken since the last drop, from index 0
+static unsigned cache_frame;                 // number of the current frame
+static unsigned cache_ground_version;        // ground version of the cached values
 
 
-// `start_cache_frame` counts the frame and, after a ground change, clears the block table and
-// takes back every slot. The entries of a slot are cleared when a block takes it.
-void start_cache_frame(unsigned ground_version) {
+// `grass_start_cache_frame` counts the frame and, after a ground change, clears the block table
+// and takes back every slot. The entries of a slot are cleared when a block takes it.
+void grass_start_cache_frame(unsigned ground_version) {
     cache_frame++;
     if (ground_version == cache_ground_version)
         return;
@@ -37,8 +37,8 @@ void start_cache_frame(unsigned ground_version) {
 
 
 // `take_free_slot` returns the index of a slot for a new block: the next slot never taken, or else
-// the slot that went unused the longest, which it removes from the block table. Returns `NO_SLOT`
-// when every slot is in use this frame.
+// the slot that went unused the longest. It removes a reused slot from the block table. Returns
+// `NO_SLOT` when every slot is in use this frame.
 static int take_free_slot(void) {
     if (used_slot_count < MAX_CACHED_BLOCKS) {
         used_slot_count++;
@@ -51,8 +51,8 @@ static int take_free_slot(void) {
     for (int slot_index = 0; slot_index < MAX_CACHED_BLOCKS; slot_index++) {
         const BlockCache *cache = &caches[slot_index];
         bool is_in_use = cache->last_frame == cache_frame;
-        bool is_older = oldest_index == NO_SLOT ||
-                        cache->last_frame < caches[oldest_index].last_frame;
+        bool is_older =
+            oldest_index == NO_SLOT || cache->last_frame < caches[oldest_index].last_frame;
         if (!is_in_use && is_older)
             oldest_index = slot_index;
     }
@@ -64,9 +64,9 @@ static int take_free_slot(void) {
 }
 
 
-// `find_block_cache` looks up the slot of the block in the block table, and gives the block a
-// new slot with cleared entries when it has none.
-BlockCache *find_block_cache(int block_x, int block_y) {
+// `grass_find_block_cache` looks up the slot of the block in the block table, and gives the block
+// a new slot with cleared entries when it has none.
+BlockCache *grass_find_block_cache(int block_x, int block_y) {
     bool is_inside_x = block_x >= 0 && block_x < MAP_BLOCK_SIDE;
     bool is_inside_y = block_y >= 0 && block_y < MAP_BLOCK_SIDE;
     if (!is_inside_x || !is_inside_y)

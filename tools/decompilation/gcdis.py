@@ -149,7 +149,7 @@ class Image:
     def find_instruction_around(self, code, text_start, address_start):
         """`find_instruction_around` finds the instruction that holds the 4 bytes at an offset.
 
-        Inputs: `code` is the bytes of .text, which starts at the VA `text_start`, and
+        Inputs: `code` is the bytes of .text, starting at the VA `text_start`, and
           `address_start` is the offset in `code` of the 4 bytes.
         Result: `find_instruction_around` tries the instruction starts from 1 to
           `MAX_BYTES_BEFORE_ADDRESS` bytes before `address_start`. It returns the first
@@ -207,7 +207,7 @@ class Image:
 
         `find_direct_calls` reads each E8 byte as a direct call, except in the last
         `CALL_INSTRUCTION_SIZE` bytes of .text. Some of these bytes are inside other
-        instructions and give false targets, which callers filter out.
+        instructions and give false targets, and callers filter these targets out.
         """
         text_start, code = self.read_text_section()
         for call_offset in range(len(code) - CALL_INSTRUCTION_SIZE):
@@ -289,7 +289,7 @@ class Image:
                 address += instruction.size
 
         # Sort the instructions by address. The addresses are dict keys and all differ.
-        # Otherwise, the sort could compare two instructions, which Python cannot order.
+        # Otherwise, the sort could compare two instructions, and Python cannot order them.
         instructions = [instruction for _, instruction in sorted(instructions_by_address.items())]
         return start, instructions
 

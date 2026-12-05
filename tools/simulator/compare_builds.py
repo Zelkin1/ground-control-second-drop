@@ -35,7 +35,7 @@ FALLBACK_WORKER_COUNT = 4  # This many runs go in parallel when the core count i
 CACHE_DIR = PROJECT / "build" / "compare_cache"
 HASH_LENGTH = 16  # Hex digits of a hash in a cache file name.
 DEFAULT_ON = ["smoothroute", "smoothdriving", "fullsearch", "setupthreads", "orca",
-              "squadscoordination", "ignorebehind"]
+              "squadscoordination"]
 DEFAULT_OFF = []
 # The baseline turns off the coordination between moving squads. The re-routes around parked
 # squads are part of `--smoothroute`, and the baseline keeps them.

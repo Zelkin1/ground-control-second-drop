@@ -1,9 +1,9 @@
-// This file is the entry point of the loader, a proxy of the system wsock32.dll. gc.exe loads
-// this DLL from its own folder in place of the system one, and the export stubs that
+// This file is the entry point of the loader. The loader is a proxy of the system wsock32.dll.
+// gc.exe loads this DLL from its own folder in place of the system one, and the export stubs that
 // tools/mod/gen_proxy.py writes pass every call on to the real DLL.
 #include <windows.h>
 
-#include "mod.h"
+#include "loader.h"
 #include "proxy_names.h"
 
 // Addresses of the real DLL's exports, in the order of `proxy_exports`. The export stubs in
@@ -26,8 +26,8 @@ static bool load_real_dll(void) {
     if (!real_dll)
         return false;
 
-    // Exports without a name are looked up by ordinal, which `GetProcAddress` takes in place of
-    // the name pointer. An export missing from the real DLL gets NULL.
+    // Exports without a name are looked up by ordinal, and `GetProcAddress` takes the ordinal in
+    // place of the name pointer. An export missing from the real DLL gets NULL.
     for (int export_index = 0; export_index < PROXY_NUM_EXPORTS; export_index++) {
         const char *export_name = proxy_exports[export_index].name;
         if (!export_name)
@@ -48,6 +48,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
         return TRUE;
     if (!load_real_dll())
         return FALSE;
-    start_mod();
+    mod_start();
     return TRUE;
 }

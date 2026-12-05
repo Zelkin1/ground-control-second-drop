@@ -11,8 +11,8 @@ import struct
 from collections import namedtuple
 
 # Microsoft's PE format specification defines these byte offsets. The DOS header at the
-# start of the file holds the file offset of the NT headers, which are the "PE\0\0" signature, the
-# COFF header and the optional header. The table of section headers follows the optional header.
+# start of the file holds the file offset of the NT headers. The NT headers are the "PE\0\0"
+# signature, the COFF header and the optional header. The table of section headers follows the optional header.
 # A section header starts with the name (8 bytes), then the virtual size (the size in memory),
 # the relative virtual address (RVA: the address minus the address where Windows loads the file),
 # the raw size and the raw offset (the size and the file offset of the section's bytes in the

@@ -7,16 +7,16 @@
 #include "fast_math.h"
 #include "grass_random.h"
 #include "grass_tuft.h"
-#include "../fog/fog_of_war.h"
+#include "fog_of_war.h"
 
-#define MIN_TUFT_WIDTH_RATIO 1.0f             // tuft width divided by its height
+#define MIN_TUFT_WIDTH_RATIO 1.0f        // tuft width divided by its height
 #define TUFT_WIDTH_RATIO_SPREAD 0.4f
-#define ROOT_SINK_METERS 0.15f                // base depth below the ground. TODO: confirm why
-#define ROOT_SHADE 0.8f                       // color factor at the tuft base
-#define TIP_SHADE 1.1f                        // color factor at the tuft top
-#define MIN_BRIGHTNESS 0.85f                  // random color factor of each tuft
+#define ROOT_SINK_METERS 0.15f        // base depth below the ground. TODO: confirm why
+#define ROOT_SHADE 0.8f               // color factor at the tuft base
+#define TIP_SHADE 1.1f                // color factor at the tuft top
+#define MIN_BRIGHTNESS 0.85f          // random color factor of each tuft
 #define BRIGHTNESS_SPREAD 0.3f
-#define MIRROR_CHANCE 0.5f                    // share of tufts with the texture flipped sideways
+#define MIRROR_CHANCE 0.5f        // share of tufts with the texture flipped sideways
 
 // Texture and color values. The texture v range stays just inside the edges; at exactly 0 and
 // 1, filtering could blend in texels from the opposite edge (TODO: confirm).
@@ -41,15 +41,24 @@
 // 26 the blend. TODO: confirm the shadow texture color.
 #define UNIT_SHADOW_SHADE 0.5f
 
-// STALE: `grass_wind` now scales only the gust lean; the steady lean and the flutter are fixed
-// Lean of the tuft top, as its flat move per tuft height at 100 % `grass_wind`: a steady lean,
-// the gust lean at full gust strength, and a flutter of `FLUTTER_HERTZ`, of which
-// `CALM_FLUTTER_SHARE` stays outside gusts. In a full gust at 100 % `grass_wind` or more, the
+// Lean of the tuft top, as its flat move per tuft height: a steady lean, the gust lean at full
+// gust strength and 100 % `grass_wind`, and a flutter of `FLUTTER_HERTZ`. Outside gusts, the
+// flutter keeps `CALM_FLUTTER_SHARE` of its lean. The `grass_wind` setting scales only the gust
+// lean. In a full gust at 100 % `grass_wind` or more, the
 // brightness rises by `ROOT_GUST_SHEEN` at the base and `TIP_GUST_SHEEN` at the top. The
 // `grass_gust_sheen` setting scales both rises on seen ground, and `grass_gust_sheen_fog` on
 // ground that the fog of war hides; neither scales the sheen of trampled tufts.
 #define STEADY_LEAN 0.03f
 #define GUST_LEAN 0.3f
+// At a dropship downwash push of 1, the tuft top leans by `DOWNWASH_LEAN`, twice the gust lean at
+// full gust strength and 100 % `grass_wind`. The `grass_wind` setting leaves this lean alone, and
+// `dropship_downwash` scales the push. The value is a first guess. TODO: confirm the look.
+// STALE: now 2.4, 8 times the full gust lean
+#define DOWNWASH_LEAN 2.4f
+// STALE: the downwash lean now reaches 4.8 at a push of 2
+// WHY: the downwash lean alone reaches 2.4 at a push of 2; past about 1.4, the second-order top
+// lowering below would put the top under the root. At 1.2, the top keeps 28% of the tuft height.
+#define MAX_TUFT_LEAN 1.2f
 #define FLUTTER_LEAN 0.02f
 #define CALM_FLUTTER_SHARE 0.3f
 #define ROOT_GUST_SHEEN 0.2f
@@ -65,7 +74,7 @@
 #define FLAT_DIRECTION_SPREAD 0.35f
 #define FLAT_TIP_SHEEN 0.22f
 #define FLAT_SWAY_SHARE 0.25f
-#define FLAT_ROOT_LIFT_METERS 0.1f            // root height above the ground at a flat share of 1
+#define FLAT_ROOT_LIFT_METERS 0.1f        // root height above the ground at a flat share of 1
 
 // Color variety: the hue patches and the shade patches have the sizes `*_PATCH_METERS`, and the
 // `*_VARIETY` values are the largest changes, as shares of each ground color channel. The
@@ -76,25 +85,24 @@
 #define GREEN_HUE_VARIETY 0.035f
 #define BLUE_HUE_VARIETY (-0.115f)
 #define SHADE_VARIETY 0.12f
-#define HUE_SALT 0x51ed27u                    // hash salts of the two noises; any values
+#define HUE_SALT 0x51ed27u        // hash salts of the two noises; any values
 #define SHADE_SALT 0xa54ff5u
 // Size patches of `SIZE_PATCH_METERS` scale the tuft heights by up to `SIZE_PATCH_VARIETY`
 // (grass_tuft.h) either way. With the random height of each tuft alone, every area would show
 // the same mix of sizes. These values are first guesses.
 #define SIZE_PATCH_METERS 18.0f
-#define SIZE_SALT 0x3c6ef3u                   // hash salt of the size noise; any value
+#define SIZE_SALT 0x3c6ef3u        // hash salt of the size noise; any value
 
 
 // `vary_ground_color` stores in `varied` the color of `sample`, shifted by two fixed patterns at
 // the map position (`x`, `y`): large patches that are warmer and yellower or cooler and greener,
 // and smaller patches that are a little lighter or darker.
-static void vary_ground_color(const GroundSample *sample, float x, float y,
-                              GroundSample *varied) {
+static void vary_ground_color(const GroundSample *sample, float x, float y, GroundSample *varied) {
     // Both noises have a mean of 0.5, and the color factors built from them a mean of 1. Over
     // the map, the mean tuft color then stays the ground color.
-    float hue_level = find_patch_noise(x / HUE_PATCH_METERS, y / HUE_PATCH_METERS, HUE_SALT);
-    float shade_level = find_patch_noise(x / SHADE_PATCH_METERS, y / SHADE_PATCH_METERS,
-                                         SHADE_SALT);
+    float hue_level = grass_find_patch_noise(x / HUE_PATCH_METERS, y / HUE_PATCH_METERS, HUE_SALT);
+    float shade_level =
+        grass_find_patch_noise(x / SHADE_PATCH_METERS, y / SHADE_PATCH_METERS, SHADE_SALT);
     float hue = 2 * hue_level - 1;
     float shade_factor = 1 + SHADE_VARIETY * (2 * shade_level - 1);
     *varied = *sample;
@@ -108,10 +116,10 @@ static void vary_ground_color(const GroundSample *sample, float x, float y,
 // texture coordinates `u` and `v`, and the fog for its distance, like the game's polygon
 // pipeline. Returns false when the point lies outside the view with its sides widened by
 // `GUARD_BAND_FACTOR`.
-static bool build_world_vertex(const GrassView *view, WorldPoint point, D3DCOLOR diffuse,
-                               float u, float v, GrassVertex *vertex) {
+static bool build_world_vertex(const GrassView *view, WorldPoint point, D3DCOLOR diffuse, float u,
+                               float v, GrassVertex *vertex) {
     const SceneView *scene = &view->scene;
-    ClipPoint clip = find_clip_point(scene->world_to_clip, point);
+    ClipPoint clip = scene_view_find_clip_point(scene->world_to_clip, point);
     float clip_x = clip.x;
     float clip_y = clip.y;
     float clip_z = clip.z;
@@ -139,11 +147,11 @@ static bool build_world_vertex(const GrassView *view, WorldPoint point, D3DCOLOR
 
 // `find_sheen_scale` returns the gust sheen factor at the map position (`x`, `y`), blended from
 // the factor of hidden ground to the factor of seen ground by the seen level there. With equal
-// factors, it skips the seen level lookup, which would otherwise cost time on each tuft.
+// factors, it skips the seen level lookup; the lookup would otherwise cost time on each tuft.
 static float find_sheen_scale(const GrassView *view, float x, float y) {
     if (view->gust_sheen_fog_scale == view->gust_sheen_scale)
         return view->gust_sheen_scale;
-    float seen_share = find_shown_seen_share(x, y);
+    float seen_share = fog_find_shown_seen_share(x, y);
     return view->gust_sheen_fog_scale +
            (view->gust_sheen_scale - view->gust_sheen_fog_scale) * seen_share;
 }
@@ -156,15 +164,17 @@ static float find_sheen_scale(const GrassView *view, float x, float y) {
 static uint8_t make_tint_level(const GrassView *view, float ground_level, float light_level,
                                float sheen_factor, float texture_level) {
     // The terrain draw passes the light through the color table, and the tint does the same. The
-    // gust sheen multiplies the table result. The table input is limited to 1, which bright light
-    // times the tip shade already reaches; a sheen applied before the table would not show there.
-    float table_level = convert_color_level(&view->scene, light_level) / MAX_COLOR_LEVEL;
+    // gust sheen multiplies the table result. The table input is limited to 1, and bright light
+    // times the tip shade already reaches that limit; a sheen applied before the table would not
+    // show there.
+    float table_level =
+        (float)scene_view_convert_color_level(&view->scene, light_level) / MAX_COLOR_LEVEL;
     float lit_level = table_level * sheen_factor;
     // With bump mapping on, the terrain draw multiplies the ground by the bump texture in stage 1
     // (docs/game/drawing.md, "Slot 29"), on average by its mean level.
     float match_factor = view->bump_level * view->brightness_scale;
     float tint = ground_level * lit_level * match_factor * MODULATE_2X_SCALE / texture_level;
-    return (uint8_t)lrintf(clamp_unit(tint) * MAX_COLOR_LEVEL);
+    return (uint8_t)lrintf(grass_clamp_unit(tint) * MAX_COLOR_LEVEL);
 }
 
 
@@ -172,12 +182,12 @@ static uint8_t make_tint_level(const GrassView *view, float ground_level, float 
 // by `light` (red, green, blue) times `shade`, and brightened by the gust sheen `sheen_factor`.
 static D3DCOLOR make_tuft_color(const GrassView *view, const GroundSample *sample,
                                 const float light[3], float shade, float sheen_factor) {
-    uint8_t red = make_tint_level(view, sample->red, light[0] * shade, sheen_factor,
-                                  GRASS_TEXTURE_RED);
-    uint8_t green = make_tint_level(view, sample->green, light[1] * shade, sheen_factor,
-                                    GRASS_TEXTURE_GREEN);
-    uint8_t blue = make_tint_level(view, sample->blue, light[2] * shade, sheen_factor,
-                                   GRASS_TEXTURE_BLUE);
+    uint8_t red =
+        make_tint_level(view, sample->red, light[0] * shade, sheen_factor, GRASS_TEXTURE_RED);
+    uint8_t green =
+        make_tint_level(view, sample->green, light[1] * shade, sheen_factor, GRASS_TEXTURE_GREEN);
+    uint8_t blue =
+        make_tint_level(view, sample->blue, light[2] * shade, sheen_factor, GRASS_TEXTURE_BLUE);
     return RGBA_MAKE(red, green, blue, 0xff);
 }
 
@@ -210,33 +220,44 @@ typedef struct {
 } TuftTop;
 
 // `find_tuft_top` returns the top of a tuft at `root`, `height` tall and `root_sink` below the
-// ground, leaned by the wind, the gust strength `gust`, and the track state `trampled` (NULL off
-// tracks).
+// ground, leaned by the wind, the gust and the downwash in `root_wind`, and the track state
+// `trampled` (NULL off tracks).
 static TuftTop find_tuft_top(const GrassView *view, const GroundTables *ground, WorldPoint root,
-                             float root_sink, float height, float gust,
+                             float root_sink, float height, const RootWind *root_wind,
                              const TrampledGrass *trampled, uint32_t *random_state) {
-    // The top leans with the wind: a steady lean, the lean of the gust it stands in, which the
-    // tufts around it share, and a quick flutter of its own that grows in the gust. The top is
-    // lowered by 1 - cos, to second order in the lean, which keeps the tuft length about the same.
-    float flutter_phase = next_random(random_state);
+    float gust = root_wind->gust;
+    // The top leans with the wind: a steady lean, the lean of the gust it stands in, and a quick
+    // flutter of its own that grows in the gust. The tufts around it share the gust lean, and the
+    // downwash adds a lean away from the dropships. The top is lowered by 1 - cos, to second order
+    // in the lean; this keeps the tuft length about the same.
+    float flutter_phase = grass_next_random(random_state);
     float flutter = sine_turns(view->wind.flutter_offset + flutter_phase);
     float flutter_lean = FLUTTER_LEAN * (CALM_FLUTTER_SHARE + gust) * flutter;
     float gust_lean = GUST_LEAN * gust * view->wind.gust_lean_scale;
     float wind_lean = STEADY_LEAN + gust_lean + flutter_lean;
     float flat_share = trampled ? trampled->flat_share : 0;
-    float lean = find_sway_share(flat_share) * wind_lean;
-    float lean_x = view->wind.wind_x * lean;
-    float lean_y = view->wind.wind_y * lean;
+    float sway_share = find_sway_share(flat_share);
+    float lean = sway_share * wind_lean;
+    float downwash_lean = sway_share * DOWNWASH_LEAN;
+    float lean_x = view->wind.wind_x * lean + root_wind->downwash.x * downwash_lean;
+    float lean_y = view->wind.wind_y * lean + root_wind->downwash.y * downwash_lean;
+    float lean_squared = lean_x * lean_x + lean_y * lean_y;
+    if (lean_squared > MAX_TUFT_LEAN * MAX_TUFT_LEAN) {
+        float lean_scale = MAX_TUFT_LEAN / sqrtf(lean_squared);
+        lean_x *= lean_scale;
+        lean_y *= lean_scale;
+        lean_squared = MAX_TUFT_LEAN * MAX_TUFT_LEAN;
+    }
     TuftTop top = {
         .base = root,
-        .height = height * (1 - 0.5f * lean * lean),
+        .height = height * (1 - 0.5f * lean_squared),
     };
 
     // A trampled tuft leans toward the track direction, turned by a random angle. Its angle from
-    // upright is the flat lean times its flat share, which changes with the time since the passes
-    // (grass_trample.c). The scaled-down wind lean adds to this flat move of the top.
+    // upright is the flat lean times its flat share. The flat share changes with the time since
+    // the passes (grass_trample.c). The scaled-down wind lean adds to this flat move of the top.
     if (trampled) {
-        float turn = FLAT_DIRECTION_SPREAD * (2 * next_random(random_state) - 1);
+        float turn = FLAT_DIRECTION_SPREAD * (2 * grass_next_random(random_state) - 1);
         float turn_cosine = cosine(turn);
         float turn_sine = sine(turn);
         float flat_x = trampled->direction_x * turn_cosine - trampled->direction_y * turn_sine;
@@ -255,16 +276,17 @@ static TuftTop find_tuft_top(const GrassView *view, const GroundTables *ground, 
     // little for the slope to matter, and keeps the root height.
     if (trampled) {
         float slope;
-        float top_ground = find_ground_height(ground, top.base.x, top.base.y, &slope);
+        float top_ground = grass_find_ground_height(ground, top.base.x, top.base.y, &slope);
         top.base.height = top_ground - root_sink;
     }
     return top;
 }
 
 
-// `add_tuft` writes a tuft at `root` to `vertices`, leaning by the wind, the gust strength `gust`
-// and the track state `trampled` (NULL off tracks), and returns the vertex count, or 0 when a
-// vertex lies outside the view. The quad across the screen is cut at the unit shadows `shadows`:
+// `grass_add_tuft` writes a tuft at `root` to `vertices`, leaning by the wind, the gust and the
+// downwash in `root_wind`, and the track state `trampled` (NULL off tracks), and returns the
+// vertex count, or 0 when a vertex lies outside the view. The quad across the screen is cut at the
+// unit shadows `shadows`:
 //
 //         top left *-------*---* top right      texture v = `TEXTURE_TOP_V`
 //                  |       |///|
@@ -274,22 +296,31 @@ static TuftTop find_tuft_top(const GrassView *view, const GroundTables *ground, 
 //                      root
 //                  <- width ->   height * width ratio, toward the right of the screen
 //
-int add_tuft(const GrassView *view, const GroundSample *sample, const float light[3],
-             WorldPoint root, uint32_t *random_state, float size_factor, float gust,
-             const TrampledGrass *trampled, const GroundTables *ground,
-             const BlockShadows *shadows, GrassVertex *vertices, int free_vertex_count) {
+int grass_add_tuft(const GrassView *view, const GroundSample *sample, const float light[3],
+                   WorldPoint root, uint32_t *random_state, float size_factor,
+                   const RootWind *root_wind, const TrampledGrass *trampled,
+                   const GroundTables *ground, const BlockShadows *shadows, GrassVertex *vertices,
+                   int free_vertex_count) {
+    // The downwash brightens the tufts it bends like a gust of the same strength, up to the full
+    // gust strength of 1.
+    float downwash_x = root_wind->downwash.x;
+    float downwash_y = root_wind->downwash.y;
+    float downwash_strength = sqrtf(downwash_x * downwash_x + downwash_y * downwash_y);
+    float sheen_gust = fmaxf(root_wind->gust, fminf(downwash_strength, 1));
+
     // Size from a random height and the size patch at the root, then random brightness and
     // mirroring of the tuft.
-    float height_random = next_random(random_state);
+    float height_random = grass_next_random(random_state);
     float base_height = MIN_TUFT_HEIGHT + TUFT_HEIGHT_SPREAD * height_random;
-    float size_level = find_patch_noise(root.x / SIZE_PATCH_METERS, root.y / SIZE_PATCH_METERS,
-                                        SIZE_SALT);
+    float size_level =
+        grass_find_patch_noise(root.x / SIZE_PATCH_METERS, root.y / SIZE_PATCH_METERS, SIZE_SALT);
     float patch_size_factor = 1 + SIZE_PATCH_VARIETY * (2 * size_level - 1);
     float height = base_height * view->size_scale * size_factor * patch_size_factor;
-    float width_ratio = MIN_TUFT_WIDTH_RATIO + TUFT_WIDTH_RATIO_SPREAD * next_random(random_state);
+    float width_ratio =
+        MIN_TUFT_WIDTH_RATIO + TUFT_WIDTH_RATIO_SPREAD * grass_next_random(random_state);
     float half_width = 0.5f * height * width_ratio;
-    float brightness = MIN_BRIGHTNESS + BRIGHTNESS_SPREAD * next_random(random_state);
-    bool is_mirrored = next_random(random_state) < MIRROR_CHANCE;
+    float brightness = MIN_BRIGHTNESS + BRIGHTNESS_SPREAD * grass_next_random(random_state);
+    bool is_mirrored = grass_next_random(random_state) < MIRROR_CHANCE;
     float left_u = is_mirrored ? 1 : 0;
     float right_u = 1 - left_u;
 
@@ -305,7 +336,7 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
     float sway_share = find_sway_share(flat_share);
     float flat_sheen = FLAT_TIP_SHEEN * flat_share;
     float sheen_scale = find_sheen_scale(view, root.x, root.y);
-    float sheen = fminf(view->wind.gust_lean_scale, 1) * gust * sway_share * sheen_scale;
+    float sheen = fminf(view->wind.gust_lean_scale, 1) * sheen_gust * sway_share * sheen_scale;
     float root_shade = ROOT_SHADE;
     float top_shade = TIP_SHADE * (1 + flat_sheen);
     float root_sheen = 1 + ROOT_GUST_SHEEN * sheen;
@@ -324,8 +355,8 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
     // on tracks).
     float root_sink = ROOT_SINK_METERS - (ROOT_SINK_METERS + FLAT_ROOT_LIFT_METERS) * flat_share;
     root.height -= root_sink;
-    TuftTop top = find_tuft_top(view, ground, root, root_sink, height, gust, trampled,
-                                random_state);
+    TuftTop top =
+        find_tuft_top(view, ground, root, root_sink, height, root_wind, trampled, random_state);
     WorldPoint top_root = top.base;
     float top_height = top.height;
 
@@ -335,8 +366,8 @@ int add_tuft(const GrassView *view, const GroundSample *sample, const float ligh
     WorldPoint left_root = offset_point(root, -half_width, 0, view);
     WorldPoint right_root = offset_point(root, half_width, 0, view);
     ShadowSpan spans[MAX_SHADOW_SPANS];
-    int span_count = split_by_unit_shadow(shadows, left_root.x, left_root.y, right_root.x,
-                                          right_root.y, spans);
+    int span_count = grass_split_by_unit_shadow(shadows, left_root.x, left_root.y, right_root.x,
+                                                right_root.y, spans);
     // When the pieces would not fit in `vertices`, the tuft stays whole, with the shade of its
     // leftmost piece.
     if (span_count * TUFT_VERTICES > free_vertex_count) {

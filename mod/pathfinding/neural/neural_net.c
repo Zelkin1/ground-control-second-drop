@@ -4,7 +4,7 @@
 
 // The weights file starts with `HEADER_WORD_COUNT` little-endian 32-bit words: the magic
 // number, the format version, and the input, hidden, and output neuron counts.
-#define WEIGHTS_MAGIC 0x4e4e4347u    // "GCNN" read as a little-endian 32-bit word
+#define WEIGHTS_MAGIC 0x4e4e4347u        // "GCNN" read as a little-endian 32-bit word
 #define WEIGHTS_VERSION 1u
 #define HEADER_WORD_COUNT 5
 
@@ -19,7 +19,7 @@
 
 // Weights file layout after the header, as `save_weights()` in neural_model.py writes it. Each
 // matrix holds one row per neuron of its layer, with one weight per input of that layer. The
-// fields are all floats, which leaves no padding in the struct; `fread()` reads it in one piece.
+// fields are all floats and leave no padding in the struct; `fread()` reads it in one piece.
 typedef struct {
     float hidden1_weights[NEURAL_HIDDEN_COUNT * NEURAL_INPUT_COUNT];
     float hidden1_biases[NEURAL_HIDDEN_COUNT];
@@ -27,20 +27,20 @@ typedef struct {
     float hidden2_biases[NEURAL_HIDDEN_COUNT];
     float output_weights[NEURAL_OUTPUT_COUNT * NEURAL_HIDDEN_COUNT];
     float output_biases[NEURAL_OUTPUT_COUNT];
-    float log_noise_scales[NEURAL_OUTPUT_COUNT];    // log of the noise standard deviation
+    float log_noise_scales[NEURAL_OUTPUT_COUNT];        // log of the noise standard deviation
 } NeuralWeights;
 
 static NeuralWeights weights;
 static bool is_loaded;
 
 // Hidden-layer weights transposed to one row per input, with one weight per neuron. The
-// weights of each input are then contiguous, which lets `run_hidden_layer()` skip zero inputs.
+// weights of each input are then contiguous, and `run_hidden_layer()` can skip zero inputs.
 static float hidden1_by_input[NEURAL_INPUT_COUNT * NEURAL_HIDDEN_COUNT];
 static float hidden2_by_input[NEURAL_HIDDEN_COUNT * NEURAL_HIDDEN_COUNT];
 
 
-// `transpose_weights` writes the transpose of `matrix`, which is stored row by row with
-// `row_count` rows of `column_count` values, into `transposed`.
+// `transpose_weights` writes the transpose of `matrix` into `transposed`. `matrix` is stored
+// row by row with `row_count` rows of `column_count` values.
 static void transpose_weights(const float *matrix, int row_count, int column_count,
                               float *transposed) {
     for (int row_index = 0; row_index < row_count; row_index++) {
@@ -61,10 +61,10 @@ static bool is_matching_header(const unsigned *header) {
 }
 
 
-// `load_neural_weights` reads the header and the weights, then builds the transposed
+// `neural_load_weights` reads the header and the weights, then builds the transposed
 // hidden-layer weights. It marks the network unloaded first; otherwise, a failed read after an
 // earlier load would leave partly overwritten weights in use.
-bool load_neural_weights(const char *path) {
+bool neural_load_weights(const char *path) {
     is_loaded = false;
     FILE *file = fopen(path, "rb");
     if (!file)
@@ -87,10 +87,10 @@ bool load_neural_weights(const char *path) {
 }
 
 
-// `is_neural_pathing_active` needs both the switch and loaded weights. Without weights, the
+// `neural_is_pathing_active` needs both the switch and loaded weights. Without weights, the
 // hand-made pathfinding keeps driving.
-bool is_neural_pathing_active(void) {
-    return is_neural_pathing_on && is_loaded;
+bool neural_is_pathing_active(void) {
+    return switches_is_neural_pathing_on && is_loaded;
 }
 
 
@@ -98,7 +98,7 @@ bool is_neural_pathing_active(void) {
 // with it instead of 21 with `tanhf()`, and the network took about 90 % of a training run. With
 // random weights, the network outputs differed from the exact `tanh` of PyTorch by 1.7e-9.
 static float approximate_tanh(float x) {
-    float x2 = x * x;                                                   // `x` squared
+    float x2 = x * x;        // `x` squared
     float numerator = x * (TANH_A0 + x2 * (TANH_A1 + x2 * (TANH_A2 + x2)));
     float denominator = TANH_A0 + x2 * (TANH_B1 + x2 * (TANH_B2 + x2 * TANH_B3));
 
@@ -108,14 +108,14 @@ static float approximate_tanh(float x) {
 
 
 // `run_hidden_layer` computes one layer of `NEURAL_HIDDEN_COUNT` tanh neurons. It adds the
-// weight row of each input to the neuron sums, which lets it skip inputs that are zero: absent
-// neighbors and squads leave many inputs at zero.
+// weight row of each input to the neuron sums. In this order, it can skip inputs that are zero:
+// absent neighbors and squads leave many inputs at zero.
 static void run_hidden_layer(const float *weights_by_input, const float *biases,
                              const float *inputs, int input_count, float *outputs) {
     float sums[NEURAL_HIDDEN_COUNT];
     memcpy(sums, biases, sizeof sums);
     for (int input_index = 0; input_index < input_count; input_index++) {
-        float x = inputs[input_index];                                  // input value
+        float x = inputs[input_index];        // input value
         if (x == 0)
             continue;
         const float *row = &weights_by_input[input_index * NEURAL_HIDDEN_COUNT];
@@ -139,9 +139,9 @@ static void run_output_layer(const float *hidden, float *outputs) {
 }
 
 
-// `run_neural_net` chains the two hidden layers and the output layer, as `PolicyNet.forward()`
+// `neural_run_net` chains the two hidden layers and the output layer, as `PolicyNet.forward()`
 // does in training.
-void run_neural_net(const float *inputs, float *outputs) {
+void neural_run_net(const float *inputs, float *outputs) {
     float hidden1[NEURAL_HIDDEN_COUNT];
     float hidden2[NEURAL_HIDDEN_COUNT];
     run_hidden_layer(hidden1_by_input, weights.hidden1_biases, inputs, NEURAL_INPUT_COUNT,
@@ -153,15 +153,16 @@ void run_neural_net(const float *inputs, float *outputs) {
 
 
 // `draw_uniform` returns a uniform random number strictly between 0 and 1. The half step keeps
-// it above 0; otherwise, a draw of 0 would make `logf()` in `add_sampling_noise()` infinite.
+// it above 0; otherwise, a draw of 0 would make `logf()` infinite in
+// `neural_add_sampling_noise()`.
 static float draw_uniform(void) {
-    return (next_random(&neural_random_state) + 0.5f) / RANDOM_RANGE;
+    return ((float)sim_next_random(&neural_random_state) + 0.5f) / RANDOM_RANGE;
 }
 
 
-// `add_sampling_noise` draws one standard normal value per output with the Box-Muller method,
-// and scales it by the noise standard deviation of that output.
-void add_sampling_noise(float *outputs) {
+// `neural_add_sampling_noise` draws one standard normal value per output with the Box-Muller
+// method, and scales it by the noise standard deviation of that output.
+void neural_add_sampling_noise(float *outputs) {
     for (int output_index = 0; output_index < NEURAL_OUTPUT_COUNT; output_index++) {
         float radius_uniform = draw_uniform();
         float angle_uniform = draw_uniform();

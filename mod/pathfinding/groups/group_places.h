@@ -17,19 +17,20 @@
 //      order point
 //
 typedef struct {
-    float across;         // distance to the right of the order point
-    float along;          // distance ahead of the order point, along the facing
-    int list_index;       // index of the squad or position in its list
+    float across;          // distance to the right of the order point
+    float along;           // distance ahead of the order point, along the facing
+    int list_index;        // index of the squad or position in its list
 } GroupPlace;
 
-// `measure_place` returns the place of `point` relative to the order point `origin`. `facing`
-// must be normalized. `list_index` is stored with the place and read back by `match_places()`.
-GroupPlace measure_place(V2 point, V2 origin, V2 facing, int list_index);
+// `groups_measure_place` returns the place of `point` relative to the order point `origin`.
+// `facing` must be normalized. `list_index` is stored with the place and read back by
+// `groups_match_places()`.
+GroupPlace groups_measure_place(V2 point, V2 origin, V2 facing, int list_index);
 
-// `match_places` gives each of the `count` squads a target position, and writes the position
-// list index to `position_indexes`, indexed by squad list index. The squad list indexes must
-// lie in 0 to `count` - 1. It sorts both place arrays in place.
-void match_places(GroupPlace *squad_places, GroupPlace *position_places, int count,
-                  int *position_indexes);
+// `groups_match_places` gives each of the `count` squads a target position, and writes the
+// position list index to `position_indexes`, indexed by squad list index. The squad list indexes
+// must lie in 0 to `count` - 1. It sorts both place arrays in place.
+void groups_match_places(GroupPlace *squad_places, GroupPlace *position_places, int count,
+                         int *position_indexes);
 
 #endif

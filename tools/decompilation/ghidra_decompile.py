@@ -3,8 +3,8 @@ Ghidra's window), in about 6 minutes.
 
 The script works in four steps:
 1. It imports gc.exe into a new Ghidra project in `project_dir` and lets Ghidra analyze it.
-2. It finds every function whose body reads ECX before it sets it. In MSVC6 code, such a function
-   is a `thiscall` method, which gets its `this` pointer in ECX.
+2. It finds every function with a body that reads ECX before it sets it. In MSVC6 code, such a
+   function is a `thiscall` method, and it gets its `this` pointer in ECX.
 3. It marks those functions as `__thiscall`. Otherwise, their decompiled code would not show
    `this`.
 4. It decompiles every function into <out_dir>/funcs/<address>.c and into <out_dir>/all.c, one
@@ -88,8 +88,8 @@ with pyghidra.open_program(str(exe_path), **open_options) as flat_api:
     print(f"marked {thiscall_count} functions __thiscall ({elapsed_seconds:.0f}s)", flush=True)
 
     # Decompile every function into all.c and into one file per function. Each function text
-    # starts with the line "// ==== <address> <name> (<calling convention>)", which a search in
-    # all.c can use to find the function. all.c gets one more newline after each text.
+    # starts with the line "// ==== <address> <name> (<calling convention>)". A search in all.c
+    # can use this line to find the function. all.c gets one more newline after each text.
     decompiler = create_decompiler()
     function_count = 0
     failed_count = 0
