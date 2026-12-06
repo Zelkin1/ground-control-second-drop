@@ -68,11 +68,6 @@ The mod adds formation movement, backward moves, dropship calls, new camera cont
 - Put high resolution textures in the `data/textures` folder. F11 switches between original and modded textures.
 - Only the loader is implemented, no re-texturing work has been done for now.
 
-## Diagnostics
-
-- The mod can write frame times to `gcsd.log` in the game folder: every 5 seconds of a mission, the mean and the longest time of each frame and of each marked drawing or update step. (**Setting:** `profiler`)
-- The mod was made for one build of `gc.exe`. With another build, it writes a line to `gcsd.log`. When `exe_check` is on, it then installs none of its changes, and the game runs as the original. The setting takes effect at the next game start. (**Setting:** `exe_check`)
-
 ## Building from source
 
 The project includes two programs that share most of their code:
