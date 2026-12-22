@@ -350,7 +350,7 @@ function strokeGridLines(context, visibleMin, visibleMax, areMinorLinesHidden, s
 // ------------------------------------------------------------------------------------------------
 // `drawCells` fills each map cell that is not open ground (value 0) with the color of its value:
 // slopes (1), hills (2) and cliffs (3).
-// Inputs: `write_trace_grid` in simulator/src/metrics.c writes `run.grid` for the cells around
+// Inputs: `writeTraceGrid` in simulator/src/metrics.cpp writes `run.grid` for the cells around
 //   the area that the run uses. `x0` and `y0` are its first column and row in the game grid,
 //   `w` and `h` are its size in cells, and `cells` has one digit for each cell, row by row from
 //   `y0` upwards.
@@ -409,7 +409,7 @@ function drawRoutes(context) {
 // ------------------------------------------------------------------------------------------------
 // `drawLanes` draws the lane of each member. The member drives along this lane, the path of its
 // slot beside the route. Only formation-following runs have lanes.
-// Inputs: `report_squad` in simulator/src/metrics.c writes a lane point every 4 m along the route.
+// Inputs: `reportSquad` in simulator/src/metrics.cpp writes a lane point every 4 m along the route.
 //   Where the lanes do not fit side by side, the squad drives in column formation, and the trace
 //   has null in place of the point. Each null leaves a gap in the line.
 // ------------------------------------------------------------------------------------------------

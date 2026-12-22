@@ -1,116 +1,135 @@
 // This header declares what the rest of the mod uses from the pathfinding code in
 // mod/pathfinding/: the unit and squad limits, the feature switches, the blocked map discs, and
-// the functions that pass game events to the formation movement. sim.h declares the rest.
-#ifndef PATHFINDING_H
-#define PATHFINDING_H
+// the functions that pass game events to the formation movement and the group orders. sim.h
+// declares the rest.
+#pragma once
 
-#include <stdbool.h>
-#include <stddef.h>
+#include <cstddef>
+#include <span>
 
 #include "core_api.h"
 #include "vector.h"
 
-// The mod build defines `GCSD`. The mod handles all ground squads of a mission, those of the
-// player and of the computer, and needs higher limits than builds without `GCSD`.
+namespace sim {
+
+// The mod build (`GCSD`) needs higher limits: it moves the squads of player and computer.
 #ifdef GCSD
-#define MAX_UNITS 512
-#define MAX_SQUADS 128
+constexpr int maxUnits = 512;
+constexpr int maxSquads = 128;
 #else
-#define MAX_UNITS 256
-#define MAX_SQUADS 32
+constexpr int maxUnits = 256;
+constexpr int maxSquads = 32;
 #endif
 
-// Node expansions per frame of each squad route search, in the game and in the mod. The game's
-// squad route search (0x50a6a0) runs 60; the mod raises that budget to this value, a mod
-// choice, and its own route searches use it too.
-#define SQUAD_SEARCH_EXPANSIONS 180
+// Node expansions per frame of each squad route search, a mod choice; the game runs 60.
+constexpr int maxSearchExpansions = 180;
+constexpr int mapNameSize = 64;        // stored map name with terminator; longer names are cut
 
-#define MAP_NAME_SIZE 64        // longest map name, with its terminator
+// Factions of the unit types, numbered as in the game. `UnitType.faction` (sim.h) holds one.
+enum class Faction { CRAYVEN, ORDER, PHOENIX, COUNT };
 
-// Factions of the unit types. `UnitType.faction` (sim.h) holds one of these values.
-enum { FACTION_CRAYVEN, FACTION_ORDER, FACTION_PHOENIX, FACTION_COUNT };
+}
 
-// On/off switches of the mod features, listed in docs/SWITCHES.md. `switches_find_on_off_switch`
-// returns the flag of the command line switch `name` (such as "--smoothdriving"), or NULL when
-// there is none.
-bool *switches_find_on_off_switch(const char *name);
-extern bool switches_is_smooth_route_on;
-extern bool switches_is_smooth_driving_on;
-extern bool switches_is_full_search_on;
-extern bool switches_is_set_up_threads_on;
-extern bool switches_is_orca_on;
-extern bool switches_is_squad_boarding_on;
-extern bool switches_is_formation_boarding_on;
-extern bool switches_is_parked_push_on;
-extern bool switches_is_squad_friend_on;
-extern bool switches_is_game_layout_on;
-extern bool switches_is_squad_coordination_on;
-extern bool switches_is_crush_on;
-extern bool switches_is_neural_pathing_on;
-extern bool switches_is_neural_parallel_on;
+// On/off switches of the mod features (switches.cpp). docs/SWITCHES.md describes most of them.
+namespace switches {
 
-// Name of the loaded map.
-extern char maps_map_name[MAP_NAME_SIZE];
+extern bool IsOrcaOn;
+extern bool IsCrushOn;
+extern bool IsGameLayoutOn;         // final positions ignore parked units, as in the game
+extern bool IsParkedPushOn;         // units without an order are pushed out of overlaps
+extern bool IsFullSearchOn;         // each path search finishes within one tick
+extern bool IsSquadFriendOn;        // base game avoidance: only squad members are friends
+extern bool IsSmoothRouteOn;
+extern bool IsSmoothDrivingOn;
+extern bool IsSetUpThreadsOn;
+extern bool IsNeuralPathingOn;        // a small neural network drives the units
+extern bool
+    IsParallelNeuralSearchOn;        // neural route searches run on several processor cores
+extern bool IsSquadBoardingOn;
+extern bool IsBoardingActiveTestOn;        // squad boarding skips units marked inactive
+extern bool IsFormationBoardingOn;
+extern bool IsSquadCoordinationOn;
 
-// `maps_block_map_disc` turns the cells with centers within the disc into cliff cells, and
-// updates the clearance fields to match. It records the disc and its old cells for
-// `maps_unblock_map_disc`, for up to 32 discs, each in a box of at most 16 x 16 cells. A larger or
-// extra disc is still blocked, but it is not recorded and cannot be unblocked.
-void maps_block_map_disc(V2 center, float radius);
+}
 
-// `maps_unblock_map_disc` finds the recorded disc blocked within 1 m of `center`, and puts back
-// its old cells, except those inside another blocked disc. It updates the clearance fields to
-// match, and returns false if no such disc is recorded.
-bool maps_unblock_map_disc(V2 center);
+// Map name and blocked map discs (maps.cpp).
+namespace maps {
 
-// `maps_get_blocked_disc_table` returns the table of disc records that `maps_block_map_disc`
-// fills, and writes its size in bytes to `byte_count`. The mod copies the table across a core
-// reload; the caller may overwrite it only with a copy of the same size.
-void *maps_get_blocked_disc_table(size_t *byte_count);
+// `maps::getMapName` returns the name of the loaded map, or an empty text before the first map.
+const char *getMapName();
 
-// `maps_is_circle_clear` tells whether a circle overlaps no cell that blocks `terrain_class`.
-bool maps_is_circle_clear(V2 point, float radius, int terrain_class);
+// `maps::blockMapDisc` turns the cells whose centers lie in the disc into cliffs. At most 32
+// discs of up to 16 x 16 cells can be unblocked later; the others stay blocked.
+void blockMapDisc(V2 center, float radius);
 
-// `bridge_start` prepares the formation state when the core loads.
-void bridge_start(void);
-// `bridge_stop` hands the units of each squad in formation back to the game movement before a
-// core unload.
-void bridge_stop(void);
-// `workers_stop` stops the worker threads and waits for them; extra calls do nothing.
-void workers_stop(void);
-// `bridge_note_squad_update` runs at each game update of a squad. It registers the squad and
-// records that a mission is running.
-void bridge_note_squad_update(void *squad_object);
-// `bridge_note_route` copies the route that the game gave the squad, and ignores a repeat of the
-// current order.
-void bridge_note_route(void *squad_object, const void *route_list);
-// `bridge_tick_formation_mover` moves the unit of `mover` in its formation. Returns false when the
-// game should move it.
-bool bridge_tick_formation_mover(void *mover);
-// `bridge_install_hover_tick_hook` hooks the tick of hover movers (Order and Phoenix ground
-// vehicles) with `bridge_tick_formation_mover`. A failed hook is only logged, and hover units then
-// keep the game movement.
-void bridge_install_hover_tick_hook(InstallHookFunction install_hook);
-// `bridge_note_map_loaded` clears every squad, resets the dropship calls and the group focus, and
-// selects the clearance data of `map_name`. It runs at each map load, and also when a new core
-// loads during a mission.
-void bridge_note_map_loaded(const char *map_name);
-// `bridge_is_mission_running` returns whether a mission is running, that is, whether the game
-// updated a squad within the last second. It also writes whether the mod is on to `is_on`.
-bool bridge_is_mission_running(bool *is_on);
-// `bridge_note_squad_destroyed` frees the slot of a squad that the game destroys.
-void bridge_note_squad_destroyed(void *squad_object);
-// `bridge_note_move_order` records whether the next route of the squad is a backward move. Only
+// `maps::unblockMapDisc` restores the old cells of the recorded disc centered within 1 m of
+// `center`, except cells in other recorded discs. Returns false when no such disc is recorded.
+[[nodiscard]] bool unblockMapDisc(V2 center);
+
+// `maps::getBlockedDiscTable` returns the disc records of `maps::blockMapDisc` as writable bytes,
+// which the mod copies across a core reload; overwrite them only with a copy of the same size.
+std::span<std::byte> getBlockedDiscTable();
+
+// `maps::isCircleClear` tells whether a circle overlaps no cell that blocks `terrainClass`.
+bool isCircleClear(V2 center, float radius, int terrainClass);
+
+}
+
+// Formation movement driven by game events (bridge.cpp).
+namespace bridge {
+
+// `bridge::start` allocates the buffers for the member lanes along the squad routes. Called once,
+// at the core load.
+void start();
+
+// `bridge::stop` cancels the route searches and stops the units of each squad in formation where
+// they stand. Called before each core unload.
+void stop();
+
+// `bridge::noteSquadUpdate` registers the squad and marks the mission as running. Called before
+// each game update of a squad; the first hook call of a frame also updates all formations.
+void noteSquadUpdate(void *squad);
+
+// `bridge::noteRoute` copies the route `routeList` of the squad for the next frame, and ignores a
+// repeat of the current order. Called after the game gives a mover of the squad a new route.
+void noteRoute(void *squad, const void *routeList);
+
+// `bridge::tickFormationMover` moves the unit of the game object `mover` when its squad is in
+// formation. Called in place of each game mover tick, which runs only when this returns false.
+bool tickFormationMover(void *mover);
+
+// `bridge::installHoverTickHook` hooks the hover mover tick (Order and Phoenix ground vehicles)
+// with `bridge::tickFormationMover`; on failure, it logs, and the game moves hover units.
+void installHoverTickHook(api::InstallHookFunction installGameHook);
+
+// `bridge::noteMapLoaded` clears the squads, units, and disc records, resets the neural pathing,
+// and selects the clearance data of map `name`. Called at each map load and after a core reload.
+void noteMapLoaded(const char *name);
+
+// `bridge::isMissionRunning` tells whether the game updated a squad within the past second.
+bool isMissionRunning();
+
+// `bridge::noteSquadDestroyed` frees the slot of the squad. Called before the game destroys it.
+void noteSquadDestroyed(void *squad);
+
+// `bridge::noteMoveOrder` records whether the next route of the squad is a backward move. Only
 // player squads get backward moves.
-void bridge_note_move_order(void *squad_object, bool is_reverse_order);
-// `bridge_note_squad_refilled` records that a member joined the squad. The next order then starts
-// a new formation set-up that includes the new member, even when it repeats the current order.
-void bridge_note_squad_refilled(void *squad_object);
-// `bridge_get_game_squad` returns the game squad object in slot `slot_index`, or NULL for a free
-// slot.
-void *bridge_get_game_squad(int slot_index);
-// `groups_note_group_positions` runs after the game places the squads of a group order, and keeps
-// each squad on its own side of the row.
-void groups_note_group_positions(void *game_interface);
+void noteMoveOrder(void *squad, bool isReverseOrder);
 
-#endif
+// `bridge::noteSquadRefilled` records that a member joined the squad. The next order starts a new
+// formation set-up that includes the new member, even when it repeats the current order.
+void noteSquadRefilled(const void *squad);
+
+// `bridge::getGameSquad` returns the game squad in slot `slotIndex`, or `nullptr` when it is free.
+const void *getGameSquad(int slotIndex);
+
+}
+
+// Group orders (groups/group_order.cpp).
+namespace groups {
+
+// `groups::noteGroupPositions` gives the front squads of a group order the front row, and the
+// squads on the left the left positions. Called after the game lays out the target positions.
+void noteGroupPositions(void *gameInterface);
+
+}

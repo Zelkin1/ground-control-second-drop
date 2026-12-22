@@ -2,13 +2,60 @@ Checks: >-
   -*,
   bugprone-*,
   clang-analyzer-*,
+  readability-identifier-naming,
+  readability-implicit-bool-conversion,
+  custom-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
   -clang-analyzer-optin.core.FixedAddressDereference,
   -clang-analyzer-optin.performance.Padding,
   -clang-analyzer-security.FloatLoopCounter,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
 CheckOptions:
-  bugprone-signed-bitwise.IgnorePositiveIntegerLiterals: true
+  bugprone-narrowing-conversions.WarnOnIntegerToFloatingPointNarrowingConversion: false
   bugprone-signed-char-misuse.CharTypedefsToIgnore: 'int8_t'
+  readability-implicit-bool-conversion.AllowPointerConditions: true
+  # Names of cpp-style.md. A PascalCase variable or parameter holds a struct, a pointer to one, or
+  # a global; clang-tidy cannot tell structs or globals in anonymous namespaces apart, nor check
+  # that a name hints at a pointer. The snake_case names and the `p_` pointer names stay accepted
+  # in the folders that still use them.
+  readability-identifier-naming.IgnoreMainLikeFunctions: true
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.StructIgnoredRegexp: '^[A-Z][A-Za-z0-9]*_$'        # converted structs
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.ValueTemplateParameterCase: camelBack
+  readability-identifier-naming.EnumConstantCase: UPPER_CASE
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  readability-identifier-naming.FunctionCase: camelBack
+  readability-identifier-naming.FunctionIgnoredRegexp: '^(DllMain|start_core)$'        # fixed export names
+  readability-identifier-naming.ConstexprVariableCase: camelBack
+  readability-identifier-naming.ConstexprVariableIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)+$'
+  readability-identifier-naming.GlobalConstantCase: camelBack
+  readability-identifier-naming.GlobalConstantIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)+$'
+  readability-identifier-naming.VariableCase: camelBack
+  readability-identifier-naming.VariableIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)+$|^p_[A-Z][A-Za-z0-9]*$|^[A-Z][a-z0-9]*([A-Z][a-z0-9]*)*$'
+  readability-identifier-naming.MemberCase: camelBack
+  readability-identifier-naming.MemberIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)+$|^p_[A-Z][A-Za-z0-9]*$'
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.ParameterIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)+$|^p_[A-Z][A-Za-z0-9]*$|^[A-Z][a-z0-9]*([A-Z][a-z0-9]*)*$'
+# A global or static variable that is not a constant, or a field of one, must not hold a pointer to
+# a `gc::` type: gc.exe
+# can free the object between two calls of the mod, and a later read would use freed memory. Copy
+# the values that later calls need, or read the object again from the game at each call. Pointers
+# stored as `void *` or as bytes are not seen. tools/check_lint.py turns the custom checks on.
+CustomChecks:
+  - Name: stored-game-pointer
+    Query: |
+      let gcPointer pointerType(pointee(hasCanonicalType(hasDeclaration(namedDecl(hasDeclContext(namespaceDecl(hasName("gc"))))))))
+      let gcPointerOrArray anyOf(hasCanonicalType(gcPointer), hasCanonicalType(arrayType(hasElementType(gcPointer))))
+      let recordWithGcPointer recordDecl(has(fieldDecl(hasType(qualType(gcPointerOrArray)))))
+      match varDecl(hasGlobalStorage(), unless(isConstexpr()), unless(hasType(isConstQualified())), anyOf(hasType(qualType(gcPointerOrArray)), hasType(hasCanonicalType(hasDeclaration(recordWithGcPointer))), hasType(hasCanonicalType(arrayType(hasElementType(hasCanonicalType(hasDeclaration(recordWithGcPointer)))))))).bind("var")
+    Diagnostic:
+      - BindName: var
+        Message: "a global or static variable holds a pointer into gc.exe memory, which the game can free"
+        Level: Warning
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*[/\\](mod|simulator[/\\]src|tests)[/\\].*'
+HeaderFilterRegex: '(.*[/\\])?(mod|simulator[/\\]src)[/\\].*'

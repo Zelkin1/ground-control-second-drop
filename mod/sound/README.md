@@ -6,21 +6,21 @@ The sound area changes the game audio: the loading music on repeat during a miss
 
 | File | Content |
 |---|---|
-| `music_loop.c` | keeps the loading music playing during a mission (`music_loop` setting), with a pause between repeats |
-| `ai_voice_volume.c` | the volume of the voice announcements (`ai_voice_volume` setting), and its "AI voice" slider on the General options page |
+| `music_loop.cpp` | keeps the loading music playing during a mission (`music_loop` setting), with a pause between repeats |
+| `ai_voice_volume.cpp` | the volume of the voice announcements (`ai_voice_volume` setting), and its "AI voice" slider on the General options page |
 
 ## Public header
 
-`sound.h` declares `music_loop_install_hook` and `ai_voice_install_hooks`.
+`sound.h` declares `music::installHook` and `voice::installHook`.
 
 ## Allowed includes
 
 `base`, `game`, `core`, `interface` (`mod/dependencies.txt`).
 
-## Name prefixes
+## Namespaces
 
-- `music_loop_`: `music_loop.c`
-- `ai_voice_`: `ai_voice_volume.c`
+- `music::`: `music_loop.cpp`
+- `voice::`: `ai_voice_volume.cpp`
 
 ## Set-up and teardown
 

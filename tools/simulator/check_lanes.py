@@ -43,6 +43,7 @@ def split_segment_ends(lane_segments):
     Result: It returns the array of start points and the array of end points. Each has the shape
       (2, segment count).
     """
+
     # Lay the segments out as `segment_array[segment_index, end_index, coordinate_index]`. The
     # reshape also gives this shape to a lane without segments.
     segment_array = np.array(lane_segments, dtype=float).reshape(-1, 2, 2)
@@ -109,19 +110,19 @@ def do_segments_cross(first_start, first_end, second_start, second_end):
     Edge case: An end that lies exactly on the other segment's line is on neither side. Segments
       that only touch therefore do not cross.
     """
-    def compute_side(line_start, line_end, point):
-        """`compute_side` tells on which side of the line through `line_start` and `line_end` the
+    def compute_side(start, end, point):
+        """`compute_side` tells on which side of the line through `start` and `end` the
         `point` lies.
 
         Result: It returns the cross product of the line direction and the direction from
-          `line_start` to `point`. The value is positive on one side of the line, negative on the
+          `start` to `point`. The value is positive on one side of the line, negative on the
           other side and 0 on the line.
         """
-        direction_x = line_end[0] - line_start[0]
-        direction_y = line_end[1] - line_start[1]
-        to_point_x = point[0] - line_start[0]
-        to_point_y = point[1] - line_start[1]
-        return direction_x * to_point_y - direction_y * to_point_x
+        x = end[0] - start[0]
+        y = end[1] - start[1]
+        to_point_x = point[0] - start[0]
+        to_point_y = point[1] - start[1]
+        return x * to_point_y - y * to_point_x
 
     # Find on which side of the other segment's line each end lies.
     first_start_side = compute_side(second_start, second_end, first_start)
@@ -140,7 +141,7 @@ def count_lane_crossings(segments_per_lane):
 
     Inputs: `segments_per_lane` holds a list of segments for each lane of one squad.
     """
-    crossing_count = 0
+    count = 0
     for first_lane_segments, second_lane_segments in itertools.combinations(segments_per_lane, 2):
         # Put the segments of the first lane along axis 1 and those of the second lane along
         # axis 2.
@@ -155,21 +156,22 @@ def count_lane_crossings(segments_per_lane):
         # cross, and the box test drops only crossings that rounding could add in the side test.
         are_apart = are_boxes_apart(first_start, first_end, second_start, second_end)
         do_cross = do_segments_cross(first_start, first_end, second_start, second_end)
-        crossing_count += int(np.count_nonzero(do_cross & ~are_apart))
-    return crossing_count
+        count += int(np.count_nonzero(do_cross & ~are_apart))
+    return count
 
 
-def main(trace_path):
-    """`main` checks the trace at `trace_path`, prints one line per squad with lanes, and exits."""
+def main(path):
+    """`main` checks the trace at `path`, prints one line per squad with lanes, and exits."""
+
     # Read the trace.
-    trace_text = Path(trace_path).read_text(encoding="utf-8")
+    trace_text = Path(path).read_text(encoding="utf-8")
     trace = json.loads(trace_text)
 
     # Check every squad that has lanes. Only the moving squads of formation-following runs with
     # lanes turned on have them.
-    crossing_total = 0
+    total = 0
     for run in trace["runs"]:
-        for squad_index, squad in enumerate(run["squads"]):
+        for index, squad in enumerate(run["squads"]):
             lanes = squad.get("lanes")
             if not lanes:
                 continue
@@ -177,12 +179,12 @@ def main(trace_path):
             crossing_count = count_lane_crossings(segments_per_lane)
             segment_count = sum(len(lane_segments) for lane_segments in segments_per_lane)
             lane_count = len(lanes)
-            squad_text = f"{run['name']:<9} squad {squad_index}: {lane_count} lanes"
+            squad_text = f"{run['name']:<9} squad {index}: {lane_count} lanes"
             print(f"{squad_text}, {segment_count} segments, {crossing_count} crossings")
-            crossing_total += crossing_count
+            total += crossing_count
 
     # Fail when any lanes cross.
-    sys.exit(EXIT_FAILURE if crossing_total else EXIT_SUCCESS)
+    sys.exit(EXIT_FAILURE if total else EXIT_SUCCESS)
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ Facts that an exact copy of the search needs:
 * The heuristic weight 1.5 is the float at `0x6116c4`.
 * The game adds 0.001 cell (constant `0x61264c`) to the cell coordinates where an outline trace starts. Its purpose: TODO: confirm.
 * An outline trace gives up after 200 cells, and a search fails after 500 expansions in total.
+* *TraceRight* is *TraceLeft* with the x and y axes swapped, which mirrors the trace across the line x = y. One function with a side parameter gives the same paths as the two game functions.
 * Coordinates go to cells through 16.16 fixed point. Values that the game keeps in x87 registers must stay in 80-bit precision, and values that it stores must be rounded to float at the same places; otherwise, rare differences change a path. The game sets the x87 precision mode itself.
 * *Expand* runs a one-time `atexit` call, guarded by the bit 1 of `0x82f4e8`. What the call registers: TODO: confirm.
 * The corner gap that the game passes is twice the unit radius. Why a diameter: TODO: confirm.

@@ -160,10 +160,10 @@ The aimer update calls the sight update at its end, in every tick. The sight upd
 1. **Scan.** When the candidate list is empty and the countdown `+0x64` is below 0, the update replaces the visible list with the list it built, and queries the collision map (0x4ff920). The query returns every enemy entity (alliance test false) whose collision object lies in the buckets within the view range around the unit. The countdown restarts at 6 to 10 ticks.
 2. **Tests.** In each tick, the update tests up to two candidates and adds those that pass to the list being built. A candidate inside an APC (`+0xac`) is skipped.
 
-The tests run from the eye of the unit to the aim point of the candidate:
-* The eye is the unit position, raised by `ChildOffset` height, `BarrelOffset` height (when the type has a barrel) and the height of the current muzzle.
+The tests run from the firing point of the unit to the aim point of the candidate:
+* The firing point is the unit position, raised by `ChildOffset` height, `BarrelOffset` height (when the type has a barrel) and the height of the current muzzle.
 * The aim point is the candidate position, raised by its `Height`.
-* **Cloak screens** (0x512a90): the candidate is hidden when the eye to aim point segment meets a cloak screen (see below).
+* **Cloak screens** (0x512a90): the candidate is hidden when the segment from the firing point to the aim point meets a cloak screen (see below).
 * **Range:** the effective range is the view range minus the amount by which the candidate stealth exceeds the unit perception, and never below 0. The horizontal distance (x and y) must be below it.
 * **Terrain** (0x5129d0): the segment is cut in halves four levels deep, which gives 31 points evenly spaced. The candidate is hidden when one point lies below the terrain height (0x4e5e60) at that point.
 
@@ -178,8 +178,8 @@ The terrain height (0x4e5e60) clamps the point to the map (0 to 6400), then inte
 ### Cloak screens
 
 Special objects that `Squad::UseSpecialEquOnPos` (0x508dd3) creates (constructor 0x5145a0) add themselves to the list at 0x8938a0, with a center `+0xc`, a radius `+0x18` and a team `+0x20`. The destructor (0x5146b0) logs "Couldnt find cloakscreen" when its entry is missing. The test (0x512a90) applies only to candidates that have a mover:
-* A screen of an enemy team hides the candidate when the eye or the aim point is inside it, or when the segment passes through it.
-* A screen of an allied team does the same, except that a unit whose eye is inside it sees out.
+* A screen of an enemy team hides the candidate when the firing point or the aim point is inside it, or when the segment passes through it.
+* A screen of an allied team does the same, except that a unit whose firing point is inside it sees out.
 
 ### Enemy list of a squad (0x509210)
 
@@ -239,10 +239,10 @@ The entity update (0x4fa1b0) runs the aimer update in every tick, after the move
 
 1. **Target still valid.** A dead or allied target entity is dropped. For an entity target, the target point is its position.
 2. **Weapon.** A unit without a weapon (`+0x60`) skips to the sight update.
-3. **Turret direction.** With no target, or when the unit is not active (`+0x88`), the turret returns to pitch 0 and, for units with a mover, to yaw 0. Otherwise, the update computes the yaw from the eye to the target point, relative to the body heading, and its difference from the current turret yaw.
+3. **Turret direction.** With no target, or when the unit is not active (`+0x88`), the turret returns to pitch 0 and, for units with a mover, to yaw 0. Otherwise, the update computes the yaw from the firing point to the target point, relative to the body heading, and its difference from the current turret yaw.
 4. **Yaw within tolerance.** The difference must be within the yaw tolerance `+0x54`. A fixed gun (yaw mode 0) must have its body turned to within 0.5 rad of the target.
 5. **Range** (0x4fb1e0): the horizontal distance from the unit to the target point must be above `MinFireRange` and below the weapon range.
-6. **Pitch solution** (0x4fb770): direct weapons aim along the line to the target point. `Ballistic` weapons solve the arc for their launch speed (0x4fb5a0 or 0x4fb680, the two arc solutions). The second solver is used when the high-arc flag is set, the target is more than 0.1 m below the eye and the line to it descends more than 0.25 m per meter, or the target is closer than 0.2 × range. No solution means no shot. A solution sets `+0x19`.
+6. **Pitch solution** (0x4fb770): direct weapons aim along the line to the target point. `Ballistic` weapons solve the arc for their launch speed (0x4fb5a0 or 0x4fb680, the two arc solutions). The second solver is used when the high-arc flag is set, the target is more than 0.1 m below the firing point and the line to it descends more than 0.25 m per meter, or the target is closer than 0.2 × range. No solution means no shot. A solution sets `+0x19`.
 7. **Pitch within tolerance**, or a fixed pitch (mode 0) with a `Homing` or `Ballistic` weapon. Then the target test (0x4fb250):
    * A ground target always passes.
    * Direct weapons need the target in the visible list of this unit.
@@ -251,7 +251,7 @@ The entity update (0x4fa1b0) runs the aimer update in every tick, after the move
    Passing sets the in-sights flag `+0x18`.
 8. **Line of fire.** Most units fire without a test. Two cases test the collision map first:
    * `Ballistic` weapons of computer squads and of units without a squad: no shot when a collision object of an allied team overlaps a 10 m circle around the target point (0x4fecf0, collision mask 1). Which objects carry that mask: TODO: confirm.
-   * Units without a mover and with a weapon that is not `Homing`: a ray (0x4ff3b0) from the eye, starting 2 × radius out, toward the target point. No shot when the first object it meets is allied or is not an entity (a building or other collision object with no entity at `+0x30`).
+   * Units without a mover and with a weapon that is not `Homing`: a ray (0x4ff3b0) from the firing point, starting 2 × radius out, toward the target point. No shot when the first object it meets is allied or is not an entity (a building or other collision object with no entity at `+0x30`).
 9. **Cease fire.** No shot while the cease-fire flag `+0x38` is set.
 10. **Fire.** `Entity::Fire` (0x4fabd0). After a shot of a weapon with `SpecWeaponFlag`, the target is dropped.
 

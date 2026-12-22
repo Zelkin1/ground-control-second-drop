@@ -1,11 +1,12 @@
 """This tool checks the function hooks of the mod against gc.exe, without running the game.
 
 A hook replaces the first bytes of a game function, its stolen bytes, with a 5-byte jump, and a
-trampoline runs those bytes elsewhere (mod/loader/patch.c). The headers in mod/game/ give each
-hook as a `<NAME>_ADDRESS` and `<NAME>_STOLEN_BYTES` pair. For each pair, the tool decodes the
+trampoline runs those bytes elsewhere (mod/loader/patch.cpp). The headers in mod/game/ give each
+hook as a `<name>Address` and `<name>StolenBytes` pair, or in the older snake_case style as a
+`<name>_address` and `<name>_stolen_bytes` pair. For each pair, the tool decodes the
 game code and reports a stolen byte count that cuts an instruction, falls outside the limits of
-patch.c, or moves a relative branch: in the trampoline, that branch would reach a wrong target.
-It also compares the gc.exe timestamp with `GC_EXE_TIMESTAMP`. The addresses would be wrong for
+patch.cpp, or moves a relative branch: in the trampoline, that branch would reach a wrong target.
+It also compares the gc.exe timestamp with `gc::exeTimestamp`. The addresses would be wrong for
 another build.
 
 Usage:
@@ -26,12 +27,13 @@ gcdis = importlib.import_module("gcdis")
 binary_files = importlib.import_module("binary_files")
 
 GAME_HEADER_DIR = ROOT / "mod" / "game"  # The game headers hold every hook address.
-# A line such as "#define LIST_UPDATE_ADDRESS 0x467460" gives the name "LIST_UPDATE". A `//`
-# comment after the value is allowed.
+# A line such as "constexpr uintptr_t listUpdateAddress = 0x467460;" gives the name
+# "listUpdate". A `//` comment after the value is allowed.
 HOOK_DEFINE_PATTERN = re.compile(
-    r"^#define (\w+?)_(ADDRESS|STOLEN_BYTES) (0x[0-9a-fA-F]+|\d+)\s*(?://.*)?$", re.MULTILINE)
-TIMESTAMP_PATTERN = re.compile(r"^#define GC_EXE_TIMESTAMP (0x[0-9a-fA-F]+)", re.MULTILINE)
-# patch.c writes a `jmp rel32` of 5 bytes, and its trampoline holds at most 16 stolen bytes.
+    r"^constexpr \w+ (\w+?)(_address|Address|_stolen_bytes|StolenBytes) = (0x[0-9a-fA-F]+|\d+);"
+    r"\s*(?://.*)?$", re.MULTILINE)
+TIMESTAMP_PATTERN = re.compile(r"^constexpr \w+ exe_?[tT]imestamp = (0x[0-9a-fA-F]+);", re.MULTILINE)
+# patch.cpp writes a `jmp rel32` of 5 bytes, and its trampoline holds at most 16 stolen bytes.
 JUMP_SIZE = 5
 MAX_STOLEN_BYTES = 16
 # PE format: the link timestamp is 8 bytes into the NT header, after the signature and the
@@ -48,27 +50,27 @@ def read_game_headers():
     return "\n".join(texts)
 
 
-def read_hooks(header_text):
-    """`read_hooks` pairs the `_ADDRESS` and `_STOLEN_BYTES` defines of `header_text` by name.
+def read_hooks(text):
+    """`read_hooks` pairs the address and stolen byte count constants of `text` by name.
 
     Returns the hooks as (name, address, stolen byte count), sorted by name, and the names of the
     stolen byte counts without an address. Addresses without a count are not hooks and are skipped.
     """
     addresses = {}
     stolen_counts = {}
-    for name, kind, value in HOOK_DEFINE_PATTERN.findall(header_text):
-        if kind == "ADDRESS":
+    for name, kind, value in HOOK_DEFINE_PATTERN.findall(text):
+        if kind in ("_address", "Address"):
             addresses[name] = int(value, 0)
         else:
             stolen_counts[name] = int(value, 0)
     hooks = []
-    unpaired_names = []
+    names = []
     for name, stolen_count in sorted(stolen_counts.items()):
         if name in addresses:
             hooks.append((name, addresses[name], stolen_count))
         else:
-            unpaired_names.append(name)
-    return hooks, unpaired_names
+            names.append(name)
+    return hooks, names
 
 
 def read_exe_timestamp(image):
@@ -93,6 +95,7 @@ def check_hook(image, address, stolen_count):
 
     Returns the problems as text lines, and the listing of the decoded instructions.
     """
+
     # With fewer stolen bytes than the jump, the jump would overwrite code that the trampoline does
     # not run. With more than the limit, the stolen bytes would not fit in the trampoline.
     problems = []
@@ -124,12 +127,12 @@ def check_hook(image, address, stolen_count):
 
 def main():
     """`main` runs all checks, prints each failure, and returns the exit status."""
-    header_text = read_game_headers()
+    text = read_game_headers()
     image = gcdis.Image()
     is_valid = True
 
     # The game build must be the one that the addresses were found in.
-    timestamp_match = TIMESTAMP_PATTERN.search(header_text)
+    timestamp_match = TIMESTAMP_PATTERN.search(text)
     expected_timestamp = int(timestamp_match.group(1), 0)
     timestamp = read_exe_timestamp(image)
     if timestamp != expected_timestamp:
@@ -137,9 +140,9 @@ def main():
         is_valid = False
 
     # Each failing hook prints its problems, then its decoded instructions.
-    hooks, unpaired_names = read_hooks(header_text)
-    for name in unpaired_names:
-        print(f"{name}_STOLEN_BYTES has no {name}_ADDRESS")
+    hooks, names = read_hooks(text)
+    for name in names:
+        print(f"{name}: a stolen byte count without an address")
         is_valid = False
     for name, address, stolen_count in hooks:
         problems, listing = check_hook(image, address, stolen_count)

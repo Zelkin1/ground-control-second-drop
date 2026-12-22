@@ -1,120 +1,293 @@
-#ifndef GC_SESSIONS_H
-#define GC_SESSIONS_H
+#pragma once
 
-// This header holds the gc.exe 1.0.1.1 addresses of the session functions and globals, and the
-// field offsets in the client session, client entities, client squads, and the server session.
-// Offsets are in bytes from the object start. docs/game/sessions.md describes them. Each
-// `*_STOLEN_BYTES` value is the length of the whole instructions at the start of a hooked
-// function that the hook moves to its trampoline.
+#include <cstddef>
+#include <span>
 
 #include "game_object.h"
+#include "gc_application.h"
+#include "vector.h"
 
-// Client session functions. `CL_Session::Init` (0x4a0dd0) builds the in-game interface, and the
-// `CL_Session` destructor (0x4a0640) destroys it. `CL_Session::EntityDeath` (0x4a3ea0) handles
-// the death of a client entity and creates its wreck. `CL_Session::SetupWorld` (0x4a1640) loads
-// the mission files, builds the terrain, creates the props, and then reads the .ENV file.
-#define SESSION_DESTROY_ADDRESS 0x4a0640
-#define SESSION_DESTROY_STOLEN_BYTES 7
-#define SESSION_INIT_ADDRESS 0x4a0dd0
-#define SESSION_INIT_STOLEN_BYTES 7
-#define CLIENT_ENTITY_DEATH_ADDRESS 0x4a3ea0
-#define CLIENT_ENTITY_DEATH_STOLEN_BYTES 7
+namespace gc {
 
-// Client entity and client squad functions. The model creation (0x4bb730) loads the model of
-// the entity type, and the hit point setter (0x4bcce0) also starts the damage animations of the
-// model. `CL_Squad::SetControlledEntities` (0x4c66b0) rebuilds the member list of a client squad
-// from message 0x3f. 0x4c6920 tells whether that list holds a member, and 0x4c6930 returns the
-// id of the first member, or `NO_ENTITY` for an empty list.
-#define CLIENT_MODEL_CREATE_ADDRESS 0x4bb730
-#define CLIENT_MODEL_CREATE_STOLEN_BYTES 6
-#define SET_POWER_ADDRESS 0x4bcce0
-#define SET_POWER_STOLEN_BYTES 7
-#define SET_CONTROLLED_ENTITIES_ADDRESS 0x4c66b0
-#define SET_CONTROLLED_ENTITIES_STOLEN_BYTES 6
-#define HAS_MEMBERS_ADDRESS 0x4c6920
-#define GET_FIRST_MEMBER_ADDRESS 0x4c6930
+constexpr uintptr_t sessionDestroyAddress = 0x4a0640;
+constexpr int sessionDestroyStolenBytes = 7;
+constexpr uintptr_t sessionInitAddress = 0x4a0dd0;
+constexpr int sessionInitStolenBytes = 7;
+constexpr uintptr_t clientEntityDeathAddress = 0x4a3ea0;
+constexpr int clientEntityDeathStolenBytes = 7;
 
-// Server session functions, all thiscall on the server session. The sends write a message to
-// the clients: new hit points of an entity (0x4f0480), the update of a special object
-// (0x4f05d0), the boarding of an APC (0x4f1cf0, `SVCMD_ENTITYENTERAPC`), and a whole entity
-// (0x4f5690). `SV_Session::Script_CreateEntity` (0x4f0bc0) creates a server entity, and
-// `SV_Session::FindSquad` (0x4f2ea0) returns the server squad of a squad id, or NULL.
-#define SEND_HIT_POINTS_ADDRESS 0x4f0480
-#define SEND_SPECIAL_OBJECT_ADDRESS 0x4f05d0
-#define CREATE_ENTITY_ADDRESS 0x4f0bc0
-#define SEND_APC_ENTRY_ADDRESS 0x4f1cf0
-#define FIND_SERVER_SQUAD_ADDRESS 0x4f2ea0
-#define SEND_ENTITY_ADDRESS 0x4f5690
+using SessionDestroyFunction = void(__thiscall *)(void *session);
+using SessionInitFunction = uint32_t(__thiscall *)(void *session,
+                                                   uint32_t argument1,
+                                                   uint32_t argument2,
+                                                   uint32_t argument3,
+                                                   uint32_t argument4,
+                                                   uint32_t argument5,
+                                                   uint32_t argument6,
+                                                   uint32_t argument7,
+                                                   uint32_t argument8);
+using ClientEntityDeathFunction = void(__thiscall *)(void *session,
+                                                     void *entity,
+                                                     const float *position);
 
-// Globals: the pointer to the `SessionClient`, the table of `CLIENT_ENTITY_COUNT` client entity
-// pointers indexed by the 16-bit entity id, and the pointer to the server object. The server
-// pointer is NULL when this game runs no server.
-#define SESSION_CLIENT_POINTER_ADDRESS 0x6e611c
-#define CLIENT_ENTITY_TABLE_ADDRESS 0x6e6320
-#define SERVER_POINTER_ADDRESS 0x82f504
+constexpr uintptr_t clientModelCreateAddress = 0x4bb730;
+constexpr int clientModelCreateStolenBytes = 6;
+constexpr uintptr_t setPowerAddress = 0x4bcce0;
+constexpr int setPowerStolenBytes = 7;
+constexpr uintptr_t setControlledEntitiesAddress = 0x4c66b0;
+constexpr int setControlledEntitiesStolenBytes = 6;
+constexpr uintptr_t setSelectedAddress = 0x4c6870;
+constexpr uintptr_t hasMembersAddress = 0x4c6920;
+constexpr uintptr_t getFirstMemberAddress = 0x4c6930;
 
-// The `SessionClient` holds the `CL_Session` at `CLIENT_SESSION`, and the `CL_Session` holds
-// the in-game interface at `SESSION_INTERFACE`. The interface pointer is NULL while no interface
-// exists. At `SESSION_MISSION_PATH`, the `CL_Session` holds the mission path as a game string;
-// `CL_Session::SetupWorld` adds the extensions to it, such as `.prp`.
-#define CLIENT_SESSION 0xac
-#define SESSION_INTERFACE 0x38
-#define SESSION_MISSION_PATH 0x4c
+using ClientModelCreateFunction = bool(__thiscall *)(void *entity);
+using SetPowerFunction = uint32_t(__thiscall *)(void *clientEntity, int hitPoints);
+using SetControlledEntitiesFunction = void(__thiscall *)(void *clientSquad,
+                                                         void *gameInterface,
+                                                         void *message,
+                                                         const void *teamSlot);
+using SetSelectedFunction = void(__thiscall *)(void *clientSquad, int isSelected);
+using HasMembersFunction = uint8_t(__thiscall *)(const void *squad);
+using GetFirstMemberFunction = uint16_t(__thiscall *)(void *squad);
 
-// Client entity fields. The shown position holds three floats: map x, height, and map y.
-#define CLIENT_ENTITY_COUNT 600
-#define NO_ENTITY 600               // entity id that stands for "no entity"
-#define CLIENT_ENTITY_TYPE 4        // unit type
-#define CLIENT_ENTITY_MODEL 0xc
-#define CLIENT_ENTITY_TEAM 0x21        // team byte
-#define CLIENT_ENTITY_SHOWN_POSITION 0x44
-#define CLIENT_ENTITY_SHOWN_Y 0x4c        // map y of the shown position
+constexpr uintptr_t sendHitPointsAddress = 0x4f0480;
+constexpr uintptr_t sendSpecialObjectAddress = 0x4f05d0;
+constexpr uintptr_t createEntityAddress = 0x4f0bc0;
+constexpr uintptr_t sendApcEntryAddress = 0x4f1cf0;
+constexpr uintptr_t findServerSquadAddress = 0x4f2ea0;
+constexpr uintptr_t sendEntityAddress = 0x4f5690;
 
-// Client squad fields. The member list holds one node per member, and each node starts with the
-// 16-bit entity id.
-#define CLIENT_SQUAD_ID 2
-#define CLIENT_SQUAD_ENTITY_IDS 0x2c
-#define CLIENT_SQUAD_IS_SELECTED 0x34        // byte flag
+using SendHitPointsFunction = void(__thiscall *)(void *session,
+                                                 const void *teamSlot,
+                                                 int entityId,
+                                                 int hitPoints);
+using SendSpecialObjectFunction = void(__thiscall *)(void *session, void *specialObject);
 
-// The server object holds the server session at `SERVER_SESSION`.
-#define SERVER_SESSION 0x3c
+using CreateEntityFunction = void *(__thiscall *)(void *session,
+                                                  uint32_t ownerClient,
+                                                  int squadId,
+                                                  const void *unitType,
+                                                  const float *position,
+                                                  const uint8_t *teamSlot,
+                                                  const void *weaponData,
+                                                  float direction,
+                                                  const gc::GameString_ *Name,
+                                                  int isSent);
+using SendApcEntryFunction = void(__thiscall *)(void *session, void *squad);
+using FindServerSquadFunction = void *(__thiscall *)(void *session, int squadId);
+using SendEntityFunction = void(__thiscall *)(void *session, void *entity);
 
-// The server session points at `SESSION_CLIENT_TABLE` to its client table. The table holds client
-// pointers from `CLIENT_TABLE_CLIENTS`, NULL in empty slots, and the slot count byte. A client
-// holds its id byte and its team byte.
-#define SESSION_CLIENT_TABLE 0
-#define CLIENT_TABLE_CLIENTS 0
-#define CLIENT_TABLE_SLOT_COUNT 0x20
-#define CLIENT_ID 0x40
-#define CLIENT_TEAM 0x7d
+constexpr int noSquadId = -1;
+constexpr uintptr_t sessionClientPointerAddress = 0x6e611c;
+constexpr uintptr_t clientEntityTableAddress = 0x6e6320;
+constexpr uintptr_t serverPointerAddress = 0x82f504;
+constexpr int clientLoadingMusic = 0x0;
+constexpr int clientIsFadeOutStarted = 0x4;
+constexpr int clientSession = 0xac;
+constexpr int clientSessionSoundtrack = 0x24;
+constexpr int clientSessionInterface = 0x38;
+constexpr int clientSessionEnvironment = 0x6c;
+constexpr int environmentPlayfieldX = 0x40;
+constexpr int environmentPlayfieldY = 0x44;
+constexpr int environmentPlayfieldWidth = 0x48;
+constexpr int clientEntityType = 4;
+constexpr int clientEntityWeaponData = 8;
+constexpr int clientEntityModel = 0xc;
+constexpr int clientEntityTeam = 0x21;
+constexpr int clientEntityMaxHitPoints = 0x28;
+constexpr int clientEntityHitPoints = 0x2a;
+constexpr gc::Field_<const float> clientEntityShownPosition{.offset = 0x44};
+constexpr int maxClientEntities = 600;
+constexpr int noEntityId = maxClientEntities;
+constexpr float hurtHitPointFraction = 0.5f;
+constexpr int clientSquadId = 2;
+constexpr int clientSquadTerrainClass = 4;
+constexpr gc::Field_<uint8_t> clientSquadCharges{.offset = 0xc};
+constexpr int clientSquadChargesBytes = 0x1c;
+constexpr int clientSquadNumber = 0x28;
+constexpr int clientSquadEntityIds = 0x2c;
+constexpr int clientSquadIcon = 0x30;
+constexpr int clientSquadIsSelected = 0x34;
+constexpr int serverSession = 0x3c;
+constexpr int serverSessionClientTable = 0;
+constexpr int serverSessionSquadSlots = 0x30;
+constexpr int serverSessionEntityLists = 0x350;
+constexpr int serverSessionDropZoneList = 0x3b8;
+constexpr int maxSquadSlots = 200;
+constexpr int clientTableClients = 0;
+constexpr int clientTableSlotCount = 0x20;
+constexpr int maxClientSlots = 8;
+constexpr int serverClientId = 0x40;
+constexpr int serverClientTeam = 0x7d;
+constexpr int unarmedFixedEntityList = 0x1c;
+constexpr int armedFixedEntityList = 0x2c;
+constexpr int dropZoneTeam = 4;
+constexpr int dropZoneX = 8;
+constexpr int dropZoneY = 0xc;
+constexpr int everyTeam = 0xff;
 
-// `Script_AddDropzone` (0x4f1890) appends each drop zone to the linked list in the server
-// session at `SESSION_DROP_ZONE_LIST`. A zone holds its team byte, `EVERY_TEAM` for a zone of
-// all teams, and its map x and y as floats.
-#define SESSION_DROP_ZONE_LIST 0x3b8
-#define DROP_ZONE_TEAM 4
-#define DROP_ZONE_X 8
-#define DROP_ZONE_Y 0xc
-#define EVERY_TEAM 0xff
+struct UnitType_;
+struct Interface_;
 
-typedef void *(THISCALL *FindServerSquadFunction)(void *session, int squad_id);
+struct ClientEntity_ {
+    std::byte gap1[4];
+    UnitType_ *type;
+    std::byte gap2[4];
+    void *model;
+    std::byte gap3[0x11];
+    uint8_t team;
+    std::byte gap4[0x22];
+    float shownX;
+    float shownHeight;
+    float shownY;
+};
+
+static_assert(offsetof(ClientEntity_, type) == clientEntityType);
+static_assert(offsetof(ClientEntity_, model) == clientEntityModel);
+static_assert(offsetof(ClientEntity_, team) == clientEntityTeam);
+static_assert(offsetof(ClientEntity_, shownX) == clientEntityShownPosition.offset);
 
 
-// `gc_find_server_session` returns the game session of the server, or NULL when this game runs no
-// server.
-static inline void *gc_find_server_session(void) {
-    const void *server = gc_read_pointer((const void *)SERVER_POINTER_ADDRESS, 0);
-    return server ? gc_read_pointer(server, SERVER_SESSION) : NULL;
+inline void *readServer() {
+    auto server = gc::readGlobal<void *>(serverPointerAddress);
+    return server;
 }
 
 
-// `gc_find_server_squad` returns the server squad with the id `squad_id`, or NULL when no squad
-// has that id or this game runs no server.
-static inline void *gc_find_server_squad(int squad_id) {
-    void *session = gc_find_server_session();
+inline void *findServerSession() {
+    const void *server = readServer();
+    if (!server)
+        return nullptr;
+
+    void *session = gc::readPointer(server, serverSession);
+    return session;
+}
+
+
+inline void *findServerSquad(void *session, int id) {
+    auto findSquad = reinterpret_cast<FindServerSquadFunction>(findServerSquadAddress);
+    void *squad = findSquad(session, id);
+    return squad;
+}
+
+
+inline ClientEntity_ *const *getClientEntities() {
+    auto Entities = reinterpret_cast<ClientEntity_ *const *>(clientEntityTableAddress);
+    return Entities;
+}
+
+
+inline const void *findClientEntity(int id) {
+    if (id < 0 || id >= maxClientEntities)
+        return nullptr;
+
+    const void *entity = getClientEntities()[id];
+    return entity;
+}
+
+
+inline V2 readShownPosition(const void *clientEntity) {
+    const float *shownPos = gc::getFieldAddress(clientEntity, clientEntityShownPosition);
+    float x = shownPos[0];
+    float y = shownPos[2];
+    return V2{
+        .x = x,
+        .y = y,
+    };
+}
+
+
+inline std::span<const uint16_t> getMemberIds(const void *squad) {
+    const void *idVector = gc::readPointer(squad, clientSquadEntityIds);
+    auto begin = static_cast<const uint16_t *>(gc::readPointer(idVector, gc::vectorBegin));
+    auto end = static_cast<const uint16_t *>(gc::readPointer(idVector, gc::vectorEnd));
+    std::span<const uint16_t> memberIds(begin, end);
+    return memberIds;
+}
+
+
+inline void *createEntity(void *session,
+                          uint32_t ownerClient,
+                          int squadId,
+                          const void *unitType,
+                          const float *position,
+                          const uint8_t *teamSlot,
+                          const void *weaponData,
+                          float direction,
+                          const gc::GameString_ &Name,
+                          bool isSent) {
+
+    auto scriptCreateEntity = reinterpret_cast<CreateEntityFunction>(createEntityAddress);
+    void *entity = scriptCreateEntity(session, ownerClient, squadId, unitType, position, teamSlot,
+                                      weaponData, direction, &Name, static_cast<int>(isSent));
+    return entity;
+}
+
+
+inline int getFirstMember(void *squad) {
+    auto getFirst = reinterpret_cast<GetFirstMemberFunction>(getFirstMemberAddress);
+    int memberId = getFirst(squad);
+    return memberId;
+}
+
+
+inline bool hasMembers(const void *squad) {
+    bool hasAnyMember = reinterpret_cast<HasMembersFunction>(hasMembersAddress)(squad) != 0;
+    return hasAnyMember;
+}
+
+
+inline void sendApcEntry(void *session, void *squad) {
+    reinterpret_cast<SendApcEntryFunction>(sendApcEntryAddress)(session, squad);
+}
+
+
+inline void sendEntity(void *session, void *entity) {
+    reinterpret_cast<SendEntityFunction>(sendEntityAddress)(session, entity);
+}
+
+
+inline void sendHitPoints(void *session, const void *teamSlot, int id, int hitPoints) {
+    reinterpret_cast<SendHitPointsFunction>(sendHitPointsAddress)(session, teamSlot, id,
+                                                                  hitPoints);
+}
+
+
+inline void sendSpecialObject(void *session, void *specialObject) {
+    auto send = reinterpret_cast<SendSpecialObjectFunction>(sendSpecialObjectAddress);
+    send(session, specialObject);
+}
+
+
+inline void setSelected(void *squad, bool isSelected) {
+    auto select = reinterpret_cast<SetSelectedFunction>(setSelectedAddress);
+    select(squad, static_cast<int>(isSelected));
+}
+
+
+inline void *readSessionClient() {
+    auto client = gc::readGlobal<void *>(sessionClientPointerAddress);
+    return client;
+}
+
+
+inline void *findClientSession() {
+    const void *client = readSessionClient();
+    if (!client)
+        return nullptr;
+
+    void *session = gc::readPointer(client, clientSession);
+    return session;
+}
+
+
+inline Interface_ *findIngameInterface() {
+    const void *session = findClientSession();
     if (!session)
-        return NULL;
-    return ((FindServerSquadFunction)FIND_SERVER_SQUAD_ADDRESS)(session, squad_id);
-}
+        return nullptr;
 
-#endif
+    auto GameInterface =
+        static_cast<Interface_ *>(gc::readPointer(session, clientSessionInterface));
+    return GameInterface;
+}
+}

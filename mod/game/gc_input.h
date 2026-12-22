@@ -1,40 +1,111 @@
-#ifndef GC_INPUT_H
-#define GC_INPUT_H
+#pragma once
 
-// This header holds the gc.exe addresses of the mouse and keyboard functions and data, and the
-// field offsets in the game mouse object, in bytes from the object start.
+#include <cstdint>
 
-// Game functions: `SET_MOUSE_AREA_ADDRESS` keeps the cursor inside a rectangle in layout pixels,
-// `SET_CURSOR_ADDRESS` moves the cursor, and the two button functions tell whether the select or
-// order mouse button was released.
-#define SET_MOUSE_AREA_ADDRESS 0x419330
-#define SET_CURSOR_ADDRESS 0x4c2aa0
-#define SELECT_BUTTON_RELEASED_ADDRESS 0x4c2b20
-#define ORDER_BUTTON_RELEASED_ADDRESS 0x4c2b80
+#include "game_object.h"
 
-// The keyboard setup `Key::Create` (0x41f7b0) acquires the DirectInput keyboard. The 2-byte `jne`
-// at this address follows the Acquire call and jumps to the success path when the call succeeds.
-#define KEY_CREATE_ACQUIRE_JUMP_ADDRESS 0x41f91e
+struct IDirectInputDevice7A;
 
-// The DirectInput mouse device of the game, and the keyboard arrays, one byte per DirectInput key
-// code: the key events, and the key states of the last frame and of this frame. The game key
-// handlers skip all keys while the int at `KEY_BLOCK_ADDRESS` is set (TODO: confirm: chat text
-// input). The force-fire key and the range key are 16-bit key codes in the key binding table.
-#define MOUSE_DEVICE_POINTER_ADDRESS 0x69b690
-#define KEY_EVENTS_ADDRESS 0x69bc74
-#define LAST_KEY_STATES_ADDRESS 0x69bd98
-#define KEY_STATES_ADDRESS 0x69bebc
-#define KEY_BLOCK_ADDRESS 0x69bfe0
-#define FORCE_FIRE_KEY_ADDRESS 0x6a7f8e
-#define RANGE_KEY_BINDING_ADDRESS 0x6a7fc2
+namespace gc {
 
-// Pointer to the game mouse object, and its fields: the cursor position, and the wheel direction
-// that the mouse update (0x418fc0) stores, `WHEEL_UP` or `WHEEL_DOWN`.
-#define MOUSE_POINTER_ADDRESS 0x69b694
-#define MOUSE_CURSOR_X 0x28
-#define MOUSE_CURSOR_Y 0x2c
-#define MOUSE_WHEEL_DIRECTION 0x30
-#define WHEEL_UP 1
-#define WHEEL_DOWN 2
+constexpr uintptr_t setMouseAreaAddress = 0x419330;
+constexpr uintptr_t setCursorAddress = 0x4c2aa0;
+constexpr uintptr_t selectButtonReleasedAddress = 0x4c2b20;
+constexpr uintptr_t orderButtonReleasedAddress = 0x4c2b80;
 
-#endif
+using SetMouseAreaFunction =
+    void(__thiscall *)(void *mouse, int left, int top, int right, int bottom);
+
+using ButtonTestFunction = int(__thiscall *)(void *input);
+
+constexpr uintptr_t keyCreateAcquireJumpAddress = 0x41f91e;
+constexpr uint8_t keyCreateAcquireJumpCode[] = {0x75, 0x17};
+constexpr uintptr_t mouseDevicePointerAddress = 0x69b690;
+constexpr uintptr_t keyEventsAddress = 0x69bc74;
+constexpr uintptr_t previousKeyStatesAddress = 0x69bd98;
+constexpr uintptr_t keyStatesAddress = 0x69bebc;
+constexpr uintptr_t keyBlockAddress = 0x69bfe0;
+constexpr uintptr_t forceFireKeyBindingAddress = 0x6a7f8e;
+constexpr uintptr_t rangeKeyBindingAddress = 0x6a7fc2;
+constexpr int gameRangeKeyCode = 0x13;
+constexpr uintptr_t mousePointerAddress = 0x69b694;
+constexpr int mouseCursorX = 0x28;
+constexpr int mouseCursorY = 0x2c;
+constexpr int mouseWheelDirection = 0x30;
+constexpr int wheelUp = 1;
+constexpr int wheelDown = 2;
+
+using SetCursorFunction = void(__stdcall *)(int x, int y);
+
+
+inline bool isOrderButtonReleased(void *input) {
+    bool isReleased = reinterpret_cast<ButtonTestFunction>(orderButtonReleasedAddress)(input) != 0;
+    return isReleased;
+}
+
+
+inline bool isSelectButtonReleased(void *input) {
+    bool isReleased =
+        reinterpret_cast<ButtonTestFunction>(selectButtonReleasedAddress)(input) != 0;
+    return isReleased;
+}
+
+
+inline void setCursor(int x, int y) {
+    reinterpret_cast<SetCursorFunction>(setCursorAddress)(x, y);
+}
+
+
+inline void setMouseArea(void *mouse, int left, int top, int right, int bottom) {
+    reinterpret_cast<SetMouseAreaFunction>(setMouseAreaAddress)(mouse, left, top, right, bottom);
+}
+
+
+inline int readForceFireKeyCode() {
+    int keyCode = gc::readGlobal<uint16_t>(forceFireKeyBindingAddress);
+    return keyCode;
+}
+
+
+inline bool areKeysBlocked() {
+    bool isBlocked = gc::readGlobal<int>(keyBlockAddress) != 0;
+    return isBlocked;
+}
+
+
+inline const uint8_t *getKeyEvents() {
+    auto keyEvents = reinterpret_cast<const uint8_t *>(keyEventsAddress);
+    return keyEvents;
+}
+
+
+inline const uint8_t *getKeyStates() {
+    auto keyStates = reinterpret_cast<const uint8_t *>(keyStatesAddress);
+    return keyStates;
+}
+
+
+inline const uint8_t *getPreviousKeyStates() {
+    auto previousKeyStates = reinterpret_cast<const uint8_t *>(previousKeyStatesAddress);
+    return previousKeyStates;
+}
+
+
+inline void *readMouse() {
+    auto mouse = gc::readGlobal<void *>(mousePointerAddress);
+    return mouse;
+}
+
+
+inline IDirectInputDevice7A *readMouseDevice() {
+    auto MouseDevice = gc::readGlobal<IDirectInputDevice7A *>(mouseDevicePointerAddress);
+    return MouseDevice;
+}
+
+
+inline uint16_t *getRangeKeySlot() {
+    auto bindingSlot = reinterpret_cast<uint16_t *>(rangeKeyBindingAddress);
+    return bindingSlot;
+}
+
+}

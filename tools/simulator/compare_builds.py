@@ -51,25 +51,24 @@ MISSION10_FIND_TRY_COUNT = "10"  # Value of `--find MISSION10`, read the same wa
 
 def build_argument_sets(seed_count, flip_seed_count):
     """`build_argument_sets` returns (`label`, `arguments`, `trace_name`) for every run pair,
-    without the exe. The traced runs, the slowest, come first: started last, one of them could
-    run alone at the end of the pool."""
-    argument_sets = [
+    without the exe. The slowest, traced runs come first, so that none runs alone at the end."""
+    sets = [
         ("trace defaults", [], "defaults"),
         ("trace baseline", BASELINE, "baseline"),
         ("trace ridge 65", ["--seed", "65", "ridge"], "ridge65"),
     ]
     for seed in range(seed_count):
-        argument_sets.append((f"defaults seed {seed}", ["--seed", str(seed)], None))
-        argument_sets.append((f"baseline seed {seed}", ["--seed", str(seed), *BASELINE], None))
+        sets.append((f"defaults seed {seed}", ["--seed", str(seed)], None))
+        sets.append((f"baseline seed {seed}", ["--seed", str(seed), *BASELINE], None))
     flips = [(name, "false") for name in DEFAULT_ON] + [(name, "true") for name in DEFAULT_OFF]
     for name, value in flips:
         for seed in range(flip_seed_count):
             arguments = ["--seed", str(seed), f"--{name}", value, *FLIP_TICK_ARGUMENTS]
-            argument_sets.append((f"--{name} {value} seed {seed}", arguments, None))
-    argument_sets.append(("find FZ1", ["--find", "FZ1", FZ1_FIND_TRY_COUNT], None))
+            sets.append((f"--{name} {value} seed {seed}", arguments, None))
+    sets.append(("find FZ1", ["--find", "FZ1", FZ1_FIND_TRY_COUNT], None))
     mission10_arguments = ["--find", "MISSION10", MISSION10_FIND_TRY_COUNT]
-    argument_sets.append(("find MISSION10", mission10_arguments, None))
-    return argument_sets
+    sets.append(("find MISSION10", mission10_arguments, None))
+    return sets
 
 
 def hash_file(path):
@@ -79,40 +78,40 @@ def hash_file(path):
 
 
 def write_atomically(path, data):
-    """`write_atomically` writes `data` to a temporary file and then renames it to `path`. A direct
-    write could leave a reader with a half-written file, also when two runs of one exe save the
-    same result at once."""
+    """`write_atomically` writes `data` to a temporary file, then renames it to `path`, so that no
+    reader sees a half-written file, also when two runs of one exe save the same result."""
     temporary_path = path.with_name(f"{path.name}.{os.getpid()}.{id(data)}.tmp")
     temporary_path.write_bytes(data)
     os.replace(temporary_path, path)
 
 
-def run_uncached(exe, tag, arguments, trace_name, trace_dir):
+def run_uncached(exe, tag, arguments, name, trace_dir):
     """`run_uncached` runs `exe` once and returns its stdout and, for a traced run, the bytes of
     the trace."""
     command = [NICE, "-n", str(NICE_LEVEL), exe, *arguments]
-    trace_path = None
-    if trace_name:
-        trace_path = Path(trace_dir) / f"{tag}_{trace_name}.json"
-        command += ["--trace", str(trace_path)]
+    path = None
+    if name:
+        path = Path(trace_dir) / f"{tag}_{name}.json"
+        command += ["--trace", str(path)]
     result = subprocess.run(command, cwd=PROJECT, capture_output=True, check=True)
-    trace_bytes = trace_path.read_bytes() if trace_path else b""
+    trace_bytes = path.read_bytes() if path else b""
     return result.stdout, trace_bytes
 
 
-def run(exe, exe_hash, tag, arguments, trace_name, trace_dir):
+def run(exe, exe_hash, tag, arguments, name, trace_dir):
     """`run` returns the stdout and trace bytes of one run of `exe`, from the cache when this exe
     already ran with these arguments, else from a new run, which it then saves."""
+
     # Look up the cache files of this exe and these arguments.
-    key_text = "\0".join([*arguments, f"trace={bool(trace_name)}"])
-    arguments_hash = hashlib.sha256(key_text.encode()).hexdigest()[:HASH_LENGTH]
+    text = "\0".join([*arguments, f"trace={bool(name)}"])
+    arguments_hash = hashlib.sha256(text.encode()).hexdigest()[:HASH_LENGTH]
     stdout_path = CACHE_DIR / exe_hash / f"{arguments_hash}.out"
     trace_path = CACHE_DIR / exe_hash / f"{arguments_hash}.trace"
     if stdout_path.exists() and trace_path.exists():
         return stdout_path.read_bytes(), trace_path.read_bytes()
 
     # Run the exe, and save both outputs in the cache.
-    stdout, trace_bytes = run_uncached(exe, tag, arguments, trace_name, trace_dir)
+    stdout, trace_bytes = run_uncached(exe, tag, arguments, name, trace_dir)
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     write_atomically(trace_path, trace_bytes)
     write_atomically(stdout_path, stdout)

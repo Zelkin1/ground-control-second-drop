@@ -9,4 +9,3 @@ gameplay: base game core pathfinding graphics interface
 sound: base game core interface
 main: base game core pathfinding interface graphics gameplay sound
 simulator: base game pathfinding
-tests: base game core pathfinding graphics

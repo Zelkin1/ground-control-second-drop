@@ -1,34 +1,46 @@
-#ifndef GRASS_TUFT_H
-#define GRASS_TUFT_H
+// This header exposes the tuft builder (grass_tuft.cpp) to the grass build jobs (grass_build.cpp):
+// `grass::addTuft`, and the size and lean constants from which the build finds the largest tuft.
+#pragma once
 
-#include <stdint.h>
+#include <cstdint>
+#include <span>
 
 #include "grass_draw.h"
 #include "grass_ground.h"
 #include "grass_shadows.h"
 #include "grass_trample.h"
 #include "grass_view.h"
+#include "vector.h"
 
-#define MIN_TUFT_HEIGHT 1.25f
-#define TUFT_HEIGHT_SPREAD 2.2f
-#define SIZE_PATCH_VARIETY 0.18f        // largest height change of a size patch, as a share
+namespace grass {
 
-// Wind at a tuft root, from `grass_find_gust` and `grass_find_downwash` (grass_wind.h).
-typedef struct {
-    float gust;                   // gust strength, from 0 to 1
-    DownwashPush downwash;        // map push away from the dropships; length up to 2
-} RootWind;
+// Shortest random tuft height, in meters, before scaling.
+constexpr float minTuftHeightM = 1.25f;
+// Largest random height added to `minTuftHeightM`.
+constexpr float tuftHeightSpreadM = 2.2f;
+// Largest fraction by which a size patch changes the tuft height.
+constexpr float maxPatchHeightFraction = 0.18f;
+// Smallest tuft width divided by its height, and the largest random ratio added to it.
+constexpr float minTuftWidthRatio = 1.0f;
+constexpr float tuftWidthRatioSpread = 0.4f;
+// Largest wind and downwash lean: the horizontal move of the top per tuft height.
+constexpr float maxTuftLean = 1.2f;
+constexpr float flatLeanRad = 1.22f;        // lean angle of a fully bent trampled tuft, 70 degrees
 
-// `grass_add_tuft` writes the quads of one grass tuft at `root` into `vertices` and returns their
-// vertex count, or 0 when a vertex lies outside the view. The tuft leans in the gust and the
-// downwash of `root_wind`. `trampled` is NULL off tracks. The unit shadows cut the tuft into one
-// quad per piece; when the pieces would need more than `free_vertex_count` vertices, the tuft
-// stays one quad. The caller must leave room for at least
-// `TUFT_VERTICES` vertices. The function advances `random_state`.
-int grass_add_tuft(const GrassView *view, const GroundSample *sample, const float light[3],
-                   WorldPoint root, uint32_t *random_state, float size_factor,
-                   const RootWind *root_wind, const TrampledGrass *trampled,
-                   const GroundTables *ground, const BlockShadows *shadows, GrassVertex *vertices,
-                   int free_vertex_count);
+// `grass::addTuft` writes a quad per piece of the tuft cut by the unit shadows of `Shadows` into
+// `Vertices` (`quadVertexCount` long or more), and returns the vertex count, or 0 outside the
+// view.
+int addTuft(const View_ &View,
+            const GroundSample_ &GroundSample,
+            std::span<const float, colorChannels> channelsLight,
+            scene::WorldPoint_ Root,
+            uint32_t &randomState,
+            float sizeFactor,
+            float gustStrength,
+            V2 downwash,
+            const TrampledGrass_ *Trampled,
+            const GroundTables_ &Ground,
+            const BlockShadows_ &Shadows,
+            std::span<Vertex_> Vertices);
 
-#endif
+}

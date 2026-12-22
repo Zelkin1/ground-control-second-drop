@@ -9,17 +9,17 @@ The source tree builds these programs:
 | Program | Built by | Sources |
 |---|---|---|
 | `wsock32.dll`, the loader | `bash mod/build.sh` | `mod/loader`, with `mod/base` and `mod/game` |
-| `gcsd_core.dll`, the core | `bash mod/build.sh` | every other folder in `mod/`; the entry point is `start_core` in `mod/main/core.c` |
+| `gcsd_core.dll`, the core | `bash mod/build.sh` | every other folder in `mod/`; the entry point is `start_core` in `mod/main/core.cpp` |
+| `gcsd_core_debug.dll`, the debug core | `bash mod/build.sh` | the sources of the core, compiled with the runtime checks (see "Runtime checks") |
 | `build/sim.exe`, the simulator | `bash simulator/build.sh` | `simulator/src`, and the pathfinding files that `mod/pathfinding/sources.txt` lists |
-| `build/tests/test_*.exe`, the unit tests | `bash tests/run_tests.sh` | one `tests/test_*.c` file each, with the mod files that it tests |
 
-`mod/build.sh` also writes the PDB symbol files for both DLLs to `build/mod/symbols`. The DLLs hold only the PDB file names, not the build folder.
+`mod/build.sh` also writes the PDB symbol files for the DLLs to `build/mod/symbols`. The DLLs hold only the PDB file names, not the build folder.
 
-The game loads the loader, and the loader loads the core. The loader stays loaded while the game runs. It loads the core again each time the core file changes. A new core build can then replace the old one without a game restart. `mod/base/core_api.h` defines the interface between the two DLLs. Both DLLs check its version number, `CORE_API_VERSION`, and refuse to work with the other DLL when the numbers differ.
+The game loads the loader, and the loader loads the core, or the debug core while the `debug_mode` setting is on. The loader stays loaded while the game runs. It loads the core again each time the core file changes, and loads the other core when `debug_mode` changes. A new core build can then replace the old one without a game restart. `mod/base/core_api.h` defines the interface between the two DLLs. Both DLLs check its version number, `api::layoutVersion`, and refuse to work with the other DLL when the numbers differ.
 
 ## Areas
 
-Each folder in `mod/` is one area. The simulator, the tests, and the tools have their own folders.
+Each folder in `mod/` is one area. The simulator and the tools have their own folders.
 
 | Area | Folder | Purpose | README |
 |---|---|---|---|
@@ -34,7 +34,6 @@ Each folder in `mod/` is one area. The simulator, the tests, and the tools have 
 | sound | `mod/sound` | music loop and voice volume | [README](../mod/sound/README.md) |
 | main | `mod/main` | start and stop of the core, the settings table and the settings file | [README](../mod/main/README.md) |
 | simulator | `simulator` | pathfinding test scenarios on the game maps, outside the game | [README](../simulator/README.md) |
-| tests | `tests` | unit tests of the shared pathfinding code | [README](../tests/README.md) |
 | tools | `tools` | build checks, generators, and reverse engineering scripts | [README](../tools/README.md) |
 
 ## Include rules
@@ -56,25 +55,25 @@ base
 python -I tools/check_dependencies.py --map
 ```
 
-The simulator and the tests use only `base`, `game`, and `pathfinding`. The code in `mod/` does not depend on the simulator.
+The simulator uses only `base`, `game`, and `pathfinding`. The code in `mod/` does not depend on the simulator.
 
 ## Start and stop
 
-1. The game loads `wsock32.dll`. `DllMain` calls `mod_start` (`mod/loader/mod.c`): it opens `gcsd.log`, checks the gc.exe build, and installs the loader hooks (`mod/loader/hooks.c`).
-2. At the first frame, `loader_update_core` loads a copy of `gcsd_core.dll` and calls its `start_core` export. `start_core` reads the settings, then installs the hooks of each feature through the loader, area by area.
-3. While the game runs, the loader hooks pass the game events to the core through `CoreApi`: squad updates, new routes, mover ticks, map loads, squad deaths, shown frames, and group orders.
-4. When the core file changes, the loader calls `stop_core`. `stop_core` stops the profiler, the grass build, the worker threads, and the formation movement, and it undoes each memory patch. The loader then removes every core hook, unloads the core, destroys the core heap, and loads the new copy. The new core gets the name of the current map.
+1. The game loads `wsock32.dll`. `DllMain` calls `mod::start` (`mod/loader/mod.cpp`): it opens `gcsd.log`, checks the gc.exe build, and installs the loader hooks (`mod/loader/hooks.cpp`).
+2. At the first frame, `loader::updateCore` loads a copy of `gcsd_core.dll` and calls its `start_core` export. `start_core` reads the settings, then installs the hooks of each feature through the loader, area by area.
+3. While the game runs, the loader hooks pass the game events to the core through `CoreApi_`: squad updates, new routes, mover ticks, map loads, squad deaths, shown frames, and group orders.
+4. When the core file changes, the loader calls `stopCore`. `stopCore` stops the profiler, the grass build, the worker threads, and the formation movement, and it undoes each memory patch. The loader then removes every core hook, unloads the core, destroys the core heap, and loads the new copy. The new core gets the name of the current map.
 
 Each install function has a matching stop function where the feature changes game memory outside its hooks. The loader removes the hooks themselves.
 
 ## Threads
 
-The game and all hooks run on the game thread. The only other threads are the worker threads of `mod/pathfinding/workers.c`: one fewer than the number of logical processors, because the game thread also runs jobs while it waits for them. These modules submit jobs to them:
+The game and all hooks run on the game thread. The only other threads are the worker threads of `mod/pathfinding/workers.cpp`: one fewer than the number of logical processors, because the game thread also runs jobs while it waits for them. These modules submit jobs to them:
 
-- the route set-ups of several squads (`--setupthreads` switch, `mod/pathfinding/formation/formation.c`)
-- the grass build of the next frame (`mod/graphics/grass/grass.c`)
+- the route set-ups of several squads (`--setupthreads` switch, `mod/pathfinding/formation/formation.cpp`)
+- the grass build of the next frame (`mod/graphics/grass/grass_build.cpp`)
 
-Each job gets its own input and output data. The game thread waits for all jobs with `workers_wait_for_jobs` before it reads the results.
+Each job gets its own input and output data. The game thread waits for all jobs with `workers::waitForJobs` before it reads the results.
 
 ## Names and log lines
 
@@ -99,20 +98,18 @@ The grass took more than its share in that log.
 
 | Build | Measured | Budget |
 |---|---|---|
-| mod, all 90 files | 6 s | 12 s |
-| mod, one changed file | 1.4 s | 3 s |
+| mod, all 92 files, compiled once more for the debug core (178 object files) | 13 s | 26 s |
+| mod, one changed file, compiled for both cores | 1 s | 3 s |
 | simulator, all 38 files | 1.2 s | 3 s |
 | simulator, one changed file | 0.4 s | 1 s |
 
 `mod/build.sh` and `simulator/build.sh` print their run time at the end.
 
-**Test time.** `bash tests/run_tests.sh` builds and runs all unit tests in 1 to 4 s on the development computer. The budget is 10 s. The script prints its run time at the end.
-
-**Simulator speed.** `tools/simulator/benchmark.py` compares the mean time per moving tick of two simulator builds. It runs the scenarios in coord mode on 3 seeds with each build, one run at a time. `tools/check_release.sh` runs the benchmark against the simulator of the last release, and fails when the new build is more than 30% slower. The GitHub build does not run the benchmark, because the benchmark needs `gc.exe`.
+**Simulator speed.** `tools/simulator/benchmark.py` compares the mean time per moving tick of two simulator builds. It runs the scenarios in coord mode on 3 seeds with each build, one run at a time. `tools/check_release.sh` runs the benchmark against the simulator of the last release, and fails when the new build is more than 30% slower. It times `build/sim_unchecked.exe`, the build without the runtime checks (see "Runtime checks"). The GitHub build does not run the benchmark, because the benchmark needs `gc.exe`.
 
 ## Formatting and lint
 
-`.clang-format` holds the code format, and `tools/check_format.py` checks all C files with the clang-format of the toolchain. To format all files, run:
+`.clang-format` holds the code format, and `tools/check_format.py` checks all C++ files with the clang-format of the toolchain. To format all files, run:
 
 ```bash
 python -I tools/check_format.py --fix
@@ -123,17 +120,44 @@ python -I tools/check_format.py --fix
 | Check left out | Reason |
 |---|---|
 | `bugprone-easily-swappable-parameters` | It flags every function with two neighboring parameters of one type. |
+| `bugprone-signed-bitwise` | C++20 defines the shifts of signed integers, and the flagged lines are bit operations of data formats. |
 | `clang-analyzer-optin.core.FixedAddressDereference` | The mod reads gc.exe data at fixed addresses on purpose. |
 | `clang-analyzer-optin.performance.Padding` | The game structs have fixed layouts. |
 | `clang-analyzer-security.FloatLoopCounter` | `bugprone-float-loop-counter` gives the same finding. |
 | `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling` | It asks for the `_s` functions of C11 Annex K in place of `memcpy` and `snprintf`. |
 
-Two check options make the checks less strict: `bugprone-signed-bitwise` accepts positive number literals, and `bugprone-signed-char-misuse` accepts `int8_t` values. The mod reads signed game bytes as `int8_t`.
+Three check options make the checks less strict. `bugprone-narrowing-conversions` accepts an integer converted to a float. `bugprone-signed-char-misuse` accepts `int8_t` values, because the mod reads signed game bytes as `int8_t`. `readability-implicit-bool-conversion` accepts a pointer as a condition.
 
-`tools/check_lint.py` runs clang-tidy of the toolchain on the mod, simulator, and test sources, with the include folders that their build scripts use. The check needs the generated headers of a mod build. Run it after `bash mod/build.sh`:
+The custom check `custom-stored-game-pointer` rejects a global or static variable that holds a pointer to a `gc::` type, also in a field or an array. gc.exe can free such an object between two calls of the mod, and a later read would use freed memory. Constants are not checked. A pointer that the code stores as `void *` or as bytes is not seen. The check uses the clang-query custom checks of clang-tidy, which `tools/check_lint.py` turns on with `--experimental-custom-checks`.
+
+`tools/check_lint.py` runs clang-tidy of the toolchain on the mod and simulator sources, with the include folders that their build scripts use. The check needs the generated headers of a mod build. Run it after `bash mod/build.sh`:
 
 ```bash
 python -I tools/check_lint.py
 ```
 
 The GitHub build and `tools/check_release.sh` run both checks.
+
+## Runtime checks
+
+The checked builds report a memory error or another undefined operation, in place of a silent wrong result:
+
+| Build | Checks |
+|---|---|
+| `build/sim.exe` | UBSan (undefined behavior sanitizer): out-of-bounds indexes into fixed arrays, null and misaligned pointers, signed overflow, and bad casts, with the source line. The libc++ checks of the extensive mode: bad indexes into a `span`, an `array`, or a `string_view`, and the use of an empty `optional`. A failed check stops the program. |
+| `gcsd_core_debug.dll` | UBSan, without the check of calls through function pointers, and the libc++ checks of the debug mode. The handlers in `mod/core/debug_checks.cpp` write each UBSan finding to `gcsd.log` once, and the core goes on. A failed libc++ check writes its message, then stops gc.exe. |
+| `gcsd_core.dll`, `wsock32.dll`, `build/sim_unchecked.exe` | None. `SANITIZE=0 bash simulator/build.sh` builds the unchecked simulator, for timing runs. |
+
+The checks slow the simulator by about a third. The toolchain has no AddressSanitizer runtime, so that no build checks for use after free. The lint checks (see "Formatting and lint") run on all sources, whatever the build.
+
+## Duplicate check
+
+`tools/check_duplicates.py` looks for copies in the same C++ files as the format check. It reports two functions when at least half of their 6-token sequences are the same, after it replaces names with `ID` and numbers with `NUM`. It also reports two functions that use mostly the same names: the called functions, the fields, and the names with a namespace or an uppercase letter. Each function must use at least 4 such names, and at least 70% of the names that the two functions use must be in both. This finds copies written another way. It also reports two `constexpr` constants with the same name in two files, and two constants with the same distinctive value: an expression that names other constants, a hex value above 0xFFFF, a decimal value with at least 4 significant digits that is not a power of two, or a braced list that holds such a number.
+
+`tools/accepted_duplicates.txt` lists the matches that stay apart, in groups, each with the reason. The check fails on each match that no group holds, and on each list entry that names no definition. When the check fails, merge the copies, or add them to the list with a reason:
+
+```bash
+python -I tools/check_duplicates.py
+```
+
+The GitHub build and `tools/check_release.sh` run the check.

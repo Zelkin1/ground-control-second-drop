@@ -75,10 +75,10 @@ class Image:
         # (relative virtual address, its offset from the image base).
         self.sections = []
         for header in read_pe_layout(self.file_bytes).section_headers:
-            name, virtual_size, relative_address, raw_size, raw_offset = header
+            name, size, relative_address, raw_size, raw_offset = header
             section_name = name.rstrip(b"\0").decode()
-            section_start = IMAGE_BASE + relative_address
-            self.sections.append((section_name, section_start, virtual_size, raw_offset, raw_size))
+            start = IMAGE_BASE + relative_address
+            self.sections.append((section_name, start, size, raw_offset, raw_size))
         self.text_section = self.find_section(".text")
 
         # Set up a 32-bit x86 disassembler.
@@ -94,49 +94,49 @@ class Image:
         _, _, _, raw_offset, raw_size = section
         return self.file_bytes[raw_offset : raw_offset + raw_size]
 
-    def convert_to_file_offset(self, virtual_address):
-        """`convert_to_file_offset` returns the file offset of `virtual_address`.
+    def convert_to_file_offset(self, address):
+        """`convert_to_file_offset` returns the file offset of `address`.
 
         Edge case: It returns None when the VA is outside every section, or when it has no bytes
           in the file, such as in the zero-filled end of .data.
         """
-        for _, section_start, virtual_size, raw_offset, raw_size in self.sections:
-            section_end = section_start + max(virtual_size, raw_size)
-            if section_start <= virtual_address < section_end:
-                offset_in_section = virtual_address - section_start
+        for _, start, size, raw_offset, raw_size in self.sections:
+            end = start + max(size, raw_size)
+            if start <= address < end:
+                offset_in_section = address - start
                 if offset_in_section < raw_size:
                     return raw_offset + offset_in_section
                 return None
         return None
 
-    def convert_to_virtual_address(self, file_offset):
-        """`convert_to_virtual_address` returns the VA of `file_offset`.
+    def convert_to_virtual_address(self, offset):
+        """`convert_to_virtual_address` returns the VA of `offset`.
 
         Edge case: It returns None when the offset is outside every section.
         """
-        for _, section_start, virtual_size, raw_offset, raw_size in self.sections:
-            if raw_offset <= file_offset < raw_offset + raw_size:
-                return section_start + file_offset - raw_offset
+        for _, start, size, raw_offset, raw_size in self.sections:
+            if raw_offset <= offset < raw_offset + raw_size:
+                return start + offset - raw_offset
         return None
 
-    def read(self, virtual_address, byte_count):
-        """`read` returns `byte_count` bytes of the file from a VA.
+    def read(self, address, count):
+        """`read` returns `count` bytes of the file from a VA.
 
         Edge case: It returns fewer bytes at the end of the file.
         """
-        file_offset = self.convert_to_file_offset(virtual_address)
-        return self.file_bytes[file_offset : file_offset + byte_count]
+        offset = self.convert_to_file_offset(address)
+        return self.file_bytes[offset : offset + count]
 
-    def read_c_string(self, virtual_address):
+    def read_c_string(self, address):
         """`read_c_string` returns the NUL-terminated string at a VA."""
-        file_offset = self.convert_to_file_offset(virtual_address)
-        string_end = self.file_bytes.index(b"\0", file_offset)
-        return self.file_bytes[file_offset:string_end].decode("latin1")
+        offset = self.convert_to_file_offset(address)
+        end = self.file_bytes.index(b"\0", offset)
+        return self.file_bytes[offset:end].decode("latin1")
 
     def read_text_section(self):
         """`read_text_section` returns `(start VA, bytes)` of the code section, .text."""
-        _, section_start, _, _, _ = self.text_section
-        return section_start, self.read_section_bytes(self.text_section)
+        _, start, _, _, _ = self.text_section
+        return start, self.read_section_bytes(self.text_section)
 
     def decode_instruction(self, code_bytes, address):
         """`decode_instruction` returns the instruction at the start of `code_bytes`.
@@ -162,9 +162,9 @@ class Image:
             if instruction_start < 0:
                 continue
             window_end = instruction_start + MAX_INSTRUCTION_BYTES
-            instruction_address = text_start + instruction_start
+            address = text_start + instruction_start
             instruction_bytes = code[instruction_start:window_end]
-            instruction = self.decode_instruction(instruction_bytes, instruction_address)
+            instruction = self.decode_instruction(instruction_bytes, address)
             if instruction is None:
                 continue
             instruction_end = instruction_start + instruction.size
@@ -182,21 +182,21 @@ class Image:
         """
         text_start, code = self.read_text_section()
         address_bytes = struct.pack("<I", target_address)
-        referencing_instructions = []
+        instructions = []
         for match in re.finditer(re.escape(address_bytes), code):
             instruction = self.find_instruction_around(code, text_start, match.start())
             if instruction is not None:
-                referencing_instructions.append(instruction)
-        return referencing_instructions
+                instructions.append(instruction)
+        return instructions
 
-    def disassemble(self, virtual_address, instruction_count=DEFAULT_INSTRUCTION_COUNT):
+    def disassemble(self, address, instruction_count=DEFAULT_INSTRUCTION_COUNT):
         """`disassemble` returns up to `instruction_count` instructions from a VA.
 
         It decodes them in a straight line, without following jumps.
         """
         instructions = []
-        code_bytes = self.read(virtual_address, instruction_count * MAX_INSTRUCTION_BYTES)
-        for instruction in self.disassembler.disasm(code_bytes, virtual_address):
+        code_bytes = self.read(address, instruction_count * MAX_INSTRUCTION_BYTES)
+        for instruction in self.disassembler.disasm(code_bytes, address):
             instructions.append(instruction)
             if len(instructions) >= instruction_count:
                 break
@@ -209,12 +209,12 @@ class Image:
         `CALL_INSTRUCTION_SIZE` bytes of .text. Some of these bytes are inside other
         instructions and give false targets, and callers filter these targets out.
         """
-        text_start, code = self.read_text_section()
-        for call_offset in range(len(code) - CALL_INSTRUCTION_SIZE):
-            if code[call_offset] == CALL_OPCODE:
-                displacement = read_i32(code, call_offset + CALL_OPCODE_SIZE)
-                call_address = text_start + call_offset
-                yield call_address, call_address + CALL_INSTRUCTION_SIZE + displacement
+        start, code = self.read_text_section()
+        for offset in range(len(code) - CALL_INSTRUCTION_SIZE):
+            if code[offset] == CALL_OPCODE:
+                displacement = read_i32(code, offset + CALL_OPCODE_SIZE)
+                address = start + offset
+                yield address, address + CALL_INSTRUCTION_SIZE + displacement
 
     _function_starts = None  # `list_function_starts` fills this on its first call.
 
@@ -227,33 +227,33 @@ class Image:
         list once and keeps it; otherwise, each lookup would repeat the scan.
         """
         if self._function_starts is None:
-            text_start, code = self.read_text_section()
-            text_end = text_start + len(code)
+            start, code = self.read_text_section()
+            end = start + len(code)
             targets = set()
 
             # Add the targets of direct calls.
             for _, target in self.find_direct_calls():
-                if text_start <= target < text_end:
+                if start <= target < end:
                     targets.add(target)
 
             # Add the values in .rdata.
             rdata_bytes = self.read_section_bytes(self.find_section(".rdata"))
-            for word_offset in range(0, len(rdata_bytes) - ADDRESS_SIZE + 1, ADDRESS_SIZE):
-                target = read_u32(rdata_bytes, word_offset)
-                if text_start <= target < text_end:
+            for offset in range(0, len(rdata_bytes) - ADDRESS_SIZE + 1, ADDRESS_SIZE):
+                target = read_u32(rdata_bytes, offset)
+                if start <= target < end:
                     targets.add(target)
 
             self._function_starts = sorted(targets)
         return self._function_starts
 
-    def find_function_start(self, virtual_address):
+    def find_function_start(self, address):
         """`find_function_start` returns the last known function start at or before a VA.
 
         Edge case: It returns the VA itself when no known function starts at or before it.
         """
         starts = self.list_function_starts()
-        start_index = bisect.bisect_right(starts, virtual_address) - 1
-        return starts[start_index] if start_index >= 0 else virtual_address
+        start_index = bisect.bisect_right(starts, address) - 1
+        return starts[start_index] if start_index >= 0 else address
 
     def read_function(self, start, max_instructions=MAX_FUNCTION_INSTRUCTIONS):
         """`read_function` disassembles the function at `start` by following its jumps.
@@ -266,10 +266,11 @@ class Image:
         Result: It returns `(start, instructions in address order)`.
         Edge case: It starts no new path once it has `max_instructions` instructions.
         """
+
         # Decode one path at a time, from the last pending address.
         instructions_by_address = {}
         pending_addresses = [start]
-        function_starts = self.list_function_starts()
+        starts = self.list_function_starts()
         while pending_addresses and len(instructions_by_address) < max_instructions:
             address = pending_addresses.pop()
             while address not in instructions_by_address:
@@ -282,8 +283,8 @@ class Image:
                 if mnemonic in PATH_END_MNEMONICS:
                     break
                 if mnemonic.startswith("j"):
-                    jump_targets = self.find_jump_targets(instruction, start, function_starts)
-                    pending_addresses.extend(jump_targets)
+                    targets = self.find_jump_targets(instruction, start, starts)
+                    pending_addresses.extend(targets)
                     if mnemonic == "jmp":
                         break
                 address += instruction.size
@@ -318,22 +319,22 @@ class Image:
         table_match = re.search(r"\+ (0x[0-9a-f]+)\]", operands)
         if not table_match:
             return []
-        table_address = int(table_match.group(1), 16)
-        return self.read_switch_targets(table_address, function_start)
+        address = int(table_match.group(1), 16)
+        return self.read_switch_targets(address, function_start)
 
-    def read_switch_targets(self, table_address, function_start):
+    def read_switch_targets(self, table_address, start):
         """`read_switch_targets` returns the entries of the switch table at `table_address`.
 
-        Result: The list ends before the first entry that points before `function_start` or
+        Result: The list ends before the first entry that points before `start` or
           `MAX_FUNCTION_SIZE` bytes or more past it, and it holds at most `MAX_SWITCH_CASES`
           entries.
         """
         targets = []
-        function_end = function_start + MAX_FUNCTION_SIZE
-        for case_index in range(MAX_SWITCH_CASES):
-            entry_address = table_address + ADDRESS_SIZE * case_index
+        end = start + MAX_FUNCTION_SIZE
+        for index in range(MAX_SWITCH_CASES):
+            entry_address = table_address + ADDRESS_SIZE * index
             target = read_u32(self.read(entry_address, ADDRESS_SIZE), 0)
-            is_inside_function = function_start <= target < function_end
+            is_inside_function = start <= target < end
             if not is_inside_function:
                 break
             targets.append(target)
@@ -341,11 +342,11 @@ class Image:
 
     def find_callers(self, target_address):
         """`find_callers` returns the addresses of the direct calls to `target_address`."""
-        call_sites = []
-        for call_site, call_target in self.find_direct_calls():
-            if call_target == target_address:
-                call_sites.append(call_site)
-        return call_sites
+        sites = []
+        for site, target in self.find_direct_calls():
+            if target == target_address:
+                sites.append(site)
+        return sites
 
     def find_strings(self, pattern):
         """`find_strings` yields `(VA, text)` for each printable string with a match for `pattern`.
@@ -362,23 +363,24 @@ class Image:
                     yield section_start + match.start(), text
 
 
-def read_data_string(image, virtual_address):
+def read_data_string(image, address):
     """`read_data_string` returns the printable string at a VA in a data section, or None.
 
     Edge case: It returns None when the VA is below `RDATA_START`, in the code, or has no bytes
       in the file. It also returns None when the string does not end within
       `MAX_STRING_PREVIEW_BYTES` bytes, or when `STRING_PATTERN` does not match all of it.
     """
+
     # Find the VA's file offset, and reject VAs in the code.
-    file_offset = image.convert_to_file_offset(virtual_address)
-    if file_offset is None or virtual_address < RDATA_START:
+    offset = image.convert_to_file_offset(address)
+    if offset is None or address < RDATA_START:
         return None
 
     # Take the bytes before the first NUL byte in `preview_bytes`, when they form a string.
-    preview_bytes = image.file_bytes[file_offset : file_offset + MAX_STRING_PREVIEW_BYTES]
-    string_end = preview_bytes.find(b"\0")
-    string_bytes = preview_bytes[:string_end]
-    if string_end >= 0 and STRING_PATTERN.fullmatch(string_bytes):
+    preview_bytes = image.file_bytes[offset : offset + MAX_STRING_PREVIEW_BYTES]
+    end = preview_bytes.find(b"\0")
+    string_bytes = preview_bytes[:end]
+    if end >= 0 and STRING_PATTERN.fullmatch(string_bytes):
         return string_bytes.decode()
     return None
 
@@ -391,8 +393,8 @@ def format_instruction(instruction, image=None):
     """
     line = f"{instruction.address:08x}  {instruction.mnemonic:7s} {instruction.op_str}"
     if image:
-        for hex_digits in ADDRESS_PATTERN.findall(instruction.op_str):
-            string = read_data_string(image, int(hex_digits, 16))
+        for digits in ADDRESS_PATTERN.findall(instruction.op_str):
+            string = read_data_string(image, int(digits, 16))
             if string is not None:
                 line += f'    ; "{string}"'
     return line
@@ -417,13 +419,13 @@ def print_references(image, target_address):
     the function that holds the instruction.
     """
     for reference in image.find_xrefs(target_address):
-        function_start = image.find_function_start(reference.address)
-        print(format_instruction(reference, image), "   [func", hex(function_start) + "]")
+        start = image.find_function_start(reference.address)
+        print(format_instruction(reference, image), "   [func", hex(start) + "]")
 
 
-def print_disassembly(image, virtual_address, instruction_count):
+def print_disassembly(image, address, instruction_count):
     """`print_disassembly` prints `instruction_count` instructions decoded from a VA."""
-    for instruction in image.disassemble(virtual_address, instruction_count):
+    for instruction in image.disassemble(address, instruction_count):
         print(format_instruction(instruction, image))
 
 
@@ -433,6 +435,7 @@ def print_function(image, virtual_address):
     A line "..." marks each gap, where an instruction does not start right after the previous
     one.
     """
+
     # Decode the function.
     function_start = image.find_function_start(virtual_address)
     start, instructions = image.read_function(function_start)
@@ -450,8 +453,8 @@ def print_function(image, virtual_address):
 def print_callers(image, target_address):
     """`print_callers` prints the direct calls to `target_address` and the starts of the
     functions that hold them."""
-    for call_site in image.find_callers(target_address):
-        print(f"{call_site:08x}  [func {image.find_function_start(call_site):08x}]")
+    for site in image.find_callers(target_address):
+        print(f"{site:08x}  [func {image.find_function_start(site):08x}]")
 
 
 def print_function_names(image):
@@ -460,22 +463,24 @@ def print_function_names(image):
     Result: `print_function_names` prints each function that uses a string with a
       `Class::Method` name, with the first such name in each string.
     """
+
     # Collect the method names of the strings that each function uses.
     names_by_function = {}
     for virtual_address, text in image.find_strings(METHOD_NAME_PATTERN):
-        method_name = re.search(METHOD_NAME_PATTERN, text).group()
+        name = re.search(METHOD_NAME_PATTERN, text).group()
         for reference in image.find_xrefs(virtual_address):
-            function_start = image.find_function_start(reference.address)
-            names_by_function.setdefault(function_start, set()).add(method_name)
+            start = image.find_function_start(reference.address)
+            names_by_function.setdefault(start, set()).add(name)
 
     # Print them in address order.
-    for function_start in sorted(names_by_function):
-        method_names = sorted(names_by_function[function_start])
-        print(f"{function_start:08x} {' | '.join(method_names)}")
+    for start in sorted(names_by_function):
+        names = sorted(names_by_function[start])
+        print(f"{start:08x} {' | '.join(names)}")
 
 
 def main(argv):
     """`main` runs the command in `argv`, as the module docstring describes."""
+
     # Read gc.exe.
     image = Image()
 
@@ -486,10 +491,10 @@ def main(argv):
     elif command == "xref":
         print_references(image, int(argv[2], 16))
     elif command == "dis":
-        instruction_count = DEFAULT_INSTRUCTION_COUNT
+        count = DEFAULT_INSTRUCTION_COUNT
         if len(argv) > 3:
-            instruction_count = int(argv[3])
-        print_disassembly(image, int(argv[2], 16), instruction_count)
+            count = int(argv[3])
+        print_disassembly(image, int(argv[2], 16), count)
     elif command == "func":
         print_function(image, int(argv[2], 16))
     elif command == "names":

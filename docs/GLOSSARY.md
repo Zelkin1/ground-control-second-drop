@@ -1,6 +1,6 @@
 # Glossary
 
-This file defines the project terms. Code, comments, and docs use each term with this meaning only. To name a new concept, add it here in the same change.
+This file defines the project terms, and docs use each term with this meaning only. To name a new concept, add it here in the same change.
 
 ## Mod structure
 
@@ -12,7 +12,7 @@ This file defines the project terms. Code, comments, and docs use each term with
 | stolen bytes | The first instructions of a hooked game function. The mod copies them into the hook's trampoline. |
 | trampoline | Code that runs the stolen bytes and then jumps back into the game function. It lets the mod call the original function. |
 | code patch | A few bytes of game code changed in place, without a hook. |
-| setting | One row of the settings table (`mod/main/settings.c`). It holds the name, default, limits, and options-tab control for one value in `gcsd_settings.ini`. |
+| setting | One row of the settings table (`mod/main/settings.cpp`). It holds the name, default, limits, and options-tab control for one value in `gcsd_settings.ini`. |
 | switch | An on/off setting of the pathfinding code. The simulator takes it as a command-line option. |
 | apply time | When a changed setting takes effect: at Accept on the options tab, or at the next mission start. |
 | frame | One update of the game. The game moves its units once per frame. |

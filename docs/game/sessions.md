@@ -62,6 +62,7 @@ The message layouts beyond these ids are not decoded.
 
 * `SessionClient` (fields: `+0` loading music stream, `+4` fade-out started, `+0xac` `CL_Session`): `SessionClient::Init` (0x4a4af0) and `SessionClient::SessionUpdate` (0x4a6950); its music functions are in [sound.md](sound.md). The session teardown (0x4a49e0) stops a remaining loading stream, then destroys `CL_Session` (0x4a0640).
 * `CL_Session`: update 0x4a39f0, `CL_Session::InterfaceUpdate` (0x4a3a70), the frame update of the interface (0x4a31c0), the options apply (0x4a3ca0). Its soundtrack object is at `+0x24`.
+* `CL_Session::SetupWorld` (0x4a1640) loads the mission files, builds the terrain, creates the props, and then reads the `.ENV` file. It makes each file name from the mission path (a game string at `+0x4c` in the `CL_Session`) and a file extension, such as `.prp`.
 * `CL_Session::ParseCreateEntity` (0x4a2610) creates client entities. On failure the game stops with "ParseCreateEntity(): Failed to create entity at index N".
 * The visibility update (0x4a2f80) reads a bit mask of 600 entities from the server and shows or hides each client entity.
 

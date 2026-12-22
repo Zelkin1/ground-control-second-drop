@@ -6,7 +6,7 @@
 
 // Trace: make_replay.py replaces the comment and the `null` after `TRACE =` on the
 // next line with the trace, so that line must keep its text. The trace is the JSON that
-// `build/sim.exe --trace` writes (simulator/src/sim.c and simulator/src/metrics.c). It has
+// `build/sim.exe --trace` writes (simulator/src/sim.cpp and simulator/src/metrics.cpp). It has
 // `frame_dt`, the time in seconds between two frames, and `runs`. Each run has these keys:
 // - `name` is the scenario, `mode` is the movement mode, `desc` describes the scenario, and
 //   `cell` is the size of a map cell in meters.
@@ -22,12 +22,12 @@ const TRACE = /*TRACE_JSON*/null;
 const PAGE = /*PAGE_JSON*/null;
 
 // These match the `data-mode` of the buttons. "original" (the original game mode) and "coord" are
-// `MODE_NAME` values in simulator/src/sim.c, and "new" adds the switches of
+// `MODE_NAME` values in simulator/src/sim.cpp, and "new" adds the switches of
 // `NEW_FEATURE_SWITCHES` in build_replay.sh to coord.
 const MODES = ["original", "coord", "new"];
 const DEFAULT_MODE = "original"; // A run or a page address without a mode means this mode.
 
-// A frame is a flat array that `write_trace_frame` in simulator/src/metrics.c writes. It holds the
+// A frame is a flat array that `metrics::writeTraceFrame` in simulator/src/metrics.cpp writes. It holds the
 // time in seconds, then `NUMBERS_PER_UNIT` numbers for each unit, in the order of `run.units`.
 // `UNIT_FIELD` gives the index of each number among them. The first three numbers are x and y in
 // meters, with y pointing up, and the heading in radians. The heading points along (sin heading,
@@ -38,7 +38,7 @@ const FIRST_UNIT_INDEX = 1;
 const NUMBERS_PER_UNIT = 6;
 const UNIT_FIELD = { x: 0, y: 1, heading: 2, waypointX: 3, waypointY: 4, bits: 5 };
 
-// `write_trace_frame` packs the flags of a unit into these state bits. An avoidance turn is a turn
+// `metrics::writeTraceFrame` packs the flags of a unit into these state bits. An avoidance turn is a turn
 // of the base game avoidance (`AvoidUnits`) at full lock, the sharpest turn of the unit, around a
 // unit in the way. The ORCA avoidance (optimal reciprocal collision avoidance) of formation
 // following changes the velocities of units so that they do not touch.

@@ -27,15 +27,251 @@ Notation: r=unit radius, vmax=top speed, ω=turn rate
 Find: Grep `^#{2,5} ` in this file for the outline (topics `##`/`###`, features `####`/`#####`), then Read only the section needed.
 
 ## User rules
+### Game files and game facts
 - Game folder (default `C:\Program Files (x86)\Steam\steamapps\common\Ground Control Anthology`): may ADD mod files; NEVER modify/rename/overwrite/delete an existing game file. Windows names case-insensitive→never install `README.txt` (replaces game's `readme.txt`).
 - `docs/game/` (one file per game subsystem): only decompilation and reverse engineering facts about gc.exe.
   - Mod information (features, hooks, switches, settings) goes only in code comments and README.md.
   - Game hook tables: README "Game hooks".
   - User decision 2026-11-28: docs/game/ holds only reverse engineering facts; mod information goes in comments and the README.
   - Other docs/ files keep their mod content.
-- gc.exe addresses (user, 2026-12-05): each one that mod code uses gets a define in a `mod/game/gc_*.h` header.
-  - also when one file uses it once; no local address defines or inline addresses in feature files.
-  - checked 2026-12-05: no feature file had one.
+- gc.exe facts (user, 2026-12-13, "Move all"): each one that mod code uses goes in the matching `mod/game/gc_*.h`, in `namespace gc`.
+  - facts: addresses, stolen byte counts, field offsets, sizes, game values, function types, struct layouts.
+  - also when one file uses it once; mod choices (limits, tuning values, switches) stay in the feature file.
+  - layout: each function type follows its address group; field groups sorted by offset; one declaration per fact.
+  - checked 2026-12-14: no feature file declares a game fact.
+    - Windows, Direct3D, DirectDraw and D3DX facts are not game facts; they stay local or come from the SDK headers.
+
+### Namespaces
+- Pathfinding globals in namespaces (user, 2026-12-14): pathfinding.h and sim.h in `sim::`, formation.h in `form::`.
+  - every use outside its namespace block is qualified (`sim::maxUnits`, `sim::Squad_`); `V2` and vector.h stay global.
+- Short namespace names (user, 2026-12-14): one word of the file name, or the start of a long one (`coord`).
+  - no synonyms or acronyms, so that the namespace leads to its file; a second word only to avoid a clash.
+  - rule in the naming skill, 'C++ names'; names inside do not repeat the namespace (`FormationShape`).
+  - applied 2026-12-14: `coord`, `form`, `drop`, `scale`, `scene`, `page`, `options`, ...; tables in each module README.
+  - kept whole: `settings` (`set::` reads as a verb), `switches` (`switch` is a keyword).
+  - core_api.h names in `api::` (2026-12-20): `core::` is mod/core/core.h; `coreApiVersion` renamed `api::layoutVersion`.
+    - types keep their full names: `api::CoreHost_`, `api::CoreApi_`, `api::InstallHookFunction`.
+- No standard library names (user, 2026-12-19): source files write `using namespace std;`, so a project name must not match a std name.
+  - applied to all 112 source files (user, 2026-12-19): `std::` dropped in code; comments and headers keep it.
+  - `std::byte` keeps `std::`: rpcndr.h of the Windows headers declares a global `byte`; 7 uses in 3 files.
+  - local `span` of `jitterSquad` (scenarios.cpp) renamed `squad_span`: it hid the `span` template.
+  - renamed: `hash` to `hashing` (hashing.h), `find` to `finder` (route_finder.cpp), `move` to `movement`.
+    - `reverse` to `reverse_order`, `rotate` to `middle_rotate`.
+  - types: `scene::View_`, `grass::View_`, `grass::Wind_`; later `settings::SettingValueKind`, `OptionsPage`, `SettingChoice_`.
+
+### Types and structs
+- Structs only (user, 2026-12-14): every type is a `struct` of variables; no `class`, no functions inside.
+  - operations are free functions that take the struct by reference; rule in cpp-style.md and cpp-architecture.md.
+  - converted members: `gc::SearchRequest` to `gc::initSearch`, `startSearch`, `updateSearch`, `getSearchPath`, `releaseSearch`.
+    - `route::PathSearch` to free functions such as `route::getSearchPoints`; `BlockedDisc` to `isCellInDisc`, `getDiscCellIndex`.
+    - `CameraFollow` to `startFollow`, `stopFollow`, `isFollowing`, `updateFollow`, `moveCamera`.
+  - `V2 ==` is a free `operator==` after the struct; the rule allows it.
+  - classes with `public:`/`private:` sections were the rule for part of the day, then reverted (user).
+  - type prefixes `st_` and `cl_` were added, then removed (user); names are plain `PascalCase`.
+- Flat structs (user, 2026-12-15; confirmed 2026-12-19): no struct field of struct type, alone or in an array.
+  - rule in cpp-style.md; replaces the grouped-globals rule of 2026-12-14; an array of records becomes its own global.
+  - one level of nesting was allowed for part of 2026-12-19, then reverted (user).
+  - exceptions: points and colors (`V2`, `WorldPoint_`), and layouts set by gc.exe, Windows, or Direct3D.
+    - boxes, planes, circles, downwash types are flattened too (user); `gc::SearchRequest` stays: game bytes.
+  - an inner struct passed by reference becomes a sibling global, local, or parameter (user).
+  - 40 nested types converted on 2026-12-15; none left except `gc::SearchRequest` in `RouteSearch`, `sim::Squad_`.
+    - pointer to sibling storage: job shadows and gusts, gust circles, cache grounds, stamp box, view scene and wind.
+    - parallel arrays: `grass::Wind_` downwash, `scene::View_` planes, moving-ahead pairs, rollout unit marks.
+    - fields copied into the outer struct: `PathSearch` point lists; `PredictedMotion` route, read by `getMotionRoute`.
+  - the new structs have no type comments yet; left for a `rules-reviewer` pass.
+- Struct placement (user, 2026-12-14): each struct lives in the source file that fills it.
+  - used by one file: anonymous namespace; named by other files: module namespace, declared in the header.
+  - in the header only when other files read its fields, create it, or hold it by value (C++ needs the definition).
+  - rules in code-style.md "Code structure" and cpp-style.md "Namespaces and visibility".
+  - defined in their source file: `neural::DistanceField_`, `grass::ShadowPolygon_`, `route::PathSearchNode_`.
+  - `core::CodePatch_` in core.h replaces two copies: both files fill its fields.
+  - game layout structs stay in mod/game headers even with one user (user): `GameImage_`, `PolygonVertex_`, `PointNode_`.
+  - checked with a scan of all struct names: no other header struct has only one user.
+- Game object structs (user trial, 2026-12-19): fog files read game fields as `MapWidget->state`.
+  - 13 structs in mod/game headers, such as `gc::Minimap_`, `gc::Entity_`; rule in mod/game/README.md.
+  - only the fields that fog reads; `gapN` byte arrays between; a `static_assert` per field against its offset constant.
+  - typed returns: `readSettings`, `getClientEntities`, `findIngameInterface`, `getMinimapSizeEntry`.
+  - typed hook types: `DrawTerrainFunction`, `DrawPolygonFunction`, `DrawMinimapFunction`.
+  - fog functions that take `void *` from other folders keep the byte readers: `readGameHeightmap`, `isUnitHidden`.
+  - lines: fog -45, headers +173, header docs +48; pays off only when other folders read the same fields.
+- `EntitiesModelList_` in fog_models.cpp flattened (user, 2026-12-19): one array per model list, no counts.
+  - each list ends at its first null entry (user); model pointers are never null; `ModelList<capacity>` removed.
+  - clearing fills the arrays with null: 3 × 600 + 64 pointers per frame; `hasModel` stops at the first null.
+  - `collectEntityModels` fills with local counts; the noted dropships find their end with `ranges::count` of nulls.
+- Struct names end with `_` (user, 2026-12-19): instances take the name without it, such as `CellsVisionLevels_ &CellsVisionLevels`.
+  - rule in the naming skill, "C++ names"; globals too, such as `EntitiesModelList`; a parameter that receives one shares its name.
+  - role names only where several instances meet, such as `WaitingMinimap` and `ShownMinimap` in `hookDrawMinimap`.
+  - done in fog only; mod/graphics/fog/.clang-tidy adds `StructSuffix: '_'` until the other folders follow.
+  - types of other folders used in fog keep their names and instances, such as `settings::ModConfig_ &Config`.
+- Render state tables of fog_minimap.cpp, one entry per line (user, 2026-12-19): -51 lines.
+
+### Code style
+#### Formatting and integer tests
+- C library through `std::` (user, 2026-12-14): `std::memcpy`, `std::snprintf`, `std::sqrtf`; loader files included.
+  - exception: mod/core/heap.cpp defines the replacement `malloc`, `calloc`, `realloc`, `free`.
+  - `_stricmp` has no `std::` form and stays bare; rule in cpp-style.md "Namespaces and visibility".
+- Axis order (user, 2026-12-14): values that differ only by axis go quantity by quantity; rule in code-style.md.
+  - example: `xScale`, `yScale`, `xOffset`, `yOffset`; x before y.
+  - applied in 14 files: locals, `scene::View_` and `BlockSearch` fields, `makeCorner(border_x, border_y, sign_x, sign_y)`.
+  - kept: `VIEWPORT_*_ADDRESS` in gc_drawing.h stay in address order; game call forms keep the game order.
+- Integer not used as a boolean (user, 2026-12-14): rule in code-style.md; applied to all files.
+  - integer tests compare: `x != 0`, `std::strcmp(a, b) == 0`; bool as integer: `cond ? 1 : 0` or an `if` and `++`.
+  - gc wrappers take and return `bool`, and convert at the game call: `selectSquads`, `hasMembers`, `isAlliedTeam`, others.
+  - game function pointer types and hook parameters keep `int`, as the game passes them.
+  - lint enforces it: `readability-implicit-bool-conversion` in `.clang-tidy`, `AllowPointerConditions` on.
+  - so a pointer is tested bare only in a condition; elsewhere it compares: `bool has_name = name != nullptr`.
+- No blank line after a `}` alone on its line inside a function (user, 2026-12-20): rule in code-style.md; applied to all files.
+  - 358 blank lines removed in 87 files; no check enforces it, only the rules-reviewer.
+- Blank lines in functions: script spacing of all files tried and undone (user, 2026-12-14); old rule kept.
+- Constant blocks (user, 2026-12-14): no blank line between one-value `constexpr` constants, also across comments.
+  - applied to all files; tables, structs, and functions keep their blank lines; rule in the code-comments skill.
+- Struct blank lines (user, 2026-12-14): one blank line above and below each struct and multi-line table; none inside a struct.
+  - applied to all files; rules in the code-comments skill and cpp-style.md "Comments".
+- Comments inside functions (user, 2026-12-19): one line, reasons only, no description of the code; code-comments skill.
+  - the comment_length hook flags each longer one in reviewed files; 777 found in the project on 2026-12-19.
+  - converted: the fog folder; 24 two-line comments cut to one line, 2 dropped as plain descriptions.
+
+#### Names of function pointers, pointers, globals, constants, and numbers
+- Function pointer names in camelCase (user, 2026-12-14): `orig.createProp`, `drawModels`.
+  - variables, parameters, and fields that hold a function pointer; rule in the naming skill, "C++ names".
+  - parameter `install_hook` became `installGameHook` (user), so that it differs from the `installHook` functions.
+  - `CoreHost_` and `CoreApi_` fields too (`writeLogLine`, `noteRoute`, `stopCore`); names only, same layout.
+- Originals struct (user, 2026-12-16): the trampolines to the gc.exe functions that the hooks replace.
+  - one `struct Originals` per file, instance `Orig`, calls `Orig.drawTerrain(...)`; rule in cpp-style.md.
+  - `using` was asked for, but it is a keyword, so that the user chose `Originals orig`.
+  - cross-file hooks moved to their owner: `drop::installReinforceHook`, `drop::installVisualHooks`.
+- One project, one style (user, 2026-12-17): every folder takes the names below; conversion goes folder by folder.
+  - rule in the naming skill; the reviewer's `Scope: whole files` reviews an unchanged file.
+- Data pointer names without prefix (user, 2026-12-17): the name shows a pointer by naming an object, a buffer, or a text.
+  - a pointer to one number, or to a pointer, adds its place: `teamField`, `heightmapField`, `positionField`.
+  - pointers to structs or into arrays of structs in `PascalCase` (`Device`, `Vertex`, `Quad`); rules in code-style.md, cpp-style.md.
+  - gc.exe objects whose short name clashes take the owner: `game_settings` (namespace `settings`), `game_models`.
+  - converted: the fog, loader, main, sound, and interface folders, core_api.h, mod.h, settings.h; the other folders still hold `p_PascalCase` names, which lint accepts.
+  - kept by the `p_` rename: `main` `argv`, `workers::JobFunction *function`.
+- Global names (user, 2026-12-17): `PascalCase` without prefix, pointers included (`FogConfig`, `IsFogReady`).
+- Constant names (user, 2026-12-17): `constexpr` constants and constant tables; enum values and macros keep capitals.
+  - `snake_case` until 2026-12-19, then `camelCase` like the variables, see below.
+  - `snake_case` reached the fog, loader, main, sound, and interface folders, settings.h, and the `gc` namespace.
+  - settings.h: table `settings::rows`, `rowCount`, `maxRows`; range constants such as `grassDensityMaxPercent`.
+  - `Setting_` fields: `name`, `defaultValue`, `switchSlot`, `choices`, `unitText`, `docSection`, `help`, `codeFiles`.
+  - core_api.h: `startExportName`, `layoutVersion`, `configFileName`, `buildCheckSettingName` (also the settings table row).
+  - gen_proxy.py writes proxy_names.h as `proxy::dllName`, `proxy::exportCount`, `proxy::exports`; no macros.
+  - check_duplicates.py counts constants as outside names, and compares constant names in any letter case.
+  - struct variables `PascalCase`, also at namespace scope; rule in cpp-style.md.
+
+##### Variable and constant names in `camelCase`
+- Variable and constant names `camelCase` (user, 2026-12-19): locals, parameters, fields, constants; C, C++, and Python.
+  - functions stay `snake_case` in C and Python, `camelCase` in C++; struct variables and globals stay `PascalCase`.
+  - unit suffixes `Ms`, `Sec`, `Rad`; address constants end in `Address`; rules in code-style.md and cpp-style.md.
+  - each folder pass renames its names; .clang-tidy accepts `snake_case` until all folders are done.
+  - every review brings its whole files up to all rules, shared struct fields included (user, 2026-12-19).
+    - reviewers run with `Scope: whole files`; a diff-only scope left names, comments, and spacing unchecked.
+  - loop bounds used only by the loop go in its condition, not in a variable (user, 2026-12-19); rule in code-style.md.
+  - converted: the fog folder and its declarations in graphics.h, 187 names (2026-12-19).
+  - converted (user, 2026-12-19): the 878 `gc::` constants of mod/game and the 23 constants of settings.h.
+    - in code, docs, NOTES.md, and the .md next to each header; 114 files; `backups/` left unchanged.
+    - names also used for other things stay in docs as they were: `entity_id`, `squad_id`, `row_count`, and 5 others.
+    - not yet: gc header locals, parameters, and struct fields.
+  - converted (user, 2026-12-19): the 50 fields of `ModConfig_`, `SettingChoice_`, `Setting_`, and the 3 same-named `options::ModSlider_` fields.
+    - 26 files; setting names in gcsd_settings.ini stay `snake_case`, such as `fog_of_war_gray`.
+    - prose keeps names that are also locals or setting names, such as `is_log_on`, `ai_voice_volume`.
+  - converted (user, 2026-12-19): all 974 `UPPER_SNAKE_CASE` constants of mod, simulator, tests, and tools C++; lint now rejects them.
+    - `PI` became `pi` (user chose it over the standard-name rule); enum values and macros keep capitals.
+    - names already taken: `scen::scenarioCount`, `scen::scenariosName`, `scen::scenariosDescription`, `scenarioTeam`, `eastDirection`, `northDirection`.
+    - tools/rename_symbols.py now renames C++ files and treats namespace bodies as file scope; struct bodies and locals took a second pass.
+  - converted (user, 2026-12-19): the formation folder, plus the structs and fields of sim.h in all users; 908 declarations, 40 files.
+    - renamed from clang-tidy fix locations: every name flagged through a prefix no name has, so that same-named fields stay apart.
+    - backticked names in comments, docs, and NOTES.md followed where unambiguous; docs/game/ left out, as it names gc.exe structs.
+    - mod/pathfinding/formation/.clang-tidy rejects snake_case, `p_` names, and structs without `_`; root accepts `_` structs.
+    - Python constants keep capitals for now, such as neural_model.py `INPUT_COUNT`.
+  - `random::` became `rng::` and random.h rng.h (user, 2026-12-19): POSIX `random()` would clash with the namespace.
+  - check_hooks.py reads `Address` and `StolenBytes` pairs, the `_address` and `_stolen_bytes` pairs, and either timestamp name.
+  - check_duplicates.py treats each name that starts in lower case as a variable unless it is called or a constant.
+  - converted (user, 2026-12-20): the 10 folders of REWORK_STATUS.md that had their passes; 1323 declarations, 90 files.
+    - mod/loader, main, sound, interface and its 3 subfolders, core, game, base, gameplay; `V2` keeps its name (user to decide).
+    - existing `PascalCase` names kept; Windows and DirectX struct variables `PascalCase`, handles and `DWORD` values `camelCase`.
+    - `FILE *` variables `PascalCase`, since `FILE` is a struct: `File`, `LogFile`, `NewFile`.
+    - quick review (2026-12-20) of the case, `std` names, return, brace, and header-comment rules; findings applied:
+      - a single struct variable takes its type name: `GroupPresses`, `CameraFollow`, `HudToggle`; type `ButtonHold_`, `SourceLocation_`.
+      - `settings::apply` became `settings::applyValue`, since `using namespace std;` brings `std::apply` into its callers.
+      - return rule applied to the mod/base helpers with more than a `return`; the mod/game .md entries name the structs with `_`.
+    - gen_proxy.py writes `RealExportAddresses`, `proxy::dllName`, `proxy::exportCount`, `proxy::Export_`.
+    - constants that met another constant's name: `rowHeight` (mod_options.cpp), `maxListedSquads`, `suffixTextSize`.
+    - `HookConfig` in hit_slowdown.cpp and reverse_order.cpp: the parameter `Config` hid the file pointer `Config`.
+    - gc_sessions.h parameters `unitType`, `id`: they hid the field offsets `gc::entityType`, `gc::entityId`.
+
+##### Other name and structure rules (2026-12-17 to 2026-12-19)
+- Only entry points name file variables (user, 2026-12-17): helpers get them as parameters; rule in project-architecture.
+  - hooks get no context argument from gc.exe, so that the state itself stays in file variables.
+  - converted: the fog folder; `fog::noteMapLoad` replaced the shared flag that core.cpp wrote.
+- Number names (user, 2026-12-17): a word of the name shows a number; else add a measure word; rule in code-style.md.
+  - enough: `max`, `count`, a unit suffix; struct scope counts too, so that `CellsVisionLevels_` keeps `explored`, `seen`, `light`.
+  - fog renames: `unexploredLightLevel`, `quadVertexCount`.
+  - the fog `quadVertexCount` no longer shares the grass `quadVertices` name; dropped from accepted_duplicates.txt.
+- Struct field names (user, 2026-12-19): no word of the type name, nor its implied measure word; rule in the naming skill, "Types and fields".
+  - a field of another quantity adds its unit, such as `ModelLightFade_` `start`, `target`, and `startSec`.
+  - field arrays of one value per owner take no plural, such as `CellsVisionLevels_` `explored[i]`.
+  - a type name says what all its fields describe: `CellsFogLevels_` became `CellsVisionLevels_`, as fog is not explored or seen.
+- Two-domain terms (user, 2026-12-19): a group takes the player's term, even where gc.exe stores its members apart; rule in the naming skill "Terminology".
+  - `EntitiesModelList_` kept: dropships count as entities for the fog, though gc.exe keeps them in the special object container.
+- Names of up to 5 words (user, 2026-12-19): rule in code-style.md "Words of a name"; `findFadedLightStep` and `findSwitchedLightStep` gained `Cell`.
+- Types smaller than `int` only after a measurement (user, 2026-12-19): rule in code-style.md "Types and casts".
+  - fog `modelSlotsStep` became `int`; its `uint8_t` dated from the v1.5 C code, never measured.
+  - also `int` now: `CellsVisionLevels_` arrays, `ModelLightFade_` `start` and `target`, `cloudsHiddenLevel`.
+  - a type that a measurement chose, for speed or a meaningful memory cut, gets a short comment on its line.
+- Structs only for data that lasts (user, 2026-12-19): inputs as parameters, several results as a `tuple`, also for two (user: no `pair`).
+  - rule in code-style.md "Constants and types"; project-architecture cuts 3, 4, and 6 follow it.
+  - fog: `ModelGroundLight_`, `ModelLightGroups_`, and `ScreenBox_` removed; `tie` takes the two ground light results.
+
+#### Declarations, state, casts, and loops
+- No pointer to a pointer unless nothing else works (user, 2026-12-16): rule in cpp-style.md "Functions".
+- Pointers to `const` unless the code writes through them (user, 2026-12-17): rule in code-style.md "C and C++".
+  - hooks keep the game's parameter types; applied to the fog folder: `ModelLists` arrays, `noteMovingDropshipModels`.
+- Struct instances in a block of their own (user, 2026-12-16), after the structs, before other variables.
+  - declaration order of a block: constants, types and tables, struct instances, other variables, data pointers.
+  - a declaration may follow a later kind that its initializer names (a table count, `fr` pointing into arrays).
+  - tools/list_module_state.py lists the declarations out of order; 0 left.
+- Line length order (user, 2026-12-16): also for struct fields, globals, constants, and initializer lines.
+  - example: the counts of `ModelLists` together, then its arrays; rule in code-style.md "Code readability".
+  - tools/list_length_jumps.py lists the runs; tools/reorder_lines.py applies a spec of new line orders.
+  - 81 runs found; 42 reordered; 52 still listed, mostly where another rule sets the order:
+    - game facts by offset or address; vertex layouts; neural input layout and weights file; printed `ResultRow` columns;
+    - a comment above the first line; `ModConfig_` and `Setting_` follow the settings table; related lines kept together.
+  - moved struct fields took their designated initializers along: `BlockSearch`, `GrassBuild`, `PredictedMotion`, `WaitPrediction`, `MetricMarks`.
+- Explicit arguments (user, 2026-12-16): only the entry points of a file touch its private state; helpers take arguments.
+  - rule in the project-architecture skill, sections/data-state-and-concurrency.md.
+  - entry points: public functions, hooks, callbacks, functions whose address is taken, `get*` accessors returning a pointer or reference.
+  - frame steps (user, bridge.cpp): the per-frame update and each stage it runs count as entry points; leaf helpers take arguments.
+    - each overview names the function a frame step; tools/list_module_state.py reads that marker.
+  - tools/list_module_state.py lists the helpers that touch private state; 0 left; it also follows `= &x[i]` pointers.
+  - new structs: `LoadedCore` (reload.cpp), `LayoutState`; cosine cache moved into `SmoothingBuffers`; `CommandLine.seed`, `.max_run_sec`.
+  - new accessors `getQuadIndices`, `getTile`, `getUnitType`; `copy_points` is a static of `arePathsEqual`; one static moved into `findSetTextureColor`.
+  - the clang-tidy analyzer then followed two more paths:
+    - resolution.cpp read `MODERN_SIZES` out of bounds for a non-modern size while a movie plays; the `&&` short-circuit of the C version is back.
+    - sim.cpp: false positive, NOLINT; with `seed` 0 known, `rng::start` sees 0 only for an impossible scenario index.
+- Struct instances and struct arrays at namespace scope: full words by role, such as `CreationMutex` (user, 2026-12-18).
+  - type initials dropped; rule in the naming skill, "Types and fields".
+  - as few words as keep the role clear, one or two when possible (user, 2026-12-18).
+  - converted folders renamed 2026-12-18: 33 names; examples: `Cells`, `Models`, `CellFades`, `Vehicles`, `scale::ScreenScaling`.
+  - a name that a helper parameter already uses takes a second word, so that the parameter hides no global: `CameraFollow`.
+  - unconverted folders keep lowercase initials (`sp`, `bs`, `sb`); each folder pass renames them.
+  - 55 instances in 43 files.
+- Implicit int to float (user, 2026-12-15): no `static_cast<float>` where the language converts the int anyway.
+  - reverses the explicit casts of 2026-12-14; rule in cpp-style.md.
+  - builds add `-Wno-implicit-int-float-conversion`; .clang-tidy: `WarnOnIntegerToFloatingPointNarrowingConversion: false`.
+  - 295 of 325 casts removed; found by clang `-ast-dump` `IntegralToFloating` casts.
+  - each removal kept only when all 142 objects stayed byte-identical, apart from the COFF time stamp.
+  - 30 kept: integer divisions, `std::fmin`/`fmax`/`sqrt` arguments, braced initializers, `double` divisions.
+- One field per line (user, 2026-12-14): struct initializers use designated fields, one per line, also `V2`.
+  - 225 initializers rewritten from the clang AST; arrays keep their element lists; rule in cpp-style.md.
+- Vector functions, no operators (user, 2026-12-14): `*` can mean several products.
+  - `vecAdd`, `vecSub`, `vecMult` by a float, `vecDot`, `vecCross` (2D cross product, user name), `vecLen`, `vecLenSquared`; `==` kept (user).
+  - 447 operator uses rewritten from clang "invalid operands" errors; rule in cpp-style.md.
+- Loop indexes (user, 2026-12-14): `i`, `j`, `k`, also over named items; rule in code-style.md.
+  - applied to 513 counting loops with a `*_index` or `index` counter; range-based loops keep their element names.
+  - the next free letter when the loop body already uses `i`, as for the running input index in neural_inputs.cpp.
+  - clang `-Wshadow-all` shows no new shadowing.
+  - braces added around the one-statement bodies of 86 `for` and `while` loops (user), as cpp-style.md asks.
 
 ## Naming (user, 2026-11-16; renaming pass of code, comments, docs, switches, mode names, metric columns, trace keys and scenario names: approved, done 2026-11-16; names to confirm below)
 One name per thing, in code and comments
@@ -43,6 +279,14 @@ One name per thing, in code and comments
     - route (black), anchor (×), slots (around anchor), lanes (beside route), column formation, square formation, blocking terrain, turnout, crossing.
   - Ask before naming any new concept or action.
   - "iterations", never "rounds".
+  - Local and parameter names (user, 2026-12-15): rules in code-style.md, "Choose name length by scope".
+    - one word where nearby code is clear; `2` suffix for squared values; tried on grass_tuft.cpp first.
+    - whole project done 2026-12-15: about 1150 C++ and 245 Python renames; header parameters follow.
+    - copy of the code before the pass: backups/2026-12-15_before_local_names/ (ignored by git).
+    - kept names now follow code-style.md rules: role words, compound terms, meaning qualifiers, adjective + noun, no shadowing.
+    - project cases: `passing_squad`, `turn_radius`, `hit_points`, `half_`, `hd_` against `game_`, `seen_share`, `group_tiles`.
+    - `byte` is a Windows type, `module` a keyword.
+    - parking positions are `parking_pos`; 19 hook parameters that clangd could not rename keep their names.
   - Never "wall" or "line" (formation), never "leader point".
   - Meanings of the current terms: docs/GLOSSARY.md
   - the table keeps the replaced names.
@@ -93,8 +337,9 @@ One name per thing, in code and comments
 | re-route | replan (squad) |
 | route smoothing set-up; order tick; moving tick; start delay; temporal accumulation; worker thread, job | set-up; slicing |
 | verbs: drive, brake, turn, catch up, swap slots, step aside, smooth, clamp, give way, wait, take turns, pass, follow, park, stamp | swerve; rematch, reassign; yield, make room; hold; overtake |
+| camera position (user, 2026-12-14): point the frame is drawn from, `SceneView::camera_pos`; firing point: unit origin of sight tests and shots, docs/game/aiming.md | eye |
 
-Also named (user, 2026-11-16): anchor to slot distance (`anchor_to_slot_distance`); lane offset (field `offset`), `LaneCrossSection`.
+Also named (user, 2026-11-16): anchor to slot distance (`anchorToSlotDistance`); lane offset (field `offset`), `LaneCrossSection`.
 Named during the pass, approved (user, 2026-11-16: "Approve all"): row center
   - `row_center`, was the "anchor" of the formation layout of the game: center of its first row
   - permutation
@@ -111,8 +356,8 @@ Named during the pass, approved (user, 2026-11-16: "Approve all"): row center
   - terrain distance
   - category
     - entity type `+0x38` = MoverType; values: docs/game/entities.md "Unit data (ENTFILES)"
-  - constants `START_GAP_METERS`, `RIDGE_GAP_METERS`, `MEASURE_STEP_METERS`, `SAME_LANE_METERS`.
-Slide jump guard (user, 2026-11-16): name of the guard against slide ray jumps (physics.c `is_hit_off_ray`, `HIT_REACH_CELLS`). Members: `formation_step_aside_for_members`, `ORCA_AVOID_MOVING_MEMBERS`, `MEMBER_AVOID_RANGE_METERS`.
+  - constants `startGapM`, `ridgeGapM`, `measureStepM`, `sameLaneM`.
+Slide jump guard (user, 2026-11-16): name of the guard against slide ray jumps (physics.c `is_hit_off_ray`, `hitReachCells`). Members: `formation_step_aside_for_members`, `ORCA_AVOID_MOVING_MEMBERS`, `memberAvoidRangeM`.
 Vocabulary in comments (user, 2026-11-17): coordination mode, formation mode (`--avoid coord|form` values unchanged)
   - transition (of a displacement fade)
   - squad member
@@ -206,6 +451,27 @@ Windows 11, Git Bash.
     - `build/`, `__pycache__/`, `tools/toolchain/` (sources above), `tools/decompilation/pylib/` (capstone 5.0.9, pip), `decompilation/gc_decompiled.c`.
     - decompiled copyrighted game code; `tools/decompilation/ghidra_decompile.py` re-makes it
 
+### Platform and 32-bit assumptions (user, 2026-12-15)
+What would break with another OS, bitness, or compiler; general list in ~/.claude/rules/code-style.md, section 'C and C++'.
+- Targets: mod, simulator, tests, and write_switches_doc build with `i686-w64-mingw32-clang++`, 32-bit Windows.
+  - CI: windows-2022 runner with the same llvm-mingw msvcrt release.
+  - mod DLLs run inside 32-bit gc.exe; the simulator maps gc.exe at 0x400000 and calls its code, so that it must stay 32-bit.
+- Type sizes: pointers, `size_t`, `long`, and `int` are 32 bits.
+  - `std::lrint`, `std::lround`, `std::strtol` results go to `int` without a cast; a 64-bit Linux `long` would narrow.
+  - a 64-bit build would break game field offsets, which assume 4-byte pointers, and `reinterpret_cast<uint32_t>` of pointers in game_image.cpp.
+  - no `static_assert(sizeof(void *) == 4)` in the code yet.
+- Calling conventions: `__thiscall` and `__stdcall` hooks exist only on 32-bit x86.
+- Stack: all three builds use `-mstackrealign`; TODO: confirm the reason, likely game callers that keep 4-byte alignment.
+- Floating point: mod and simulator use SSE math (`-msse2 -mfpmath=sse`); the game uses x87.
+  - `long double` is the 80-bit x87 type under mingw, 64-bit under MSVC; path_search.cpp uses it to match the game's x87 results.
+  - Direct3D 7 can lower the x87 precision of the game process to 24 bits; mod x87 math would then differ from the simulator.
+    - TODO: confirm the cooperative level flags of gc.exe (FPU set-up or preserve).
+- C library: llvm-mingw msvcrt build; math functions can differ in the last bit under ucrt, glibc, or MSVC.
+- Format specifiers: `%ld` for `long`, as in the slider text of options_page.cpp.
+- Locale: `std::strtof` parses settings (text.h, mod_options.cpp, settings.cpp); a comma decimal separator would break it.
+  - TODO: confirm whether gc.exe calls `setlocale`.
+- Not used, so not a risk now: `std::sort`, `qsort`, `rand()`, standard random distributions.
+
 ## Original game
 Movement triggers (player orders, queued orders, stances, computer squads): docs/game/movement.md.
 - Sections: "Overview: when, where and how units move", "AI squads (`AiSquad`)".
@@ -240,7 +506,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - details: docs/game/entities.md "Armor profiles and the Mover top speed".
   - The simulator models no weapons and only one special equipment:
     - `--boost SECONDS` (2026-11-18) gives every unit SPEED.ATM from that time on (negative = began before the order)
-  - without it, the per-unit `top_speed` stays at MaxSpeed × profile, as in the game without combat.
+  - without it, the per-unit `topSpeed` stays at MaxSpeed × profile, as in the game without combat.
 
 ## Key contracts
 - Image (base address, relocations, calling convention): docs/game/README.md.
@@ -313,38 +579,579 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - switch flags moved from `sim.c` to `mod/pathfinding/switches.c` (compare_builds 67 run pairs, 0 differ).
   - `loadtest.py` (now reads `build/mod/dist`, waits for `gcsd.log`): DLL loaded from the test folder in 0.75 s, every ini line applied.
   - No hooks yet.
+### C++ conversion (C++23)
+- Goal (user, 2026-12-13): whole project from C to C++23 under `~/.claude/rules/cpp-style.md`; plan per area first; simulator output must match.
+#### Header conversion (2026-12-13)
+- Headers (user, 2026-12-13): all `.h` files converted to C++ first; the `.c` files followed, see 'Source conversion'.
+  - Module prefix becomes a namespace: `gc_read_float` is `gc::readFloat`, `sim_units` is `sim::units`.
+    - prefixed constants lose the prefix: `GC_EXE_TIMESTAMP` is `gc::exeTimestamp`.
+    - one namespace per header, or one block per prefix run in multi-module headers.
+    - unprefixed names stayed global at first; pathfinding globals moved into namespaces later, see 'User rules'.
+    - calls across files keep their namespace: `gc::readPointer` inside gc_entities.h.
+  - Functions and member functions in camelCase (user, 2026-12-13); variables, fields, function-pointer fields stay snake_case.
+    - rule in the naming skill, 'C++ names'; the samples of the code-comments skill follow it.
+  - `#pragma once`; `<cstdint>` and the other C++ headers; no `extern "C"` guards; `using` for `typedef`.
+  - `#define` constants are `constexpr`; `_ADDRESS` names are `uintptr_t`; `#define` kept only for `#if` values; `THISCALL` replaced by `__thiscall` (2026-12-20).
+  - C enums are `enum class` without the type prefix.
+    - `SearchStatus`, `TeacherMode`, `settings::SettingValueKind`, `settings::OptionsPage`, `ApplyTime`, `SliderPlace`.
+    - `SquadState`, `AvoidMode`, `OrcaAvoidedUnits`, `Faction`, `Profile`, `Layout`.
+    - arrays indexed by them are sized `static_cast<int>(X::COUNT)`; fields and globals take the enum type.
+  - V2 (user): `V2{.x = ..., .y = ...}` one field per line, `vec*` functions, defaulted `==`; see 'User rules'.
+  - C casts are `static_cast` or `reinterpret_cast`; game globals read through `gc::readGlobal<T>`.
+  - Fields of fixed type (user, 2026-12-15): `gc::Field_<T>` constants, so that the casts stay in the gc headers.
+    - `gc::readPointer`, `gc::writePointer`, `gc::getFieldAddress` return typed pointers; client squad ids: `gc::getMemberIds`.
+    - `int` kept: fields also read as numbers, such as `entityX`, `entityHitPoints`, `settingsGameClockSec`.
+    - `int` kept: container fields of varying type (`vectorBegin`, `nodeObject`); `SHAPE_POINTS`, local to gc_markers.cpp.
+  - Namespace layout: open, on hold (user, 2026-12-15); ideas and costs in docs/NAMESPACE_IDEAS.md.
+  - Heap memory (user, 2026-12-15): `new[]` and `delete[]`, no `malloc` calls; rule in cpp-style.md.
+    - `new (std::nothrow)` where the caller handles a failure; `pushCell` in distance_field.cpp grows its array.
+    - heap.cpp still replaces `malloc`: `operator new` calls it; gcsd_core.dll imports no allocator from msvcrt.dll.
+  - Short helpers merged into their callers (user, 2026-12-15); rule in code-style.md.
+    - one-use helpers of 1 or 2 lines: 32 merged; file-local helpers of 1 line at any use count: 76 merged.
+    - kept: callbacks and hooks passed by pointer, `malloc` override, `prof::isTestWindow` (A/B test interface).
+    - kept by rule: address math (`getInterfaceOfCursor`, `getImageAddress`).
+    - game_image.cpp's `readU32` replaced by `gc::readU32`, which also drops 4 casts of `gc::readInt` to unsigned.
+    - not file-local, left: gc wrappers, cross-file module functions, `vec*` and math helpers.
+    - path_search.cpp: `getInverseCellSize` became the constant `cellsPerMeter`, a `long double` rounded to `float`.
+    - removed unused: `gc::clearGrid`, `route::smooth`.
+  - loader too (user): mod.h, loader.h, core_api.h in C++; the `start_core` export name is unchanged.
+  - Header comments rewritten to the new names by a `rules-reviewer` pass, 12 groups.
+  - Trailing comments that overflow 99 columns after the `constexpr` rewrite moved above their constant.
+  - Renames by hand: `check::checkPath`, `find::findSpots`, `scen::runOrderCount`; `layoutName` stays global.
+    - review renames: `prof::readClockSec`, `workers::readClockSec`, `tex::switchKey`.
+    - `neural::decision_inputs`, `decision_outputs`, `decision_labels`: `inputs` would clash with the locals of the neural files.
+  - Code addresses outside `_ADDRESS` names are `uintptr_t` too: unload return addresses, guard update range, D3DX vtable.
+  - Review findings deferred to the `.c` conversion of each area, where callers change together.
+    - references for pointers that are never null; `std::span` for buffer and length; member functions on one type.
+    - `std::clamp` for `clampFloat`, `grass::clampUnit`: open; undefined for low above high; user kept `std::fmin`/`std::fmax` once.
+    - `std::thread::hardware_concurrency` in workers.cpp and grass.cpp (user); applied 2026-12-21.
+  - `sim::getCellCoordinate`: `std::floor` gives the same cell for all 2,693,791,744 finite floats in `int` range; scratch test, 0 differences.
+  - Check: every header and the 4 `.cpp` files pass `clang++ -std=c++23 -fsyntax-only -Wall -Wextra`; clang-format applied.
+  - Module READMEs: "Name prefixes" sections are now "Namespaces"; the other sections use the C++ names (2026-12-14).
+#### Source conversion (2026-12-13)
+- State (2026-12-14): all 129 project `.c` files are `.cpp`: mod/, simulator/src/, tests/, tools/mod/.
+  - not tools/toolchain/, not decompilation/; Python, shell, and replay scripts stay as they are.
+  - Full `rules-reviewer` pass (2026-12-14): 61 groups; the 5 groups that the hook refused ran later, as 3 groups.
+  - Fixed after the review: tools/mod/check_hooks.py read only `#define` lines; it now checks the 80 hooks again.
+    - docs/PARAMETERS.md `maxJobs` 128, not 32; gc_dropships.h now includes gc_application.h.
+    - pointer parameters that are never null are references: random state, slope, screen size, vertex factors, sliders.
+    - names: `groundRangeM`, `pointListHead`, `pointNodeX`/`_Y`; `gc::noSquadId`; formation types in gc_movement.h.
+  - Open findings done (2026-12-14, user: "address open review findings"):
+    - spans: path points (`getPath`, `getPoints`), formation layout, parking reads, permutations, neural inputs/outputs.
+      - parking position pairs: all about 40 functions take `std::span<float>` or `std::span<const float>` (user).
+      - also teacher label, stopped hull, lead-in points, light arrays, shadow spans, squad members, session slots, tests.
+    - renames: `gc::st_SearchRequest`, `grass::st_Vertex`/`st_VertexSlice`/`st_DrawStyle`, `prof::TimedSection`, `scale::st_Sizes`.
+      - options sliders in `page::`: `st_Slider`, `SliderPlace`, `LABEL_SIZE`; `prepare` takes a reference.
+    - gc_squads.h regrouped; all `MOVER_*` fields in gc_movement.h; `OrderBuilderFunction` in gc_interface.h.
+      - `MEMBER_LIST_COUNT` in gc_sessions.h; `searchForward`/`searchBackward` in gc_path_search.h.
+    - `[[nodiscard]]`: `settings::applyValue`, `saveLine`, `gc::load`, `layOutFormation`, `maps::unblockMapDisc`.
+    - maps.cpp: failed field allocations are freed; the cache then reuses its last entry, or the clearance stays null.
+    - game_image.cpp: header and section ranges checked against the file and the image size; address macros removed.
+    - `grass::clampUnit` replaced by `std::clamp`: same result for every input, NaN included.
+    - docs/game: camera.md fog color row (`+0x620`); input.md button tests are thiscall on `interfaceInput`.
+    - leftover `STALE:` header lines removed from 39 files; C names fixed in comments, replay JS, Doxyfile, doxygen filter.
+    - checks after the namespace, prefix, and vector function changes: tests, lint, hooks, dependencies pass.
+      - compare after the namespace rename: 145 run pairs, 0 differ; not run after the prefixes and vector functions.
+      - simulator compare skipped when testing, until the user brings it back (user, 2026-12-14).
+      - Stop hook review pass of 65 groups skipped (user, 2026-12-14); the review bases still do not save.
+  - Rejected findings:
+    - `len` rename: user kept `len`, `dot`, `det2` (2026-11-26).
+    - `clampFloat`, `sim::clampInt`, `std::fmin`/`std::fmax` clamps kept: some callers can pass low above high.
+      - `std::clamp` is undefined then; `std::fmax` turns NaN into the low value, `std::clamp` keeps NaN.
+      - `clampFloat` is in fast_math.h, with the other scalar helpers, not in vector.h (user, 2026-12-18).
+    - `enum class` for game squad states: a cast at each read; `sim::SquadState` already names the mod state.
+    - `overlay::InterfaceBox_` kept instead of `RECT`: overlay.h includes no windows.h. TODO: confirm intent.
+    - member functions on `V2`, `Polyline`, `SceneView`: judgment.
+    - loader `[[nodiscard]]`: skipped while the loader was kept stable; the loader may change since 2026-12-15 (user).
+  - Still open:
+    - other raw buffers: slot offsets and permutations in formation.cpp, nearest lists in neural_inputs.cpp.
+      - also smoothing control points, `queryCorridor` hits, `storeFoundRoute`; out pointers `from_distance`, `start_sec`.
+    - client squad member list at +0x2c: read as a node list (group_order.cpp) and as an id vector; TODO: confirm.
+    - tools/simulator/doxygen_filter.py converts only `/* */` comments; the sources use `//`, also before C++.
+- Style pass (2026-12-14), by scripts: comment names updated to the C++ names, `NULL` to `nullptr`, `.c` to `.cpp`.
+  - wrapped trailing comments of constants moved above them; blank lines between system includes removed.
+  - gc_entities.h and gc_sessions.h: one field group per object, sorted by offset; types after their address group.
+  - `TYPE_CATEGORY` merged into `typeMoverType` (both 0x38); `setSelectedAddress` moved to gc_sessions.h.
+- Depth (user): full style per area: references, `std::span`, member functions; not a mechanical pass first.
+- Pace (user): all areas in one run; review (user): 4 sample `rules-reviewer` passes, one full pass at the end.
+- Order: 1 pathfinding + simulator + tests; 2 loader; 3 core, main, game, tools/mod; 4 gameplay; 5 graphics; 6 interface.
+- Reference simulator: `build/sim_before_cpp.exe`, copy of `build/sim.exe` built after the `int` pass.
+  - check after each area: `tools/simulator/compare_builds.py build/sim_before_cpp.exe build/sim.exe --full`.
+  - after area 6: 145 run pairs, 0 differ.
+- File layout: private names in one anonymous namespace at the top; public functions after it, defined as `ns::name`.
+  - same layout as the 4 camera and sound `.cpp` files; each namespace opened once per file, rule in cpp-style.md.
+- COM calls in the C++ form `device->Method(...)`; no `-DCINTERFACE` (user, 2026-12-14).
+  - vtable hooks patch slots by number from `mod/core/directx_vtables.h`; the C++ interfaces declare no vtable struct.
+  - slot numbers follow the method order of d3d.h and ddraw.h; constants in snake_case since the core pass.
+- Hooks install with `mod::installTypedHook<&hook>(installGameHook, address, stolenBytes)` in core_api.h.
+  - clang leaves thiscall out of mangled names; a function type parameter gave a thiscall and a cdecl hook one symbol.
+- `extern "C"` only for `DllMain`, `RealExportAddresses`, `start_core`.
+- Inside `ns::f`, an unqualified `f` hides an anonymous-namespace `f`; private copies renamed `buildSettingWidget`, `installMenuHooks`.
+- String constants used with `sizeof` are `constexpr char name[]`; `sizeof` of a `const char *` gives the pointer size.
+- C zero-filled omitted designated fields; C++ warns, `-Wmissing-designated-field-initializers`.
+  - fixed by default member initializers in `SceneView`, full field lists, or `= {}` then assignments.
+- Code patches: `core::installPatches` and `core::removePatches` since 2026-12-15; see "Duplicate merge".
+  - ui_scale.cpp logs a failed `registerSlider`.
+- tests/test_config.cpp defines its `mod_options::noteOptionValue` stub without interface.h; tests may not include interface.
+- Docs: `.c` file names are `.cpp`, backticked C names are the C++ names; NOTES.md and docs/ARCHIVE.md keep the old names.
+- `squared(value)` (user, 2026-12-14): global template in `mod/base/fast_math.h`; replaces `x * x` of a named value.
+- Game facts moved from feature files to `mod/game/gc_*.h` (user, 2026-12-14); rule in "User rules".
+  - one name per fact across files: `SetAreaFunction`, `AddListItemFunction`, `ConstructOptionWidgetFunction`, `optionWidgetValue`.
+  - `setImageAlphaAddress` (0x431770, was `SET_IMAGE_COLOR`): it sets the image alpha; docs/game/drawing.md.
+  - `gc::alphaFromImage` -1: last argument of `DrawTextFunction`; a negative alpha takes the font image alpha.
+  - bug fixed: ground_click.cpp called the button release tests 0x4c2b20, 0x4c2b80 without the input object in ecx.
+    - `gc::ButtonTestFunction` is thiscall on `interfaceInput`; the old local type was `int (*)(void)`.
+  - after the move: 145 run pairs, 0 differ.
+- Checks (2026-12-14): `WERROR=1` build of 89 files, no warnings; DLL imports unchanged; 5 test programs, 0 failed.
+  - format check, 165 files, and dependency check pass; simulator build has no warnings.
+#### Camera and sound files in C++
+- Experiment (user, 2026-12-13): `mod/interface/camera/` rewritten in C++; `group_focus.cpp`, `middle_rotate.cpp`; no behavior change intended.
+  - Entry points defined in their namespaces since the header conversion: `group_focus::installHook`.
+  - `gc::getSquadMembers` in `gc_squads.h`: explicit casts; C++ rejects the implicit `void *` to `void **` conversion.
+  - `game_object.h`: `gc::readGlobal<T>` for game globals; copies through `memcpy` like the field readers.
+  - File-local names in an anonymous namespace; `constexpr` constants instead of `#define`; `constinit` globals.
+  - Standard library: `std::array`, `std::span`, `std::numbers::pi_v`; nothing that allocates.
+    - zoom height limit keeps `std::fmin`/`std::fmax`; `std::clamp` would keep a NaN height.
+  - `CameraFollow`: plain struct; the follow functions take it by reference; global `squad_follow`.
+    - the entity id field of the C version was never read; removed.
+  - `mod::installTypedHook` template: the trampoline gets the hook's type, so that a hook whose signature differs from its original fails to compile.
+  - `middle_rotate.cpp` reads the mouse through dinput.h: `IDirectInputDevice7A::GetDeviceState`, `DIMOUSESTATE2`.
+    - `DIRECTINPUT_VERSION` 0x0700; the game device is an `IDirectInputDevice7`, docs/game/input.md.
+  - Namespace ends get an `END namespace <name>` dash comment (user, 2026-12-13); form in cpp-style.md.
+    - only in source files; headers close namespaces with a plain `}` (user, 2026-12-13).
+    - `.clang-format` sets `FixNamespaceComments: false`, so that clang-format keeps the comment.
+  - Review of the C++ files (2026-12-13): comments rewritten to the current rules; no code change; `get_camera` replaced by `gc_get_field_address`.
+    - target setter flags renamed `SMOOTH_MOVE_OFF` and `HEIGHT_ADDED_ON`; the `IS_*` names read as true for the value 0.
+    - second pass: comments cut to the length limits; game details left to docs/game/.
+      - object files identical to the previous build once debug info is stripped.
+    - `mod::installTypedHook` in core_api.h (user, 2026-12-13); group_focus.cpp and the sound files use it.
+      - middle_rotate.cpp installs its hook untyped; it never calls its trampoline.
+  - Game facts moved to the gc_ headers (user, 2026-12-13); mod choices stay in the `.cpp`; no constants file per source file.
+    - camera offsets and function types to `gc_camera.h`; zoom tables, groups, `SelectGroupFunction` to `gc_interface.h`.
+    - `client_entity_shown_height`, `clientSquadNumber`, squad member function types to `gc_sessions.h`.
+    - `GroundHeightFunction` once, in `gc_path_search.h`; copies removed from dropship.h, force_fire_ring.cpp; `SetCursorFunction` in `gc_input.h`.
+    - object code unchanged once debug info and the header timestamp are left out.
+    - third review (2026-12-13): 1-line comments for declarations, and inside functions, where 2 lines are allowed again; header declarations commented.
+      - object code unchanged.
+    - game values from the third review moved (user): `cameraPointEasePerSec` in gc_camera.h; `ZOOM_EASE_PER_SEC` takes it.
+      - `defaultZoomHeights`, `defaultTrackingDistances` in gc_interface.h: `constexpr std::array` tables.
+      - `SetupWorld` (0x4a1640) facts moved to docs/game/sessions.md, section 'Client'.
+    - comment length hook also checks declarations (user): 1 line above constants, structs, tables, globals; 2 above type aliases.
+    - fourth review (2026-12-13): camera files and five gc_ headers fit these limits; group details in trailing comments; object code unchanged.
+      - `__stdcall` written bare, as in `SetCursorFunction`; the local `STDCALL` of hooks.cpp removed (loader review, 2026-12-17).
+    - rejected finding: `std::clamp` for the zoom height limit; it would keep a NaN height.
+    - placement rule added to `~/.claude/rules/code-style.md`, section 'Code structure'.
+  - Name shorthands (user, 2026-12-13): unit suffixes `_ms`, `_sec`, `_m`, `_rad`, `_per_sec` in every name.
+    - words `orig`, `dist`, `pos` only outside constants and type names; a plural takes the singular shorthand.
+    - kept in full (user): "address", "pixels", "Function" in function type names, words in constants.
+    - rule in `~/.claude/rules/code-style.md`, section 'Naming conventions'; short local names also applied.
+    - camera files and the gc_ header names they use follow it; all 89 mod objects keep the same code and relocations.
+      - gc_ header renames: `*_SEC`, `minCameraHeightM`, `RING_EDGE_SPEED_M_PER_SEC`.
+    - `client_entity_shown_x` (0x44) added for reads of x alone; `clientEntityShownPosition` for the vector.
+    - seconds (user, 2026-12-14): `_SECONDS`/`seconds`/`Seconds` are `_SEC`/`sec`/`Sec`, `_MILLISECONDS` is `_MS`.
+      - all C++ identifiers, their comments, and the docs; 222 names; `PER_SECOND` is `PER_SEC`.
+      - unchanged: ordinal `second` names, `microseconds`, trace and settings keys (strings), Python and JS names.
+    - TODO: rest of mod/ keeps `_METERS` and long local names.
+- Sound area (user, 2026-12-13): `music_loop.cpp`, `ai_voice_volume.cpp`; same approach as the camera files; no behavior change intended.
+  - game fields moved: `SessionClient` and `CL_Session` fields to gc_sessions.h; lowering state and factor to gc_interface.h.
+    - soundtrack and stream fields, play arguments, ambient prefix, and the four function types to gc_sound.h.
+  - dsound.h: `IDirectSoundBuffer::SetVolume` replaces the vtable offset 0x3c and the local `STDCALL`; `DSBVOLUME_MIN` replaces `MUTED_VOLUME`.
+  - `LABEL_LANGUAGES`: `constexpr` array walked by a range `for`; the slider lists all fields (`-Wmissing-designated-field-initializers`).
+  - comments kept as they were; renamed names flagged `STALE:`; new header declarations and namespace end marks left for a `rules-reviewer` pass.
+  - checks: sound files compile with `WERROR=1`; no lint findings in them; dependency check passes.
+#### C++ build and checks
+- Build (`mod/build.sh`): `.cpp` files under mod/ compile with `i686-w64-mingw32-clang++` and `-std=c++23 -fno-exceptions -fno-rtti`.
+  - The core links with clang++ for the static C++ runtime; `gcsd_core.dll` still imports only USER32, GDI32, msvcrt, KERNEL32.
+    - `std::lround` links statically; no new msvcrt import (checked 2026-12-14).
+  - `tools/check_dependencies.py` scans `.cpp` files; `tools/check_lint.py` lints them with the C++ flags.
+- Lint (2026-12-14): 0 findings; it failed before the conversion.
+  - int to float converts without a cast (user); the int to float part of the narrowing check is off.
+  - `bugprone-signed-bitwise` off (user): C++20 defines signed shifts; the flagged lines are data-format bit operations.
+    - `IgnorePositiveIntegerLiterals` had hidden the `#define` operands; the `constexpr` names made 61 new findings.
+  - `static_cast<int>(x + 0.5f)` replaced by `std::lround` (user); 8 lines in fog, grass, and marker drawing.
+    - differs only for values one float step below a half; none in simulator code.
+  - `std::fmax(0, x)` promoted to `double`; float literals now (`0.0f`); same values.
+  - lanes.cpp: all lane arrays are spans (user); the analyzer lost the span length against a separate count.
+- Format: `tools/check_format.py` passes, 166 files.
+- Editor (user, 2026-12-13): VS Code uses clangd from the toolchain; `mod/build.sh` writes `build/compile_commands.json` from its flag arrays.
+  - `.clangd` parses `.h` files as C++23; otherwise clangd borrows the C flags of a `.c` file in the same folder.
+  - `.vscode/settings.json`: `clangd.path`; cpptools IntelliSense off in this folder; global constants colored.
+    - rules `variable.readonly.fileScope` and `variable.readonly.globalScope`: namespace-scope `const` and `constexpr` only.
+    - cpptools cannot tell constants apart: its only token modifiers are `global` and `local`.
+  - `.vscode/` and `.clangd` are gitignored.
+#### Runtime checks and stored game pointers (user, 2026-12-19)
+- Goal (user): automatic guardrails against memory errors, not rules that rely on care; docs/ARCHITECTURE.md, 'Runtime checks'.
+- Tests and `build/sim.exe`: UBSan with `-fno-sanitize-recover`, libc++ hardening extensive; tests link `-static` for libc++.dll.
+  - `SANITIZE=0 bash simulator/build.sh` → `build/sim_unchecked.exe`, `build/obj_unchecked`; benchmark in check_release.sh uses it.
+  - cost: all scenarios, coord, 30 s: 9.2 s unchecked, 12.6 s checked (+37%); result rows equal, only timing lines differ.
+  - probe: raw array index, `span` index, empty `optional` each stop the program; libc++ checks trap without a message.
+  - found at once: misaligned `int32_t` store in game_image.cpp `writeJump`; now `std::memcpy`.
+- Mod: no runtime checks in gcsd_core.dll and wsock32.dll; debug core only (user, 2026-12-19); lint checks on all builds.
+- Debug core `gcsd_core_debug.dll` (`debug_mode`, options tab, applied at Accept): shipped in the release zip (user).
+  - build: core sources again in build/mod/obj_debug; `-fsanitize=undefined -fno-sanitize=function`, libc++ hardening debug.
+  - link: `-nodefaultlib` for the two ubsan_standalone libs; each UBSan object asks for them by a `/DEFAULTLIB` directive.
+    - `-fno-sanitize-link-runtime` does not remove that directive with this toolchain.
+  - mod/core/debug_checks.cpp: 13 `__ubsan_handle_*` and `std::__1::__libcpp_verbose_abort`; empty in the core.
+    - handler data starts with file, line, column; column set to `UINT32_MAX` marks a logged check, as compiler-rt does.
+    - libc++ message: header and condition, e.g. "span:520 ... index out of range"; then trap.
+  - `function` check off: it reads the bytes in front of the called function; trampolines start their own VirtualAlloc page.
+  - loader: reload.cpp reads `debug_mode` via `loader::isSettingOn` after each write-time change of gcsd_settings.ini.
+  - 1.44 MB, against 1.00 MB for the core; same imports.
+  - kept in every build (user); full mod build 70 s, against 35 s with one core, before the precompiled headers.
+- Mod build speed (user, 2026-12-19): already fully parallel; 178 compiles, 581 s of CPU on 16 threads, 37 s.
+  - a source alone: 0.7 to 1.7 s, about 1.1 s of it parsing (`-fsyntax-only`); `-g0` and `-O0` change little.
+  - precompiled header of 12 system headers, one for each core flag set: 0.08 to 0.4 s per source.
+  - full build 13 s, one changed file 1 s; links in parallel; DLLs equal to the build without it except 12 bytes of timestamps.
+  - the generated header names the flags, so that a flag change builds every object file again.
+  - simulator full build 3 s, tests 2 s: no precompiled header.
+  - limit: the loader's `mod::writeLog` has no lock; two threads logging at once can mix a log line.
+- Lint: custom check `custom-stored-game-pointer` (clang-query, `--experimental-custom-checks`) in `.clang-tidy`.
+  - rejects global or static non-constant variables holding a `gc::` pointer, also in a field or an array; probe catches all 5 cases.
+  - would have caught the fog minimap cover pointer; misses `void *` and byte pointers.
+  - remaining lint finding, older than this check: sim.cpp:640 `clang-analyzer-unix.Stream`, rollout file left open on a failed parse.
+- Not available: AddressSanitizer runtime missing from the llvm-mingw toolchain; page heap for gc.exe needs the Windows debugging tools.
+  - both need a download (user approval).
+- Fog minimap fix (2026-12-19): `WaitingSquare` copies the minimap square; no game pointer kept until the queued image draw.
+#### Cast cleanup (user, 2026-12-14)
+- State: done; 648 `static_cast` on 2026-12-14, 34 fewer after the second pass; 194 `reinterpret_cast`, 4 `const_cast`.
+  - before: 954, 340, 4; v1.5 C code had about 820 C-style casts.
+- Wrappers: each game function, global, and vtable slot wrapped once in its gc_ header; `readMethod`, `hasVtable` in game_object.h.
+  - kept untyped: vtable patches in screen_scale, hardware_transform, ui_scale; IAT patch in texture_switch.
+  - 11 direct `gc::readGlobal` reads in feature files replaced by getters (user, 2026-12-15): `gc::is*Allowed` flags, rates, mouse device.
+- Hooks: core hooks through `mod::installTypedHook`; loader table through `makeGameHook` in hooks.cpp.
+  - hooks.o: hook name pointers now in a stack array; same behavior; wsock32.dll bytes differ.
+  - simulator game_image.cpp: `writeJump` takes the function type.
+- No cast for object pointer to `void *`; int to float casts removed (user, 2026-12-15), see 'C++ conversion'.
+  - kept: casts that changed code generation; double or long double to float; braced initializers; printf `%p`; `T **` to `void *`.
+  - kept: `QuadPart`, rdtsc, random state, `long double` casts that match the x87 precision of the game.
+  - tests/: only test_vector_math.cpp line 118; other test casts change results: floorDivide, random bins.
+- Second pass (user, 2026-12-15): 22 `int` casts of `std::lrint` and `std::lround` removed; `long` is 32-bit on Windows.
+  - slider text in options_page.cpp prints the `long` with `%ld`.
+  - 12 more by a clang-tidy custom check: casts whose type equals the type that the context needs.
+  - method: `--experimental-custom-checks` query; a cast stays when its removal adds a warning.
+    - warnings: `-Wconversion -Wsign-conversion -Wshorten-64-to-32`, the lint checks, and errors.
+  - 351 of 363 matched casts needed: narrowing, sign changes, enum classes, `void *` to typed pointers, `auto` declarations.
+  - kept by rule though quiet: `int` to `uint8_t` in group_focus.cpp; `long double` to `float` in path_search.cpp.
+- Flags: `-Wfloat-conversion -Wimplicit-float-conversion -Wno-implicit-int-float-conversion`; mod, simulator, tests.
+  - clang `-Wfloat-conversion` covers only float to int; `-Wimplicit-float-conversion` adds double to float.
+- `std::ssize()`: 53 size casts in 28 files; `ptrdiff_t` is `int` on i686-w64-mingw32.
+- Checks: 127 mod and simulator objects identical without debug info, except 6.
+  - differ: hooks.o; dropship_heal, mod_options, resolution, title_screen, bridge read the vtable after the arguments.
+  - simulator: 145 run pairs, 0 differ against the pre-conversion build; tests, lint, format, dependencies pass.
+- New wrappers and helpers have no comments yet; left for a `rules-reviewer` pass.
+- Rules added to `~/.claude/rules/cpp-style.md`: lossless conversions, `std::ssize`, wrappers, typed hook helper.
+#### File splits (user, 2026-12-14)
+- State: two splits done; files above 800 lines checked for separate concerns.
+- moving_ahead.cpp: trial reroutes moved to coordination/trial_routes.cpp, with trial_routes.h.
+  - trial_routes.cpp: stamps, trial searches, accept or reject; moving_ahead.cpp: wait, route around, pass, yield.
+  - shared: `coord::corridorMarginSec`, `coord::is_route_on_wrong_side`, `coord::trial_routes`.
+- grass.cpp: tuft build moved to grass/grass_build.cpp, with grass_build.h.
+  - grass.cpp keeps the view set-up, the draw, the edge sort, and the build-ahead state `BuildAhead`.
+  - internal `finishBuild` renamed `grass::waitForBuild`; public `grass::finishBuild` unchanged.
+- bridge.cpp kept whole (user): its route searches share the slot table, game routes, and clock.
+- kept whole: scenarios.cpp, formation.cpp, smoothing.cpp, path_search.cpp, resolution.cpp.
+- fog_of_war.cpp: model light moved to fog/fog_models.cpp, with fog_models.h (user, 2026-12-19).
+#### One random generator (user, 2026-12-15)
+- State: done; mod/base/rng.h (xorshift, from the grass) and mod/base/hashing.h (lowbias32 cell hash).
+- Replaced the sim.h linear congruential generator; simulator jitter, training orders, neural noise draw new numbers.
+  - no switch: the old generator only gave repeatable numbers.
+- `rng::start` maps 0 to a nonzero state; grass draws unchanged, except cell (0, 0) with salt 0.
+- Plain seeds go through `hashing::mixBits`; small xorshift states draw tiny first numbers.
+- grass_random.h became grass_noise.h, patch noise only; test_grass_random.cpp became test_random.cpp.
+#### Duplicate merge (user, 2026-12-15)
+- State: done; each merged copy and its single version in docs/DUPLICATE_HELPERS.md; no switch, refactor only.
+- New base headers: protected_memory.h `memory::`, timer.h `timer::`, segment.h `segment::`, keyboard.h `keyboard::`.
+  - text.h gained `trimSpaces`, `readWholeNumber`, `readNumber`; fast_math.h gained `smoothStep`, `percentPerWhole`.
+- Code patches: `core::installPatches` writes a `CodePatch_` table all or none, rolls back on a failed write.
+  - `core::removePatches` writes the original bytes back; used by heal beams, large textures, terrain detail, resolution.
+- Loader may change since 2026-12-15 (user); loader/patch.cpp uses `memory::writeProtected`.
+- `traceLeft`, `traceRight` merged into `traceObstacle(..., TraceSide)`; RIGHT swaps x and y.
+  - `--searchcheck` 300 searches on 10 maps: 0 differ; MISSION10 2000 searches: time unchanged within noise.
+- Lint findings after the merge:
+  - distance_field.cpp: analyzer ArrayBound false positive once `segment::getClosestPoint` became inline; NOLINT.
+  - screen_scale.cpp: `void **` vtable to `void *` needs `static_cast`, as in game_object.h.
+- `sim::clampInt` kept: callers can pass low above high (see "Rejected findings" above).
+- Rules added to stop new copies: search by value and by touched fields before a new function or constant.
+  - a general function goes to the module file of its topic; a duplicate check tool fails on new matches.
+- Duplicate check (user, 2026-12-15): tools/check_duplicates.py, list tools/accepted_duplicates.txt; docs/ARCHITECTURE.md.
+  - same search settings as the scan that found the merged copies: 20 tokens, 6-token sequences, half shared.
+  - runs in CI and tools/check_release.sh, not in mod/build.sh: about 3 s per run.
+  - 4 more copies found by the check, merged (user); list in docs/DUPLICATE_HELPERS.md.
+  - same Knuth factor value kept in the simulator seeds, so that the runs keep their random draws.
+  - test on the sources before the first merge, rebuilt from the review bases:
+    - token match only: 10 of the 13 copied jobs, 5 with all their copies, 6 of the 7 copied constants.
+    - copies written another way had token similarity 0.1 to 0.3, below the 0.5 limit.
+  - extended (user, 2026-12-15): touched-name match, and braced constant values; GUIDs now parsed.
+    - touched names: calls, fields, names with `::` or an uppercase letter; local lowercase names left out.
+    - limits: at least 4 names per function, Jaccard at least 0.7; current tree pairs: 0.6 gives 79, 0.7 28, 0.8 10.
+    - pre-merge test: 11 of 13 jobs, 6 with all their copies, 7 of 7 constants.
+    - newly found: clock reads, closest member, closest segment point, one more protected write, the GUIDs.
+    - still missed: clamps, polyline length, float parsing, inline protected writes, counter reads in overlay.cpp.
+    - current tree: 19 new matches; 15 accepted as shapes; 4 real copies merged (user), list in docs/DUPLICATE_HELPERS.md.
+    - `maps::isCircleClear` now scans the whole box when blocked, no early exit; same results.
+    - `coord::doMotionsMeet` keeps its stop at the first meeting: null `end_sec` of `coord::findMeetWindow`.
+    - after the merges: builds, tests, format, lint, dependency check pass; `--searchcheck FZ1 300` 0 differ.
+  - accepted list recheck (user): the fog seen-share pair had a false reason; both read `cl.seen`; merged.
+    - `compareFrontFirst` now calls `compareLeftFirst`; the other groups hold different jobs.
+- Short function scan counts statements, not lines (user): a wrapped single statement counts as one.
+  - kept tool (user): tools/list_short_functions.py, on the parser of tools/check_duplicates.py; about 1 s.
+  - line counting missed `isUnseenGround`: two lines until the int-to-float cast removal; inlined.
+  - 11 more inlined: one statement and own-file calls only, or two statements and one call.
+  - kept: wrapped one-statement builder `makeDrawStyle` with 2 callers; a copy each.
+  - scratch scan of comment spacing skipped untracked files; 8 comments got their blank line.
+- Cross-file short functions (user, 2026-12-15): 1 or 2 statements, other files call it, at most 2 calls; rule in code-style.md.
+  - 52 found outside the gc.exe wrappers of mod/game/; 45 inlined, plus `board::isAtRouteEnd` made public on the way.
+  - the state they read or wrote moved to the module header as `extern` globals, defined after the END namespace line.
+  - kept: `grid::getActive`, `gc::readLastRaySide`: a reader of module state; a wrapper of a game field.
+  - kept: `scene::findClipPoint`, a longer calculation shared by 2 calls; `maps::getBlockedDiscTable`, a repeated byte view.
+  - kept: `res::isBorderlessScreenSize`; inlining moves the menu size table and `ScreenSizes` into interface.h.
+  - trial_routes.cpp: analyzer ArrayBound on a negative path count once `coord::trial_routes` became public; `count <= 0`.
+  - after: builds, tests, format, lint, dependency and duplicate checks pass; `--searchcheck FZ1 300` 0 differ.
+- Constant comments (user, 2026-12-15): one short line of about 10 words; rule in the code-comments skill; not applied yet.
+  - example of the target length: grass_tuft.cpp (user).
+#### Whole-file reviews of the converted folders (user, 2026-12-20)
+- Scope: mod/loader, main, sound, interface.h, camera, menu, ui, core, game, base, gameplay; 47 reviewer groups.
+- State: all 11 folders done in REWORK_STATUS.md; the open choices applied (user, 2026-12-20), see below.
+- Checks after: mod and simulator build with no warnings; format, lint, duplicates, dependencies, check_hooks pass.
+  - simulator compare skipped (user rule of 2026-12-14).
+- Open choices applied (user, 2026-12-20):
+  - sim.cpp: `unique_ptr` owners in `main` close the `--trace` and `--rollout` files at every return; was a leak on a failed `gc::load`.
+  - timer.h: `timer::readClockSec` reads `steady_clock`; no Windows call left in the header.
+  - squad boarding test through `gc::isOnGround`, behind `boardingactivetest` (section "Infantry switches and squad boarding").
+  - core_api.h names in `api::` (section "Namespaces").
+  - game global wrappers: `read*` returns the value, `get*` a fixed address (mod/game/README.md); 28 `get*` renamed.
+- Game objects: `gc::readByte`, `readU16`, `readI16` return `int`; `writeByte` takes `int`; callers keep no `uint8_t` locals.
+  - exceptions: crush.cpp `CrushUnit_::team` stays `uint8_t`, because `gc::isAlliedTeam` reads it through a pointer.
+- `THISCALL` macro gone; clang predefines `__thiscall` for i686 MinGW.
+- clang-tidy `readability-implicit-bool-conversion`: the gc wrappers take `bool` and pass `static_cast<int>` or `uint8_t`.
+- Field prefixes name the owner object: `settingsMenu*`, `settingsApplied*`, `settingsDeviceTable` (video settings in the settings block).
+  - `menuWidgetClickSoundIndex`, `menuWidgetHoverSoundIndex`; `optionWidgetLabel`, `optionWidgetValue`, `optionWidgetLabelText`.
+  - byte sizes end in `Bytes`: `serverDropshipBytes`, `healerBytes`, `deviceEntryBytes`, `requestBytes`.
+- Header docs (`gc_*.md`): entries for every declaration, nested under their object; no empty entries left in the edited files.
+- Bug fixes, no switch:
+  - `readNumber` (text.h) rejects numbers out of the `float` range, "inf", and "nan"; before, `applyScaleFactor` could store inf.
+  - `mod::writeLog` has `[[gnu::format(printf, 1, 2)]]`; the build found no mismatched format.
+  - group_focus.cpp: the camera follow runs only with a found interface camera; the analyzer saw a null camera path.
+- Refactors: force_fire_ring.cpp keeps its texture with `game_tex::getOrLoad`; `measureSquadReach` returns a tuple.
+  - reverse_order.cpp stores the queued move items as `uintptr_t` keys (`ReverseQueuedMoves`), compared only.
+  - screenshot.cpp returns tuples from `copyFrame` and `createScreenshotFile`; profiler state in `Profiler_`, `VtableHooks_`.
+- Rejected findings, with the reason:
+  - `directx::maxChannel` rename; `keyCreateAcquireJumpCode` rename: the project `*Code` pattern names patch bytes.
+  - one protected write per vtable slot in screen_scale.cpp: one protected write of all four slots is shorter.
+  - `SetSizeFunction` param `flag` → `isSizeChange`: meaning unconfirmed; marker wrappers moved out of gc_markers.cpp.
+  - `Choice_::value`, `defaultValue` renames: they are the ini terms; `isHitSlowdownDisabled` kept (user).
+  - `reverse_order::` → `reverse::`, because `std::reverse`; `team` → `teamIndex`; `setPower*` → `setHitPoints*`.
+  - `Field_` offsets for every field; local function pointer brevity in wrappers that pass bools.
+  - text.h `containsIgnoringCase`: `size_t length` kept; it only passes between two C library calls.
+  - apc_exit.cpp merge of the two fallback branches: the analyzer then saw a null mover; `numbers::inv_sqrt2_v` does not exist.
+  - `gc::loadMovie` result: its meaning is unknown; gc_drawing.md notes it (TODO: confirm).
+- Open, needing reverse engineering: unit suffixes of `entityHeadingAngle`, `entityRadius`, `typeRadius`, `weaponRecordRange`, `weaponNextFireTime`.
+  - `serverDropshipDirection` unit; meaning of the `SquadMoveFunction` `flag`; `squadFormationType` width.
+  - force_fire_ring.cpp: more than 32 ranges or 16 rings of one range draw no ring and log nothing.
+  - grass_cache.h `mapSideM` repeats `gc::mapSideM`; merge in the grass pass (tools/accepted_duplicates.txt).
+
+#### Second rework pass: names, architect, reviews (user, 2026-12-20)
+- State: REWORK_STATUS.md, table "Left to do"; per folder: clang-tidy rename, architect cuts, one reviewer per whole file.
+- Names converted: dropship, graphics, effects, fonts, terrain, textures, grass; `.clang-tidy` added to mod/gameplay and mod/graphics.
+  - initials-named struct instances got role names: `TerrainDraw`, `EdgeSort`, `BuildAhead`, `GrassBuild`, `TrampleState`, `ShadowBins`.
+  - COM pointers `PascalCase` (`Device`, `DirectDraw`, `Surface`); `IDirect3DDevice7 **` param `deviceSlot`.
+- Rename collisions fixed, no switch: locals renamed to `camelCase` met constants of the same name and initialized from themselves.
+  - grass_tuft.cpp `tuftFlutterLean`, `tuftGustLean`, `tuftDownwashLean`, `tuftTopShade`; grass_trample.cpp `sinceTurnSec`.
+  - grass_ground.cpp alias `TileSampleGrid`; grass_draw.cpp param `passReference`.
+- Pathfinding names converted (2026-12-21): pathfinding, route, groups, neural, game; 1386 declarations; `.clang-tidy` in mod/pathfinding.
+  - role names: `UnitTypeCache`, `ClearanceCache`, `WorkerPool`, `LoadedNet`, `LoggedAssignment`, `SmoothingBuffers`.
+  - enum-named globals renamed: `sim::ActiveAvoidMode`, `neural::ActiveTeacherMode`; bridge.cpp set-up array `ThreadedSetUps`.
+  - distance_field.cpp local `fieldCellCount`, so that it hides no file constant `cellCount`.
+- Dropship architect cuts applied (19; behavior kept): about 100 lines fewer.
+  - never-failing checks gone: `CallConfig` null test in `drop::isCallOn`; `Orig.orderBuilder` test of the retreat order.
+  - merged: `drop::sumCombatTotals`, `drop::installVisualHooks`, `drop::handleRetreatKey`; `drop::installHealHooks` renamed.
+  - call ring textures through `game_tex::getOrLoad`; the hover-start reload and `WasHoveringDropship` gone.
+  - results returned as `optional` or tuple: `drop::findStanding`, `findFreePoint`, `findSelectionCenter`, `findHealRays`.
+- Dropship reviews (8 files): about 140 findings applied; possible bugs that need a game fact are in PENDING_REVIEW.md.
+  - bug fixes, no switch: member waits restart when the game clock goes back, as the heal records do.
+    - `drop::storeBlockedDiscs` logs a failed heap copy.
+  - game facts moved to gc_dropships.h: `dropshipVisualTouchdownSec` (6.5 s), `dropshipVisualTakeoffSec` (12 s).
+  - clock times named in seconds: `clockSec`, `seenSec`, `combatSec`, `startSec`, `touchdownSec`, `HealRoundStartSec`.
+  - rejected: `isSameSpot` for the faction drops, a separate 1 m choice; `j % 2` stays named, by the index rule.
+    - a null test of the 32-byte vtable copy allocation: a failure that cannot happen in practice.
+- Proposed, not applied: a `gc::readServerDropshipCenter` wrapper; the pattern repeats 16 times in 10 files.
+- Graphics architect cuts applied (9; behavior kept): about 140 lines fewer in graphics, fonts, terrain, textures.
+  - written at their call: `findFontEntry`, `makePlane`, `findFrustumPlanes`, terrain `findFogColor`, `findTerrainView`.
+  - returned values: `findCameraPos` optional, `buildProjection`, `readFrameInputs`, `createDirect3d` tuple.
+  - `isRendererUsable` became `findUsableDevice`; the walk hook passes the device on.
+  - renamed: `scene::findCloudLightFraction` (was a "share"), `fillReplacedNames`.
+- Grass architect cuts applied (27; behavior kept): results returned, not written through output arguments.
+  - never-failing checks gone: bin test of `findBlockBin`, gust list guard, pixel bounds, on-map tests of the trample and grid.
+  - `Wind_::directionY` and `gustOffsetY` gone (always 0); `grass::mapSideM` replaced by `gc::mapSideM`.
+  - `readGroundTables` returns `optional` and samples the tiles itself; `startBuild` flips the vertex buffer itself.
+  - quad index table filled at compile time (`batchIndices`); adds 128 KB of read-only data.
+- Graphics reviews (30 files, one reviewer per file, 2026-12-21): every finding applied or rejected; no switch.
+  - bug fix: `grass::findTrampled` clamps its cell coordinates like the stamps; a root off the map read outside the grid.
+  - no game pointer in globals: `MapGround_::terrainAddress`; trample units compare `entityAddress`.
+  - grass "share" names became "fraction"; meter suffixes added; trample tile array `TrampleTiles`, parameters `Tiles`.
+  - rejected as behavior changes: `lerp`, `hypot`, `lround`, `turnsPerRad`; `fmax` and `fmin` kept.
+  - rejected: D3DMATRIX `m[][]`, absent from the llvm-mingw headers; `GroundTables_` designated initializer.
+  - possible bug that needs a game fact: a terrain tile byte that selects no texture; PENDING_REVIEW.md.
+- Pathfinding subfolder architect cuts applied (groups 5, neural 18, game 10, route 20; behavior kept).
+  - game/game.cpp became game/grid.cpp (`grid::` cell functions); the `gc::` search, ray, and layout wrappers moved to mod/game headers.
+  - `mover::searchForwardThenBackward` holds the forward-then-backward game search of 4 former copies.
+  - route/path_search.cpp uses `vector` and `V2`; `route::releaseSearch` gone; `--searchcheck` FZ1 and MISSION10, 300 each: 0 differ.
+  - smoothing.cpp: `displaceCurve` and `widenCurve` loops replace the `Smoothing_` job; widening runs on the displaced controls.
+  - results returned as tuple or `optional`: `route::getPoint`, `getFormationDirection`, `findBandEntry`, `matchPlaces`.
+- Root pathfinding architect cuts applied (16; behavior kept), 2026-12-21.
+  - `Squad_.isRouteSearchPending` replaces `SetUpPhase` and `RouteSearch_.isRunning`; `cancelRouteSearch` clears it.
+  - bridge.cpp frame steps get the file variables from `beginFrame` as parameters; `BridgeState_` split.
+  - `maps::MapName` private, read through `maps::getMapName`; `sim::gameFrameSec`, `avoidTicks`, `modeName` moved to simulator.h.
+  - maps.cpp: `lowerMapClearance` and `raiseMapClearance` loop over the classes; `RebuiltField` replaces a static local.
+  - `startWorkers` in workers.cpp returns the replaced crash filter; core.cpp includes workers.h for `workers::stop`.
+- `other` cuts waiting for the user: REWORK_STATUS.md, "Proposals waiting for your choice".
+- Simulator compare skipped (user rule of 2026-12-14).
+##### Pathfinding file reviews (2026-12-21)
+- All 23 files of the root, route, groups, neural, and game folders reviewed whole; `--searchcheck` FZ1 and MISSION10, 300 each: 0 differ.
+- Bugs fixed, no switch:
+  - `route::addLeadInPoints`: a next point straight ahead could wrap to a full turn; 8-point loop at the route start.
+  - `mover::steerTo` returns 0 for a zero direction; it returned NaN.
+  - `bridge::noteRoute` stores the point count before the repeat test; a failed search used new points with the old count.
+  - `isRefilled` is cleared in `startFormation`; before, a search that ended after a refill left the new member out.
+  - `replanCarrierChases` runs before the new orders; it could set up a squad that a worker thread still set up.
+  - a new squad slot starts as updated; an order before the first squad update was lost.
+  - `bridge::stop` cancels pending searches; `noteMapLoaded` empties the unit type cache.
+  - maps.cpp: overlapping blocked discs restore the terrain from before both; the cache hash follows blocked cells.
+  - workers.cpp: a job is copied before it is claimed; the semaphore is closed; a failed `CreateThread` ends the list.
+- Accepted limits:
+  - the smoothing buffers of a worker thread leak at a core reload, about 0.7 MB per thread.
+  - a game path search that reaches its target with the final expansion of a budget reports `RUNNING`, then fails.
+    - read from route/path_search.cpp, the copy of the game search; affects the 180 expansions per frame of the mod.
+  - `Squad_.spreadReference` is 0 in the mod, unlike in the network training; neural pathing is off in the mod.
+- Rejected findings:
+  - index form for the rows of `runHiddenLayer`: hot loop, 90 % of a training run; not timed.
+  - `PathSearch_` keeps its node `vector`: flat-struct exception, only for builds outside mod/.
+  - a list index as final `qsort` key in group_places.cpp: changes the assignment of equal places.
+  - `sim::Faction::COUNT` for `gc::factionCount`: the count is a game fact, so that it stays in the gc header.
+- `gc::readShownPosition` replaces 4 copies of the client entity position read.
 ### Loader and core
 #### Loader DLL and core hooks
 - DLL: `mod/loader/patch.c` (5-byte jump + trampoline), `hooks.c`, `bridge.c`
   - stolen bytes from the disassembly: `Squad::Update` 0x504950 6, *Tick* 0x50e5b0 7, `Mover::SetMove` 0x50e7e0 7, `LoadGrid` 0x4e8200 6
   - flags add `-mstackrealign -DGCSD`.
   - Load test: "hooks installed", no crash in the first second.
-- Core hooks: `CoreHost.loader_install_hook` (last field) = reload.c `install_core_hook`
-  - User 2026-11-19: leave wsock32.dll alone; it loads other DLLs dynamically so that modding works in game.
+- Core hooks: `CoreHost_.loader_install_hook` (last field) = reload.c `install_core_hook`
+  - wsock32.dll loads the core dynamically so that modding works in game; it may change since 2026-12-15 (user).
   - Loader 0.3.0.
   - records up to `MAX_CORE_HOOKS` 64.
     - 32 until 2026-11-28: with every feature on, the core needs 34 hooks.
     - Log then: "core hook at 0x434870 refused: the core already has 32 hooks", same for 0x4189c0.
     - `ui_scale`, installed last, lost its image copy and movie frame hooks; user approved raising the limit.
-  - `unload_core` → `stop_core` → `remove_core_hooks` → `FreeLibrary`
+  - `unload_core` → `stopCore` → `remove_core_hooks` → `FreeLibrary`
     - patch.c `loader_remove_hook`: stolen bytes back from the trampoline, trampoline freed
-  - new hooks need only a new core. The 7 hooks of hooks.c stay in the loader. Core 0.3.0 needs loader 0.3.0 (older `CoreHost` has no `loader_install_hook` → core would call garbage)
+  - new hooks need only a new core. The 7 hooks of hooks.c stay in the loader. Core 0.3.0 needs loader 0.3.0 (older `CoreHost_` has no `loader_install_hook` → core would call garbage)
   - loader 0.3.0 runs older cores. Check: scratch test host (hook on a naked function with push -1, push imm32): 1 → hooked 101 → removed 1, bytes restored. A second hook on one hooked function is not possible (its stolen bytes would be the relative jump of the first).
+- Architect review of mod/loader (user, 2026-12-17): cuts 1 to 12 applied; refactors, no behavior change.
+  - `loader::installGameHooks` returns nothing; it installs through `mod::installTypedHook`; `GameHook`, `makeGameHook` gone.
+  - hook types moved to the gc headers: `UpdateFrameFunction`, `SquadUpdateFunction`, `SetMoveFunction`, `LoadGridFunction`, and others.
+  - `map_name` is private to hooks.cpp; `loader::updateCore(map_name)` passes it to `loadCore`.
+  - `mod::start` passes the game folder to `checkGameBuild` and `prepareCoreReloads`; the loader has no `mod::getGameFolderPath`.
+  - `mod::writeLogLine` became the private `writeLogLine` callback of reload.cpp.
+  - `splitSettingLine` moved to text.h, used by config.cpp and exe_check.cpp.
+  - `tried_write_time` is a `std::optional<FILETIME>`; `readWriteTime`, `readCompleteWriteTime` return optionals.
+  - rejected (user, 2026-12-17), cut 13: record only the write time read without opening the file.
+    - behavior change: one more load of the same file when the two reads of the write time differ.
+- Reviewer pass of mod/loader (user, 2026-12-17): whole files; names converted; bug fixes below.
+  - proxy.cpp builds the system DLL path with `std::swprintf` and checks its length; `lstrcatW` gone.
+  - mod.cpp opens no log when the log path would be cut; patch.cpp frees the trampoline when the patch write fails.
+  - rejected: separate log for a `nullptr` from `start_core`; the core returns it only for another interface version.
+  - hook that `loader::removeHook` cannot remove (user, 2026-12-17): the stopped core stays in memory, heap included.
+    - before, `unloadCore` freed the core, and the next call of that game function would jump into freed code.
+    - the copy of the core file stays locked, so that no other core loads until the game restarts; also for a refused core.
 - Loader TODO (needs gc.exe closed):
   - the copy `%TEMP%\gcsd_core_loaded.dll` has one fixed name, so a second process with the loader (test host) cannot copy (error 32 while the game runs)
   - use one name per process and load.
+#### Core folder reviews (`mod/core`)
+- Architect review of mod/core (user, 2026-12-18): changed cuts 2 to 14 applied; refactors, no behavior change.
+  - frame_dc.h gone; screenshot.cpp `copyFrame` calls `GetDC` and `ReleaseDC` of the render buffer itself.
+    - `gc::contextRenderBuffer` is a `Field_<IDirectDrawSurface7 *>`.
+  - `scale::convertX`, `convertY` written at their 16 calls as `MulDiv`; `scale::s` is `scale::ScreenScaling`.
+  - screen_scale.cpp `writeDeviceHooks` serves `keepDeviceHooks` and `patchDevice`; `setHookMethods` gone.
+  - profiler: `updateFrame` reads the renderer once; `watchPresent` became `installPresentHooks`.
+  - directx_vtables.h constants in snake_case; `get_dc_slot`, `release_dc_slot` gone.
+  - overlay.cpp: HUD sizes private; `readGlyphPair` written at its calls; helpers take the glyph height and text.
+  - temporary device list log `logDevicesDebug` deleted (user, 2026-12-20); the unused `gc::rendererDirect3d` removed too.
+- Reviewer pass of mod/core (2026-12-18): globals and constants renamed to the C++ style; array element references replaced by indexes.
+  - bug fix: heap.cpp `calloc` returns `nullptr` when `count * size` overflows.
+  - bug fix: profiler `hookFlip`, `hookBlt` time only calls on the primary surface; `installPresentHooks` stores it in `HookedDevice` each frame.
+  - new gc wrappers: `gc::getMenuFontName`, `gc::readTextureArray`, `gc::getTextureCountSlot` (gc_drawing.h).
+  - rejected: null test after `HeapCreate`, because the core cannot run without its heap.
+  - rejected: free of the screen_scale vertex buffer, because it comes from the core heap, which the loader destroys at unload.
+  - headers: `game_tex::get` is `game_tex::getOrLoad` (user); `prof::addAmount` is `prof::addTotals`.
+  - settings.h: `findIndex`, `findDefaultNumber`, `saveLine`; `ModConfig_` fields grouped by topic; `applyTime` reasons in mod/main/README.md.
+  - tests/test_config.cpp `testFieldOffsets`: no two rows set one `ModConfig_` field, so that a row without `fieldOffset` fails.
+  - `isHitSlowdownDisabled` and `disablehitslow` kept (user, 2026-12-20): a positive `hitslow` was tried and reverted.
+  - library proposals applied (user, 2026-12-20): the SDK GUIDs and the d3dtypes.h `RGBA_*` and `RGB_*` macros replace the copies.
+    - the core links `-ldxguid`: initguid.h cannot work, since the precompiled header already holds d3d.h.
+    - `directx::` keeps only `maxChannel` of the `D3DCOLOR` constants; `IID_IDirect3DHALDevice` and the others come from dxguid.
+#### Game wrapper reviews (`mod/game`)
+- Header comments moved out (user, 2026-12-18): the 15 headers hold no comments; rule in the code-comments skill.
+  - each header has a Markdown file of the same name beside it, one entry per declaration, in header order.
+  - generated from the comments by a one-time script; every comment line checked present in its file.
+- Architect review of mod/game (user, 2026-12-18): cuts 1 to 11 applied; refactors, no behavior change.
+  - unused offsets gone: `cell_green`, `cell_blue`, `terrain_cloud_speed`, `cl_session_mission_path`; `gc::readVtable` written at its call.
+  - `gc::loadTexture` takes the file name and builds the game string; the copy of its type in gc_markers.cpp gone.
+  - `gc::getGroundOutlinePoints` returns a `std::span<V2>` in place of the point count and point setter.
+  - `gc::readViewport` returns the four projection floats as one `gc::Viewport_`.
+  - `gc::findServerSquad` takes the server session; `findClientTeam` returns `std::optional`.
+  - set aside: dropping the named return variables of the gc wrappers, because the user rule asks for them.
+- Reviewer pass of mod/game (2026-12-18): `p_` prefixes dropped; addresses end in `_address`; yes/no wrappers return `bool`.
+  - renames used outside: `gc::areKeysBlocked`, `gc::isDamageLimited`, `gc::getSpecialObjectContainer`, `gc::moveToLandingSpot`, `gc::readApplication`.
+  - renames used outside: `gc::gridCellsPerSide`, `gc::cliffCellValue`, `gc::outsideCellValue`, `gc::getSquadTeamField`.
+  - `client_entity_shown_x`, `_height`, `_y` gone; users read `clientEntityShownPosition` at index 0, 1, 2.
+  - client table slot count capped at `gc::maxClientSlots` (8), because the count byte follows the 8 pointers.
+  - checked in gc.exe: the button release tests (0x4c2b20, 0x4c2b80) set the whole `EAX` to 0 or 1, so that `int` is right.
+  - 0x50f634, where a unit boards an APC, lies in `Mover::Update` (0x50eec0), not in the mover tick (0x50e5b0).
+  - kept: forward declarations of the DirectX and DirectInput types; `gc::loadGameTexture` name (PENDING_REVIEW.md).
+#### Base headers review (`mod/base`)
+- Architect review of mod/base (user, 2026-12-19): cuts 1 to 9 applied; refactors, no behavior change; headers only.
+  - maps list the functions defined in all project headers (user, 2026-12-20): one section per header in its folder map.
+    - rule in the code-comments skill, "Structure diagrams", and in CLAUDE.md "Architecture" (user: update the skill).
+    - mod/base/STRUCTURE.md created for its headers; 262 header functions in 33 headers of 10 folders.
+    - list_function_links.py prints header blocks and a `headers` column with every header call.
+    - file diagrams do not list every header call (user, 2026-12-20); the `headers` column holds them all.
+  - removed: `memory::writePointer` (inlined), `mean` (one call in fog_of_war.cpp), `TURN_RAD` (`2 * pi`, same float), `SettingLine`.
+  - `pi` moved from vector.h, which never used it, to fast_math.h; segment.h uses `std::clamp` and no longer includes fast_math.h.
+  - `memory::writeMethod` renamed `memory::writeFunctionPointer`: import table slots hold functions, not methods.
+  - `rng::drawIndex` lost its `index < count` test: 1 - 2^-24 times any `count` up to 2^24 rounds below `count`.
+  - `exponential` uses `std::clamp` (NaN passes through as before) and `std::bit_cast`; `vecNormalize` computes the squared length once.
+  - rules review fixes: `log2E`, `ln2`, `turnsPerRad` from `<numbers>` and `pi`, same float bits; `HALF_TURN_SHARE` → `halfTurn`.
+  - bug fix, no switch: `readWholeNumber` rejects a number outside `int`; `strtol` returned its limit, such as 2147483647 for "99999999999".
+  - one-line math helpers return their expression (user, 2026-12-19); exception added to code-style.md.
+  - `V2` keeps its name, without `_` (user, 2026-12-20); mod/base/.clang-tidy accepts it; its variables stay `camelCase`.
+  - vector helpers start with `vec` (user, 2026-12-20): `vecTurnRight`, `vecNormalize`, `vecToFacingFrame`, `vecToMap`.
+#### Core DLL (`mod/main`)
+- Architect review of mod/main (user, 2026-12-17): cuts 1 to 10 applied; refactors, no behavior change.
+  - `settings::load(config)` applies the table defaults, then the settings file; `applySettingDefaults`, `readFile` gone.
+  - `settings::applyValue` takes the table row; callers look it up once; `formatChoiceList` inlined; `applyWhole` renamed `applyWholeNumber`.
+  - `options::noteOptionValue` takes the row index that `load` found; the unknown-name log moved to `load`.
+  - `splitSettingLine` returns the name and value as an optional `tuple` (`SettingLine` removed in the mod/base review).
+  - private again: overlay `hs`, dropship call `CallState`, group focus `cf`; core.cpp calls `overlay::startFrame`, `drop::noteMapLoaded`, `focus::noteMapLoaded`.
+  - `bridge::isMissionRunning()` returns only the mission test.
+  - mod switch `IsModOn` and `bridge::isModOn` deleted 2026-12-21: never written, always true; the HUD text shows "on".
+- Reviewer pass of mod/main (user, 2026-12-17): whole files; names converted, also the settings.h names.
+  - `settings::load` logs a game folder path too long for the settings path, as `saveLine` does.
+  - a negative `settings_version` counts as a whole number; `fog::noteMapLoad` renamed `fog::noteMapLoaded`.
+  - kept: a rejected scale or resolution value turns the setting off; settings.h says so.
+  - kept: `isHitSlowdownDisabled`, `areGameWeedsHidden`; they hold the on/off value of settings with negative names.
+  - left for the pathfinding folder pass: the `switches::is_*_on` globals, also used by the simulator.
 #### Real-time modding and live reload
 - Real-time modding: two DLLs, interface `mod/loader/core_api.h`.
   - user: "make the mod modifiable by you while in game", "so real time modding"; built 2026-11-19, version 0.2.0
   - Loader `wsock32.dll` (proxy.c, mod.c log, patch.c, hooks.c, reload.c) = proxy + hooks
-    - calls the core through `CoreApi` or runs the original without a core.
+    - calls the core through `CoreApi_` or runs the original without a core.
   - Core `gcsd_core.dll` (core.c, heap.c, config.c, bridge.c, overlay.c + sim sources), export `start_core`.
   - Reload: `FindFirstChangeNotification` on the game folder (last write, file name), polled with `WaitForSingleObject(…, 0)` each frame
     - reload.c `loader_update_core`, from the `UpdateFrame` hook, i.e. between frames; user: "wait until it is safe ... no 1sec delay"
   - after a change: write time of `gcsd_core.dll` (no open)
   - if new, exclusive open (share 0) each frame until no other program has the file open (copy complete), then reload at once
   - gcsd.log in the same folder also signals, so most looks end at the write time
-  - Reload sequence: old core `stop_core` → `FreeLibrary` → `HeapDestroy` → copy to `%TEMP%\gcsd_core_loaded.dll` → load.
+  - Reload sequence: old core `stopCore` → `FreeLibrary` → `HeapDestroy` → copy to `%TEMP%\gcsd_core_loaded.dll` → load.
     - Then `start_core` (gcmod.ini read again, switches back to defaults first) → `bridge_note_map_loaded(last map name)`.
   - heap.c: `malloc`/`calloc`/`realloc`/`free` of the core run on a private heap (`HeapCreate`).
     - A reload then frees lanes (13 MB), clearance fields, memos.
@@ -363,7 +1170,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - 41403 + 13475 set-ups over ~100 s, each restarting the anchor at the route start; set-up median 9 µs, p95 16 µs, max 1517 µs
   - fix:
     - `bridge_note_route` skips a repeated order (`is_repeated_order`).
-      - Repeated: destination within `REPEATED_ORDER_METERS` 1 m of the destination of the squad in formation following.
+      - Repeated: destination within `repeatedOrderM` 1 m of the destination of the squad in formation following.
       - logs the first repeat only.
   - Player squads: 8-member infantry set-up ~230 µs.
 ### Movement bridge (formation code in game)
@@ -376,17 +1183,17 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - clearance field built from SLP at map load; mod: build from the game grid at 0x6eb47c after `LoadGrid` 0x4e8200
   - game.c `gc_*` wrappers (direct calls in the DLL)
   - CRT.
-  - Limits to raise for real missions: `MAX_UNITS` 48, `MAX_SQUADS` 8 (sim.h)
+  - Limits to raise for real missions: `maxUnits` 48, `maxSquads` 8 (sim.h)
   - `TICK_SECONDS` 0.04 fixed in 12 files vs the measured frame time of the game.
 - Stage 1 build (2026-11-19):
   - shared code moved out of the simulator game files (compare_builds 67 run pairs, 0 differ after each step):
     - `formation/stamping.c`, `game/mover_steps.c`, `game/game_image.c`, maps.c `maps_select_map_clearance(name)`
-  - parked-squad stamps; `StampBox` + `coordination_get_stamp_box`/`coordination_set_stamp_box` in sim.h for the threaded set-up
+  - parked-squad stamps; `sim::StampBox_`, global `coord::StampBox` in sim.h for the threaded set-up
   - `mover_steer_to`, `mover_steer_to_facing`, `mover_accelerate`, `mover_accelerate_toward_speed`, `mover_get_corner_gap`, `mover_search_path`
   - sim-only image mapping; game list nodes now freed through the game `operator delete`, which the sim redirects to `free`
-  - sim.h: `GCSD` → `TICK_SECONDS` = frame time variable, `MAX_UNITS` 512, `MAX_SQUADS` 128, `MAX_UNIT_WAYPOINTS` 1
-  - `MAX_MEMBERS` 16 for per-squad arrays in formation.c
-    - was `MAX_UNITS`: 512² floats would be 1 MB on the game stack
+  - sim.h: `GCSD` → `TICK_SECONDS` = frame time variable, `maxUnits` 512, `maxSquads` 128, `maxUnitWaypoints` 1
+  - `maxMembers` 16 for per-squad arrays in formation.c
+    - was `maxUnits`: 512² floats would be 1 MB on the game stack
   - permutations already capped at 8 members (`MAX_SWAP_MEMBERS`).
 - Shared code to move before the bridge (output identical, done 2026-11-19): stamping of parked squads → own file
   - squad.c lines ~76–264:
@@ -400,7 +1207,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - Sim call order per tick in form/coord: `coordination_coordinate_squads`
   - sim.c `run_tick`, squad.c `squad_update`, movement.c `movement_tick_mover`
   - per moving squad `formation_advance_anchor`
-    - arrival (all members `is_stopped`, straggler 20 s)
+    - arrival (all members `isStopped`, straggler 20 s)
     - `coordination_update_settled`
     - `coordination_avoid_parking_ahead`
   - per unit of a non-idle squad:
@@ -441,11 +1248,11 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - per forming squad after `formation_advance_anchor`: `coordination_update_settled`, `coordination_avoid_parking_ahead`
   - squads whose formation ends (game state leaves 1/13) → `coordination_reroute_around_parked` after the state loop (`read_game_state`)
   - mod `sim_start_route_search` (bridge.c) = synchronous re-route:
-    - `mover_search_path` from the front unit (budget 500, as `--fullsearch`) with parked squads stamped (parking discs, `is_rerouting`)
+    - `mover_search_path` from the front unit (budget 500, as `--fullsearch`) with parked squads stamped (parking discs, `isRerouting`)
       - then `set_up_squad_route`
-  - no path → keeps route, log "re-route: squad N found no path, keeps its route".
-  - New order (`start_formation`) clears `is_rerouting`, `is_settled`, `is_avoiding_parking`.
-  - Not ported: `is_turning_on_spot`/`last_turn_rate` (set in sim metrics.c/physics.c) → settled only when all members stopped.
+  - no path → route not changed, log "re-route: squad N found no path, its route is not changed".
+  - New order (`start_formation`) clears `isRerouting`, `isSettled`, `areParkingSquadsAvoided`.
+  - Not ported: `isTurningOnSpot`/`last_turn_rate` (set in sim metrics.c/physics.c) → settled only when all members stopped.
 - Unverified assumptions (TODO: confirm): 0x82f5cc is the step the movers use
   - force byte `type+0x70`
   - route list of `SetMove` = route after the front unit
@@ -459,7 +1266,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - unstripped copy `build/mod/dbg/wsock32.dll`, same .text layout; scratchpad `addr.py`
   - cause: `formation_allocate_lanes` (sim.c `main`) never ran in the mod → NULL lane table
   - fix: `bridge_start` calls it (128 squads × 4096 cross-sections × 24 B ≈ 13 MB)
-  - also new squads get `giving_way_to_index`/`passing_index` = `NO_SQUAD` and new units the stop defaults of scenarios.c `add_unit`.
+  - also new squads get `giving_way_to_index`/`passing_index` = `noSquad` and new units the stop defaults of scenarios.c `add_unit`.
   - Crash records: Application event log id 1000 (`Get-WinEvent`).
 - Test 2 (user, MISSION1 played): no crash
   - many set-ups of computer squads (patrols) and of the user's squads 6 (8 members) and 7 (1 member)
@@ -496,7 +1303,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - 8 marines (squad 1) boarded next to it
   - user: wrong only "when it is alone (infantry onboard apc)".
   - Boarding (entity `+0xac` = carrying APC): docs/game/entities.md "APC boarding".
-  - Fix: bridge `is_ground_entity` skips entities with `+0xac` set (`ENTITY_CARRIER`).
+  - Fix: bridge `is_ground_entity` skips entities with `+0xac` set (`entityCarrier`).
   - Dropped leads: the vehicle Mover class (vtable 0x6134ec, every vehicle, tanks too) and *Turn* 0x511560.
     - docs/game/entities.md "Mover functions", docs/game/movement.md "*Turn*, *Friction*, *Integrate*"
   - Debug lines at set-up now also print `carried`.
@@ -536,7 +1343,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - two units on one point with the same velocity both got the fallback push along x of `get_cutoff_correction`
       - → same push, never separate, slide together.
     - Fix (bug fix, no switch): `separate_overlap`.
-      - avoidance.c; `OVERLAP_METERS` 0.01 m; offset sign by unit index order
+      - avoidance.c; `overlapM` 0.01 m; offset sign by unit index order
     - Simulator unchanged: 57 run pairs + 18 coord run pairs, 0 differ (`build/sim_before_overlap.exe`).
   - Overlap log (debug, removed): only computer units outside formation following overlapped
     - game state 0, stopped, base game parking; units 57/60 of squad 15 at exactly 0.00 m
@@ -573,7 +1380,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - an earlier "slide" at 5.6 ms was trace rounding (positions 0.1 m, times 0.01 s).
 #### Allies (`--friendcoord`)
 - Allies:
-  - mod side = `PLAYER_SIDE` for squads allied with the team of the first player squad
+  - mod side = `playerSide` for squads allied with the team of the first player squad
     - by the game's alliance test 0x4e6840 on the squad team bytes `+0x18` (docs/game/squads.md "Teams and alliances")
   - User 2026-11-19: friendcoord should also work with allies (yellow in game).
     - Fix inside `--friendcoord`, no own switch.
@@ -591,7 +1398,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Installed 2026-11-19 (gc.exe closed; loads at the next start).
 #### APC boarders and infantry (`--ignoreboarders`, `--infantryshape`, `--memberbodies`)
 - `--ignoreboarders`:
-- bridge `find_target_unit_index` sets `Unit.target_unit_index` each frame from `MOVER_TARGET` (+0x50, the entity the game mover drives to)
+- bridge `find_target_unit_index` sets `Unit.targetUnitIndex` each frame from `moverTarget` (+0x50, the entity the game mover drives to)
 - User: the APC should not avoid infantry ordered to board it, also in the planning coordination.
   - On by default, gcmod.ini `ignoreboarders = on`.
 - `sim_is_boarding` (sim.h) = target is that unit and same team (assumption: a same-team target means boarding, not attack; TODO: confirm no other same-team target orders)
@@ -604,19 +1411,19 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Also skips boarding squads in the order-time stamps of parked units.
     - `coordination_stamp_parked`, sim only; the mod takes order routes from the game
   - Simulator boarding model (game/boarding.c, scenario `boarding`): chasing unit aims straight at its target each tick, base game avoidance unchanged
-    - no path search, no braking: `is_last_waypoint` false; TODO: confirm game braking toward a target
-- boards within `BOARDING_RADII` 2 × APC radius (0x50f634)
-- carried unit (`is_carried`) rides at the APC position, left out of ORCA, corridor queries, sight checks, physics overlaps, contacts and stamps
+    - no path search, no braking: `isLastWaypoint` false; TODO: confirm game braking toward a target
+- boards within `boardingRadiusFactor` 2 × APC radius (0x50f634)
+- carried unit (`isCarried`) rides at the APC position, left out of ORCA, corridor queries, sight checks, physics overlaps, contacts and stamps
 - run lasts while a unit chases
 - trace squad flag `"boarding":1` → replay card text. Old scenarios unchanged after it (all 14 seed-0 runs in coord, original and boost; ridge 55; Order headonvalleys 66; closequarters 12 and 40: traces identical). Core + ini installed 2026-11-19.
 - In game (user, 2026-11-19, MISSION4: "in game it doesn't work"):
   - marine squads 4, 5 ordered to board at t 34.7 (log: "game movement: squad not moving", game state 10)
-  - APC squad 8 forming from t ~38 with several new orders (route 70 → 14 m), 9–31 m behind its slot at 1–9 m/s, `is_orca_avoiding` set in every slip line
+  - APC squad 8 forming from t ~38 with several new orders (route 70 → 14 m), 9–31 m behind its slot at 1–9 m/s, `isOrcaAvoiding` set in every slip line
   - marines boarded gradually t 37–46 (APC unit index 28 → 12).
   - TEMPORARY DEBUG `log_targets_debug` (bridge.c):
     - once per second, ≤ 8 units with a mover target:
       - target pointer, found unit, teams, game state, target forming / ORCA flags, `sim_is_boarding`, nearest unit to the target and its target.
-- `--infantryshape`: `can_narrow` (formation.c) false for squads whose unit type has terrain class 2 (`INFANTRY_TERRAIN_CLASS`, foot units)
+- `--infantryshape`: `can_narrow` (formation.c) false for squads whose unit type has terrain class 2 (`infantryTerrainClass`, foot units)
   - User: for infantry, do not use formation avoidance; switch to line formation to pass.
     - Asked; user chose "never narrow the formation".
     - On by default, gcmod.ini `infantryshape = on`.
@@ -627,7 +1434,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - line layout, seed 0 coord, on vs off: closequarters light arrive 16.4 vs 28.0 s (stuck 0 vs 6.5 s), marineorders bumps between squads 137 vs 252.
   - Core + ini installed 2026-11-19.
 - Infantry squad members:
-  - Crayven `orca_margin_meters` 1.0 → marine combined ORCA radius 3.0 m, but marine slots 2.16–2.4 m apart → neighbors always count as in contact.
+  - Crayven `orcaMarginM` 1.0 → marine combined ORCA radius 3.0 m, but marine slots 2.16–2.4 m apart → neighbors always count as in contact.
   - User: interactions between units within the infantry squad cause the issue.
   - `make_orca_line` tau = one tick → separation demand (r − d)/tick, ~7× larger at the game frame of 5.6 ms than at 40 ms; capped at top speed
 - `--memberbodies` (mine; no margin between members of one squad; removed): 20 seeds coord, marines, 40 ms / 5.6 ms: ORCA time −40 % / −37 %, but bumps in squad 0.45 → 7.4 / 7.2. Rejected features.
@@ -646,7 +1453,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Frame times now 4 decimals: with 2 decimals, replay speed steps alternated 0.23 / 0.24 s → speed lines ±2 % every 4 frames
       - metrics.c `metrics_write_trace_frame`; user: "now it wobbles every 0.5 sec", "in every scenario in the simulator"
     - after: equal to index × `frame_dt` (headon seed 0).
-    - Per-frame game counters (`AVOID_TICKS`, look-ahead phases, search budget per tick) now count game frames.
+    - Per-frame game counters (`avoidTicks`, look-ahead phases, search budget per tick) now count game frames.
   - `--parkedpush`: formation modes push units of squads that are not busy (game *Physics* in every unit's own frame).
   - `--squadfriends`: base game avoidance friends = same squad (game compares entity +0x3e at 0x51039a, 0x5105f2, 0x51084b; +0x3e per squad, mod log).
   - `--gamelayout`: squad.c `lay_out_parking_positions` stamps no parked units.
@@ -712,7 +1519,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - often a marine jumps the frame before (−3.12 to −40.63 m).
     - All jumps = multiples of 3.125 m (0.5 cell) along ±x/±y = game *Physics* slope rescue.
       - physics.c `rescue_from_slope`: off cells that block the unit
-    - Then the push out to 0.30 m (`PUSH_GAP_METERS`) or a failed push (stuck).
+    - Then the push out to 0.30 m (`pushGapM`) or a failed push (stuck).
   - Entries at t 342.42, 386.60, 389.29, 391.61 = log lines "re-route: squad 5 found no path".
   - Cause (code): bridge.c `sim_start_route_search` called `coordination_stamp_parked`, then `mover_search_path` (mover_steps.c) called it again
     - `coordination_stamp_parked` resets `stamped_count` and skips cells that already are cliffs.
@@ -734,12 +1541,12 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - marineorders arrive 12.6 → 14.4, bmpx 1.0 → 2.6. → no effect on open movement
   - close infantry contact changes run to run with no common direction (noise of a chaotic case, not a systematic error).
 - Cause (test 2, t 65.8–75.7, user: "no luck"):
-  - every marine found its APC from `MOVER_TARGET` (squads 4, 5 → unit of squad 8), but `sim_is_boarding` 0: entity +0x3e (`ENTITY_TEAM`) is no side
+  - every marine found its APC from `moverTarget` (squads 4, 5 → unit of squad 8), but `sim_is_boarding` 0: entity +0x3e (`entityTeam`) is no side
   - it was 6 (squad 4), 7 (squad 5), 10 (squad 8), all player squads.
     - Same bug made `--friendcoord` turn off all coordination between the player's own squads since its install.
     - Fix (bug fix, no switch): bridge sets `Unit.team` = side from the squad vtable
-      - `is_computer_squad`: `AI_SQUAD_VTABLE` → `COMPUTER_SIDE` 1, else `PLAYER_SIDE` 0; other humans in multiplayer count as player; TODO: confirm a side field
-  - `ENTITY_TEAM` removed.
+      - `is_computer_squad`: `AI_SQUAD_VTABLE` → `computerSide` 1, else `playerSide` 0; other humans in multiplayer count as player; TODO: confirm a side field
+  - `entityTeam` removed.
     - Core installed 2026-11-19.
     - After the fix: marine squads 4, 5 forming next to each other, members 10–43 m from their slots, squad 4 anchor stalled (6/57 m, v 0) for 3 s
       - Core load 3, t 77–87: user saw the infantry bug back; units not touching infantry were pushed away.
@@ -757,9 +1564,9 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Left stays left, no crossing.
     - Switch name chosen by user; mod only; default off in switches.c, on in gcmod.ini.
   - Hook on `Ingameinterface::CalculateSquadFormationPoints` 0x4b1020 (stolen push -1, push imm32, 7 bytes)
-    - → `groups_note_group_positions` (group_order.c, new `CoreApi` entry, last field) rewrites the position list in place:
+    - → `groups_note_group_positions` (group_order.c, new `CoreApi_` entry, last field) rewrites the position list in place:
       - Positions and squads sorted front to back along the order facing.
-      - Rows = runs of positions within `ROW_TOLERANCE_METERS` 0.5 m along the facing.
+      - Rows = runs of positions within `rowToleranceM` 0.5 m along the facing.
       - Each row takes the frontmost squads, from the left.
         - then both sides sorted left to right and paired
   - preview and sent order both read the rewritten list.
@@ -814,7 +1621,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Fix (part of `--clickdeselect`, no own switch):
       - core hook on 0x4af660 (stolen push -1, push imm32, 7 bytes) → `hook_pick_nearest`:
         - during a ground click only (`is_ground_click_running`, set by `hook_view_mouse`)
-          - drops the found entity when the cursor point lies farther than its type radius (entity `+4` → `+0x88`) + `PICK_MARGIN_METERS` 1 m
+          - drops the found entity when the cursor point lies farther than its type radius (entity `+4` → `+0x88`) + `PICK_MARGIN_M` 1 m
           - via 0x4af810(interface, 600).
     - Clicks right on a unit model keep the game's exact pick (fallback not run).
     - Built
@@ -869,7 +1676,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - Log setting: `log = on|off` in gcmod.ini
   - User 2026-11-19: add an ini switch to turn off logging, on by default.
   - first setting, so that "off" covers the lines of the later settings
-  - `ModConfig.is_log_on` (config.c), checked in core.c `mod_write_log`
+  - `ModConfig_.isLogOn` (config.c), checked in core.c `mod_write_log`
   - core only, so the loader still writes its own lines (start, hooks, core loads, reload errors) and keeps creating gcsd.log.
   - Not a simulator switch.
 - Log limit: mod.c `mod_write_log` keeps the newest 900 lines in a ring (`kept_lines`, 1024 B per line, longer lines cut)
@@ -882,13 +1689,13 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - 2026-11-27; user: double press of a group key focuses on the squad, or on one squad of a group.
   - Must work for user-created groups (ctrl+number).
   - User choices: each further double press of the same key cycles to the next squad; mod only.
-  - mod/interface/camera/group_focus.c
+  - mod/interface/camera/group_focus.cpp
 - Switches `--groupfocus` + `--groupcenter` removed 2026-11-29: both features always on
   - User: remove the switches `--groupfocus`, `--groupcenter`, `ai_voice_slider`; the features stay, always on, with no slider.
 - the game-tracking path of `--groupcenter` off (`track_entity`) removed.
 - Groups: game facts in docs/game/interface.md "Groups" and docs/game/input.md
   - hook on the group select 0x4b8520 (stolen push ebx, push esi, mov esi,[esp+0xc], 6 bytes).
-  - Double press = same key within `DOUBLE_PRESS_MILLISECONDS` 300 ms
+  - Double press = same key within `DOUBLE_PRESS_MS` 300 ms
     - `GetTickCount`; user 2026-11-27: "reduce delay to avoid centering when not desired", chose 300 ms; was `GetDoubleClickTime`, 500 ms by default
   - a third quick press counts again
   - each double press of the same group goes to the next squad (index wraps; another group starts at 0).
@@ -907,7 +1714,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - user choice: freeze the shown angles, drop this frame's scroll input
   - altitude = unit height + distance × sin(tilt), camera height = altitude − ground at the target (user: "the camera height takes a while to stabilize")
   - current distance = camera point altitude − ground at the view center, over sin(tilt).
-  - `MIN_VIEW_TILT_RADIANS` 0.1 (mod choice, not a game value).
+  - `MIN_VIEW_TILT_RAD` 0.1 (mod choice, not a game value).
 - Follow after centering: hook on the camera update 0x4c09d0
   - 2026-11-27; user: "also make the camera follow the squad it was centered on"; user choices: stop on a manual camera move only, keep the offset when turning or zooming, no switch
   - thiscall camera; only caller 0x4afc00 with interface +0x1c4; stolen `mov eax, fs:[0]`, 6 bytes
@@ -937,8 +1744,8 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - each frame the camera point = first member + (sin, cos)(shown yaw `+0x65c`) × distance × cos(shown tilt `+0x658`, clamped as `get_view_tilt`)
     - altitude = member height + distance × sin(tilt)
     - camera point set at once (flag 0)
-  - zoom height change / sin(tilt) → target distance (≥ `MIN_FOCUS_DISTANCE_METERS` 5, mod choice), distance eased at 3.2/s
-    - `ZOOM_EASE_PER_SECOND`, as the camera point easing 0x6120d4; frame time double `[0x6a8094]+0x1a8`
+  - zoom height change / sin(tilt) → target distance (≥ `MIN_FOCUS_DISTANCE_M` 5, mod choice), distance eased at 3.2/s
+    - `ZOOM_EASE_PER_SEC`, as the camera point easing 0x6120d4; frame time double `[0x6a8094]+0x1a8`
   - zoom height kept outside the camera update as before
   - first member change → orbit the new one.
 - Distance limit:
@@ -947,11 +1754,11 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - User: the tracking camera allowed a longer distance than the base game.
     - User: the slider ignored the starting distance and zoomed out beyond the max.
     - User choice: "Game distance per level".
-  - Game tracking update 0x4c0fd0 (decompile): camera point = tracked point + `+0x644` up, eye `+0x6e4` farther along (sin, cos)(shown yaw)
+  - Game tracking update 0x4c0fd0 (decompile): camera point = tracked point + `+0x644` up, camera `+0x6e4` farther along (sin, cos)(shown yaw)
   - `+0x6e4` eases toward `+0x648` in the camera update 0x4c09d0.
     - `+0x648` = tracking distance, interface `+0x80c`, min 5.
     - Eye distance √(h² + d²): 5.6, 22.4, 70.7, 141.4, 216.3 m.
-    - Fix (group_focus.c): a zoom change sets the target distance to √(`+0x644`² + `+0x648`²) of the new level (`get_tracking_view_distance`)
+    - Fix (group_focus.cpp): a zoom change sets the target distance to √(`+0x644`² + `+0x648`²) of the new level (`get_tracking_view_distance`)
   - start distance capped at the largest level √(interface `+0x9cc`² + `+0x9e0`²) ≈ 216 m.
     - `get_max_view_distance`, replaces `MAX_FOCUS_DISTANCE_METERS` 200
 - Inverted wheel: hook on the key camera 0x4b0060
@@ -972,7 +1779,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Bug fix of the focus, no switch.
   - server squad by client squad id `+2` through `FindSquad` 0x4f2ea0 on `[0x82f504]+0x3c` → single player only (TODO: confirm on multiplayer clients).
 - Zoom range, `camera_zoom_range`:
-  - `apply_zoom_levels` (group_focus.c) at each key camera call, before the game code:
+  - `apply_zoom_levels` (group_focus.cpp) at each key camera call, before the game code:
     - writes the height table (interface `+0x9bc`) 15
       - 15
       - 50
@@ -996,10 +1803,10 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Name and direction "like the borders" chosen by user; mod only.
     - Default on in switches.c since 2026-11-27 (user request; off before); on in gcmod.ini.
   - Core hook on the border rotation 0x4b6a80 (stolen push -1, push imm32, 7 bytes)
-    - → `hook_border_rotation` (middle_rotate.c): middle button = GetDeviceState of `[0x69b690]` (DIMOUSESTATE2 button 2)
+    - → `hook_border_rotation` (middle_rotate.cpp): middle button = GetDeviceState of `[0x69b690]` (DIMOUSESTATE2 button 2)
   - Held → cursor movement since the press point (`+0x28`/`+0x2c`, already × game mouse sensitivity).
     - Drives yaw 0x4c23b0 / pitch 0x4c2330 of camera interface `+0x1c4`.
-    - Rate: pixels × border rate (0x6e6138 / 0x6e613c, game option, default 2 rad/s) × `ROTATION_SECONDS_PER_PIXEL` 0.0018 s.
+    - Rate: pixels × border rate (0x6e6138 / 0x6e613c, game option, default 2 rad/s) × `ROTATION_SEC_PER_PIXEL` 0.0018 s.
     - default 0.0036 rad/pixel, full turn ~1750 pixels; was 0.0025 s, user 2026-11-20 after trying it: "reduce the sensitivity a bit"
   - tutorial locks 0x67d0c6 / 0x67d0c5 kept
   - cursor put back at the press point (0x4c2aa0).
@@ -1007,7 +1814,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - User 2026-11-20: with the middle button option on, disable the camera turn at the screen borders.
         - Part of `--middlerotate`, no own switch; the hook never runs the original.
     - Sensitivity factor `middlerotate_sensitivity` in gcmod.ini.
-      - user: "put a config line for the sensitivity in the ini", "with the current value as default"; name and factor form chosen by user; `ModConfig.middle_rotate_sensitivity`, default 1 = 0.0018 s per pixel; > 0, else log line and default
+      - user: "put a config line for the sensitivity in the ini", "with the current value as default"; name and factor form chosen by user; `ModConfig_.middle_rotate_sensitivity`, default 1 = 0.0018 s per pixel; > 0, else log line and default
     - Direction: mouse left/right = left/right border, up/down = top/bottom border.
     - Known gap: a selection box opened while the middle button is held stops the hook calls, so the cursor moves
   - at the box close the next call turns the camera by that whole movement (TODO: confirm whether it matters). While a selection box is open the game skips 0x4b6a80, so the borders never turned the camera then either. Built
@@ -1107,10 +1914,10 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - → core writes `resolution = WxH` (new size) or `resolution = off` (game size) into gcmod.ini at each change.
     - else fatal "Unsupported resolution" at 0x401140, before the core loads
     - config.c `save_resolution_line`: every `resolution` line replaced, other lines kept, written to `gcmod.ini.new` then `MoveFileExA` replace; text mode → CRLF line ends
-    - Next start: game at 1024x768 for the intro movies, then the saved size once no movie plays (`MENU_SIZE_INDEX` set from the line).
+    - Next start: game at 1024x768 for the intro movies, then the saved size once no movie plays (`settingsMenuSizeIndex` set from the line).
     - Scratch test (config.c + host, copy of mod/gcmod.ini): save 1920x1080 → read back 1920x1080
     - save off → file equal to the original except line ends.
-  - Core unload (`resolution_stop`, from `stop_core`): index 4–6 → 2, so a next core without the hook never hands the game a new index; screen keeps its size; a next core with the hook restores the index from the saved line, no re-create.
+  - Core unload (`resolution_stop`, from `stopCore`): index 4–6 → 2, so a next core without the hook never hands the game a new index; screen keeps its size; a next core with the hook restores the index from the saved line, no re-create.
   - Picture at 16:9 (D3DX default projection, WSGF rating): docs/game/screen.md "Screen resolution"; projection of the game's 3D view not checked statically (TODO: confirm); interface layout: see "Interface scale" below.
   - Community changer (inferred, no patched copy kept): docs/game/screen.md "Screen resolution".
 #### Borderless full screen (`borderless`)
@@ -1189,7 +1996,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - user report 2026-12-04: "Key::Create():Acquire() failed, crash at startup"; gone on the second launch
     - the key poll (0x41fa50) acquires again on `DIERR_NOTACQUIRED`/`DIERR_INPUTLOST`.
     - Fix (bug fix, no switch; user chose "Let the game go on"): resolution.c patches `jne` → `jmp` at 0x41f91e.
-      - Bytes `75 17` → `eb 17`, `KEY_CREATE_ACQUIRE_JUMP_ADDRESS`; restored at core stop.
+      - Bytes `75 17` → `eb 17`, `keyCreateAcquireJumpAddress`; restored at core stop.
     - Core installed 2026-12-04 by live reload
     - the patch applied (no "unexpected code" line).
     - TODO: confirm with a start while another window is in front.
@@ -1222,7 +2029,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - at a device change (0x403f20) the pointer dangles there → `ui_scale_install_hook` reads no renderer
     - docs/game/screen.md "Renderer object (`[0x6a8090]`)"
   - `ui_scale_note_frame` starts the scale when the screen already has a modern size (hot reload).
-    - Called from core.c `note_frame_shown`, at the first shown frame after the load.
+    - Called from core.c `noteFrameStart`, at the first shown frame after the load.
   - the first context (already the saved size via the slot-2 hook) starts it through the slot-3 hook.
   - Scale limited to min(width/640, height/480) (1920x1080: 2.25), logged.
   - Log "ui scale: screen WxH, game screen WxH (scale S)".
@@ -1246,7 +2053,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - In game 1 (user, 2026-11-20, borderless on, 1920x1080, scale 1.5):
   - User: the game showed only in a corner of the screen, with no UI (main menu; whole picture shrunk into the corner).
   - TEMPORARY DEBUG `log_ui_scale_debug`: 1 draw through the hook, then 0
-    - ui_scale.c, called from core.c `note_frame_shown`; once per second, 10 s
+    - ui_scale.c, called from core.c `noteFrameStart`; once per second, 10 s
   - clears 179/s still hooked
   - device vtable = patched one but its `DrawPrimitive` ≠ hook
     - → d3dim replaced its own `DrawPrimitive` entry after the first draw (lazy binding most likely; TODO: confirm).
@@ -1275,7 +2082,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - mod HUD text unchanged (GDI, screen pixels).
 - Menu scale, `menu_scale = off|NUMBER`:
   - one scale per frame (whole frame stretched), so the Esc menu during a mission keeps `ui_scale` (the in-game interface is laid out for it).
-  - 2026-11-29; user: "add a separate hud scaling for menus (not in combat)"; answers: name `menu_scale`, supplied value 2.25 (largest at 1080p); `ModConfig.menu_scale_factor`, needs `ui_scale`; off = menus use `ui_scale`; config.c `apply_scale_factor` now parses both lines
+  - 2026-11-29; user: "add a separate hud scaling for menus (not in combat)"; answers: name `menu_scale`, supplied value 2.25 (largest at 1080p); `ModConfig_.menuScaleFactor`, needs `ui_scale`; off = menus use `ui_scale`; config.c `apply_scale_factor` now parses both lines
   - Switch points: `CL_Session::Init` 0x4a0dd0 (stolen `push -1; push 0x5f6f60`, 7 bytes) → mission layout before the in-game interface is built
     - interface lifetime: docs/game/drawing.md "In-game interface layout"
   - client session destructor 0x4a0640 → menu layout after it.
@@ -1304,7 +2111,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - French labels "Échelle interface" / "Échelle menus" when the voice label contains "voix"
     - English otherwise
   - Accept writes `ui_scale` / `menu_scale` (now ≥ 1 accepted). Scale hooks install whenever `modern_resolution` is on
-  - scale 1 = identity (`is_scaled` false, device hooks pass through)
+  - scale 1 = identity (`isScaled` false, device hooks pass through)
   - `is_screen_started` guards a stale screen size.
 - Live relayout:
   - mod/interface/ui/ingame_layout.c `ingame_layout_relayout_interface` repeats the one-time placements of `IngameInterface::Init` and co. (docs/game/drawing.md "In-game interface layout"): camera viewport
@@ -1413,7 +2220,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Core 4e84068c… installed.
 - Logo centering (user: "second drop" text not well centered):
   - The logo was centered on the page (x 320); the planet movie covers x 12 to 640 (center 326).
-  - `PLANET_CENTER_X` 326.
+  - `planetCenterX` 326.
   - The text is centered in its image (alpha above 128 from x 27 to 229 of 256). Core 4e84068c….
 - Slower menu movie (user: "can you make the menu video play slower? it spins too fast"; answers: half speed, no setting): title_screen.c hooks the movie update 0x49d340 (thiscall; 6 stolen bytes `push ebp; mov ebp, esp; and esp, -8`)
   - for the manager's background player only, settings `+0x1a0` (frame seconds) is halved during the call, then restored (`MENU_MOVIE_SPEED` 0.5).
@@ -1511,7 +2318,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - number sliders show their value (`music_loop_pause` 0–60 "10 s")
     - Reset on the tab resets only the tab
     - gcmod.ini dropped (no shipped settings file).
-  - `middlerotate_sensitivity` removed (setting, `ModConfig` field, middle_rotate.c factor): turn = `ROTATION_SECONDS_PER_PIXEL` × game rotation rate.
+  - `middlerotate_sensitivity` removed (setting, `ModConfig_` field, middle_rotate.c factor): turn = `ROTATION_SEC_PER_PIXEL` × game rotation rate.
   - Settings file (config.c): `gcsd_settings.ini`
     - without it, the defaults stay (the one-time copy of an old `gcmod.ini` was removed the same day, user: "it is deprecated")
     - `settings_save_config_line` creates a missing file with a header line. Defaults = old shipped gcmod.ini values: tab table in mod_options.c, applied without log lines before the file (`apply_default_setting`)
@@ -1591,7 +2398,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - Screenshots, `screenshot = on|off`: mod/interface/ui/screenshot.c.
   - 2026-11-24
     - Task from the main session: F12 in game saves a screenshot of the current frame.
-    - `ModConfig.is_screenshot_on`, on in code and in mod/gcmod.ini
+    - `ModConfig_.is_screenshot_on`, on in code and in mod/gcmod.ini
     - mod only, not a simulator switch
     - BMP version installed 2026-11-24, worked in game
       - MISSION9: 3 files 1920x1080, full frame with the game interface, no mod HUD
@@ -1600,7 +2407,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - back to BMP 2026-11-26 (user: "switch back to bmp"), message kept
     - built, BMP scratch test passed
     - not installed (see below)
-  - No game hook: `screenshot_note_frame` runs from core.c `note_frame_shown`, before the HUD text → picture without the mod HUD
+  - No game hook: `screenshot_note_frame` runs from core.c `noteFrameStart`, before the HUD text → picture without the mod HUD
     - loader hook on `UpdateFrame` 0x4085c4, before the original Flip/Blt
     - key F12 fixed.
       - `GetAsyncKeyState` edge; only while the foreground window belongs to gc.exe, so F12 in a browser takes none
@@ -1619,6 +2426,42 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - installed core (2026-11-25 23:10, sha256 3c82893ee68d0d64…) predates pathfinding edits of another session, which a new core would carry.
       - sim.h, switches.c, neural/distance_field.c, stamping.c, game.c, 2026-11-26 13:54–14:01
   - Caveats (TODO: confirm): synchronous write in the frame (~6 MB at 1920x1080) → short hitch; lost surface (after a switch to another program) → GetDC fails, log line; `toggle_key = F12` would also take screenshots.
+#### Interface folder reviews (`mod/interface`)
+- Architect review of mod/interface (user, 2026-12-17): changed cuts applied in camera, menu, ui; refactors, no behavior change.
+  - camera: `startFollow` sets the whole `CameraFollow` and moves the camera; `findFocusEntityId` also finds the APC carrier.
+    - a map edge shift of the target now stops the follow one frame earlier; TODO: confirm that the target setter clamps.
+  - ui: `switchLayout` finds the game size and applies it; `copyFrame` fills the bitmap header; `takeRing` builds only outlines.
+  - ui: ground click keeps the saved option in a local of `hookViewMouse`; `readMenuDialogs` returns a `std::array`.
+  - menu: `addSliders` adds each slider, `hookSliderDraw` reads its value; `buildOptionWidget` finds the option index.
+  - menu: `hookApplyVideoMenu` stores the applied width and checks the pending size once; `findOfferedSizes` returns a `std::array`.
+  - merged options_page.cpp into mod_options.cpp (user, 2026-12-18): one `options::installHooks`; `page::` names moved to `options::`.
+    - `fillCells`, `saveChangedValues`, `formatOptionNumber` are private and take the cells and values from the hooks.
+- Reviewer pass of mod/interface (user, 2026-12-17): whole files; names converted to the C++ style.
+  - renamed public names: `page::ModSlider_::menu_value_slot`, `core::CodePatch_::game_bytes`, `modBytes`.
+    - also `shot::key`, `page::labelBytes`; header parameters match the definitions.
+  - rejected: `layout::placeInterface` for `placeWidgets`, which names the action of laying out again.
+  - rejected: verb-free names for the `ModSlider_` callbacks; the rule example `compareItems` keeps a verb.
+  - screenshot: a path past `MAX_PATH` logs and stops; `writeBytes` logs short writes; the HUD cuts long paths.
+  - ui_scale: `hookShowMovieFrame` keeps the earlier `Blt` original when the slot still holds the hook.
+    - before, a failed write back would have made `hookMovieBlt` call itself.
+  - `gc::GameString_::text` (was `p_Text`); `gc::ChangeDialogFunction` is `__cdecl`.
+  - new game wrappers: `gc::constructCheckbox`, `gc::bindFloatSlider`, `gc::bindWholeSlider`, `gc::getChangeDialogHandler`.
+  - `gc::settingsGameClockSec`, `settingsTimeStepSec` are `Field_<double>`; `gc::keyCreateAcquireJumpCode` holds the game bytes.
+  - `startFollow` returns false without a client entity, and the double press then logs nothing.
+  - kept: `std::fmin`/`std::fmax` in `writeCell`, which turn a NaN setting text into the minimum.
+  - rejected: null checks of small game heap allocations; they cannot fail in practice, and other files skip them too.
+  - bugs found, fixed on 2026-12-18 (user): see "Interface review bugs" below.
+- Interface review bugs (fixed 2026-12-18, bug fixes without a switch):
+  - middle_rotate: a release during a selection box left `R.is_button_held` set, and the next hold jumped.
+    - the border rotation runs only while no selection box is open (docs/game/interface.md).
+    - fix: `middle_rotate::noteFrame` (core frame step) ends the hold after a frame without a hook call.
+    - TODO: confirm one game update per shown frame; a frame without one loses one frame of turn.
+  - resolution: any windowed screen counted as the borderless window, so that the game's own windowed mode went full screen.
+    - fix: `ScreenSizes::is_borderless_window`, set when the mod makes the window; window procedure uses it too.
+    - the desktop cursor placement at a focus loss now skips the game's own windowed mode.
+  - resolution: size row detection by value 2 is safe: only the video page builder calls 0x463200 (docs/game/screen.md).
+    - the Mod page choice values start at 100; the comment of `hookAddSizeEntry` says so; no code change.
+  - resolution: `placeDesktopCursor` returns while the renderer has no size, so that it never divides by 0.
 ### Graphics
 #### Terrain detail
 - Longer terrain detail:
@@ -1646,13 +2489,13 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - → Bands removed (cells changed size and tuft sets at 40/80/160/320 m).
 - Current (mod/graphics/grass/grass.c, grass_ground.c, grass_draw.c): hook 0x42a2e0 → tufts drawn before the models and the 3D lines.
   - models of the scene, after the terrain; stolen `push -1; push imm32`, 7 bytes
-  - Per frame: eye from the view matrix `+0x4f4` (clip x = y = w = 0), frustum planes from its columns
+  - Per frame: camera position from the view matrix `+0x4f4` (clip x = y = w = 0), frustum planes from its columns
   - one grid of 2 m cells with 4 candidate tufts each (up to 1 tuft/m²)
     - in 32 m blocks box-culled (4x4 height samples + relief margin) and sorted nearest first
   - candidate k has rank in [k/4, (k+1)/4) (stratified, far cells stop early)
   - drawn when rank < distance share × ground density × slope share
   - distance share 1 to 80 m, then 80/d, with height × sqrt(d/80) (screen cover kept, count ∝ range)
-  - tuft grows from 0 over a rank margin 0.15 (no pop), shrinks to 0 over the last 160 m before 880 m and within 5 m of the eye (from 1.5 m)
+  - tuft grows from 0 over a rank margin 0.15 (no pop), shrinks to 0 over the last 160 m before 880 m and within 5 m of the camera (from 1.5 m)
     - user: "double the distance a which grass disapears", was 440 m
   - slope 0.6 → 0.9 fade
   - own ground height with the game's two-triangle split (0x4e5e60) instead of calling it per tuft
@@ -1734,8 +2577,8 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - user: "it doesn't match weel the ground color"; screenshot 23:05, W_MISSION8
 - User: "remove brightness slider, add a slider for grass size" → `grass_brightness` removed; `grass_size` 50–200 % (default 100) scales the tuft heights (and the culling height).
 - User: base the density fade on distance, not altitude; from high above the density was much lower.
-  - → Distance share, distance growth, and range fade use the flat (map) distance from the eye.
-  - Only the near fade keeps the eye distance.
+  - → Distance share, distance growth, and range fade use the flat (map) distance from the camera.
+  - Only the near fade keeps the camera distance.
 - User: "add a slider for grass brightness" → `grass_brightness` 50–200 % (default 100), scales the tint; GRASS heading after Size; at Accept.
 
 ##### Grass on roads, buildings, and under shadows
@@ -1766,7 +2609,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - so the grass uses the shadows of the last frame
   - User: unit and dropship shadows darken the grass under them; choice "Real shadow shapes".
   - polygons picked per 32 m block by box, point-in-polygon per tuft
-  - light × `UNIT_SHADOW_SHADE` 0.5 (game: alpha 0.5 blend; texture color TODO: confirm).
+  - light × `unitShadowShade` 0.5 (game: alpha 0.5 blend; texture color TODO: confirm).
   - Facts: docs/game/drawing.md "Unit shadows".
   - Log check: 127–721 polygons per frame on W_MISSION8, small (about 0.7 m) polygons at plausible map positions.
   - User: "works greatr"
@@ -1790,7 +2633,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - The flash added orange light to the added light table, and the density rule read the lit ground as sand.
   - Density now uses the light without the added light (`grass_find_steady_ground_light`).
   - The tuft color keeps the full light.
-- Flash brightness (user: grass lit up too much with explosions): the tuft light takes the added light × `FLASH_LIGHT_SHARE`.
+- Flash brightness (user: grass lit up too much with explosions): the tuft light takes the added light × `flashLightShare`.
   - 0.5 first, then 0.25 (user asked for less again).
 - Bare patches, `grass_sparsity`: tuft threshold × smooth step (bare level ± 0.04) of 0.7 × value noise at 15 m + 0.3 × value noise at 6 m
   - 2026-12-03; user: add a slider for grass sparsity, so that some areas have no grass.
@@ -1821,12 +2664,12 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - User 2026-12-02: size patches: tuft height × on an 18 m lattice
     - User: slightly more color variation, and variation in tuft size.
     - 1 + v × (2 × value noise − 1)
-    - `SIZE_PATCH_METERS`, `SIZE_PATCH_VARIETY` = v; `find_max_tuft_height` × (1 + v) for the block culling
+    - `sizePatchM`, `sizePatchVariety` = v; `find_max_tuft_height` × (1 + v) for the block culling
   - first guesses, no switch (user-requested look, like the color variety).
   - User 2026-12-03 ("reduce a little bit color variation and size variability"): k = (0.14, 0.035, −0.115), shade 0.12, v = 0.18.
     - 2026-12-02 values: k = (0.16, 0.04, −0.13), shade 0.14, v = 0.25
 - Stand out (user 2026-12-03: grass should stand out a bit more from the ground; chose "Stronger shading"):
-  - `ROOT_SHADE` 0.85 → 0.8, `TIP_SHADE` 1.0 → 1.1 (grass_tuft.c).
+  - `rootShade` 0.85 → 0.8, `topShade` 1.0 → 1.1 (grass_tuft.c).
   - 0.75 and 1.2 tried, reverted at the user's request.
   - First guesses; no switch (user-requested look).
 - Soft edges, `grass_soft_edges`: grass_draw.c draws the tufts twice.
@@ -1904,7 +2747,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - so the density is the same except for the bilinear mix of different cloud levels.
   - Block test: a first box with the full height range (0 to 255 m) skips the 16 height samples of blocks beside or behind the view.
   - Jobs: blocks claimed nearest first through an interlocked counter.
-    - Each job has its own vertex slice (`MAX_GRASS_VERTICES` / job count) and block shadow list.
+    - Each job has its own vertex slice (`maxGrassVertices` / job count) and block shadow list.
     - Slices are moved together before the draw.
     - Job count = logical processors (user: not always 16), at most 64; 16 on this machine.
   - Dark units:
@@ -1922,14 +2765,14 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Split of the jobs: wall time 1.02 ms, longest job 1.01, mean busy 0.88 ms per job × 16.
       - ≈ 14 ms CPU in all, more than about 9 ms on one thread: 16 logical processors share 8 cores, TODO: confirm
     - Block rank test:
-      - no root of a block lies nearer the eye than the block's nearest point, so a first candidate ranked at or past that share stops the cell
+      - no root of a block lies nearer the camera than the block's nearest point, so a first candidate ranked at or past that share stops the cell
       - same tufts.
     - Physical cores (user: "also, try using only physical core"): 10 cores / 16 logical processors here; same view, 10 jobs build 1.34 ms vs 16 jobs 1.23 ms → kept one job per logical processor; the core-count function was removed again.
     - Block cache (user: "Yes, build it"; mod/graphics/grass/grass_cache.c): per 32 m block slot, the ground data of the first 4 candidates per cell, filled on first use
       - 1024 slots, LRU by last frame, map grid 200×200 of slot numbers
       - `ground_share` = density × slope share, 0 on blocked or bare ground; height; sample
       - uncached past 4 (above 100 % `grass_density`) and for blocks without a slot
-      - all slots dropped when `grass_read_ground_version` changes (tile sampling or grid copy).
+      - all slots dropped when `grass::ground_version` changes (tile sampling or grid copy).
       - About 12 MB.
       - The rank, root and random state are still hashed per frame (cheap).
       - Same tufts: the early test uses `ground_share` ≤ density, and the threshold is unchanged.
@@ -1938,7 +2781,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 ##### Grass wind
 - Wind: `grass_wind` 0–200 % (default 100) under GRASS, at Accept.
   - user: "Can you make the grass sway with the wind?"; answers: "Strength slider", "With the clouds"
-  - Tuft tops move toward −map x
+  - Tuft tops move in the negative direction of the x axis
     - the cloud drift: the cloud offset grows by round(speed · dt · 12.5)/256 cells per terrain draw and a cell shows the cloud entry at x + offset
   - lean = strength × (0.05 steady + 0.15 × gust + 0.03 × flutter) tuft heights
   - gust = 0.5 + 0.5 sin along the wind, c = cloud speed (terrain `+0x2c`) × 12.5 · 12.5/256 m/s, held to 2–15 m/s
@@ -1949,7 +2792,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - All values first guesses.
   - TODO: confirm the cloud speed values (W_MISSION8 .ENV says 45; 45 would give 27 m/s).
   - Gust patches:
-    - the sine bands became a value noise over (map x / 40 m, map y / 40 m, time / 6 s), carried along the wind at half the cloud drift held to 2–8 m/s
+    - the sine bands became a value noise over (x / 40 m, y / 40 m, time / 6 s), carried along the wind at half the cloud drift held to 2–8 m/s
     - User: add wind gusts, so grass sways together instead of independently; then "go ahead with gust patches".
     - gust = smooth step of the noise level from 0.55 to 0.72
       - sampled noise: 40 % of the ground in a gust, 16 % in a full gust, 60 % calm
@@ -2024,7 +2867,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - field scale 1.5 (was 1.2)
   - strength rises over 4 s (quarter sine; user: "the gust should rise over 4sec") and falls over 4 s, life 8 s.
     - Quarter cosine; user: gusts vanish over 4 s, as they appear over 4 s.
-- Gust size (2026-12-03; user: "increase size of wind gusts"; answer "1.5x larger"; no switch): `GUST_CELL_METERS` 140 → 210 m; gust radii 38–101 m (were 25–67 m); same share of ground in gusts, same blob count per cell; trees take the same gusts.
+- Gust size (2026-12-03; user: "increase size of wind gusts"; answer "1.5x larger"; no switch): `gustCellSideM` 140 → 210 m; gust radii 38–101 m (were 25–67 m); same share of ground in gusts, same blob count per cell; trees take the same gusts.
 ##### Grass trample
 - Trampled grass, `grass_trample` (2026-12-02; user: grass reacts to units passing on it, flattened, permanently for now):
   - Answers: "All ground units fully", "Whole body width", "Lying along the travel", name `grass_trample`.
@@ -2036,7 +2879,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Straight-to-flat and flat-to-straight changes are smooth.
     - Width question unanswered → 0.45 picked.
   - Recording: each frame, every alive, active, uncarried squad member with a vehicle or hover mover (types 3, 4; foot units leave none) that moved ≥ 0.25 m since its last stamp stamps a capsule from there to its position, half width 0.5 × entity radius `+0x24`
-    - mod/graphics/grass/grass_trample.c, `grass_note_trample_frame` from core.c `note_frame_shown`
+    - mod/graphics/grass/grass_trample.c, `grass_note_trample_frame` from core.c `noteFrameStart`
       - while a mission runs, also with the grass or the setting off
     - 0.45 before; user 2026-12-02: "increae slightly how wide the units flatten grass"; medium tank 3.5 m → 3.5 m strip
     - a jump > 20 m stamps nothing (reused entity).
@@ -2065,7 +2908,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - the drawn model trails the server position by about speed / 4 (docs/game/sessions.md, `CL_Entity::Interpolate`).
     - Heading and fog test still from the server entity.
     - Body length 2 × entity radius unchanged (model length not measured).
-  - Front reach: the body strip front ends at 1.25 × entity radius ahead of the shown center (`FRONT_REACH_SHARE` 0.25; medium tank about 0.9 m more), the back stays at 1 radius
+  - Front reach: the body strip front ends at 1.25 × entity radius ahead of the shown center (`frontReachShare` 0.25; medium tank about 0.9 m more), the back stays at 1 radius
     - 2026-12-05; user: units flatten tufts a bit further ahead; answers "+25% of radius", "Always".
       - Look tuning, no switch, like the width change.
     - parked vehicles too.
@@ -2094,15 +2937,25 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - Code split (review: grass.c about 1090 lines): Direct3D states, texture bind and batch draw in mod/graphics/grass/grass_draw.c
   - `grass_draw_vertices`, fog color passed as a pointer, NULL keeps the device's
   - grass.c 880 lines.
-- Review (2026-12-02): gust names unified on "circle" (`GustCircle`, `add_gust_circle`, `GUST_CIRCLES`, `CIRCLE_*`), `wrap_gust_period`
+- Review (2026-12-02): gust names unified on "circle" (`GustCircle`, `add_gust_circle`, `gustCircles`, `CIRCLE_*`), `wrap_gust_period`
   - `gc_is_on_ground`, `gc_read_mover_type`, `gc_is_vehicle_mover_type`, `gc_get_game_clock` in game_entity.h (crush.c, grass_trample.c, dropship files).
   - Open: grass.c about 1580 lines (split into wind, view and block files proposed to the user)
   - color variety has no switch (user-requested look).
 - Core installed 2026-12-02 (sha256 2b8af91b; flat sheen 0.22); dae84d71 (mip bias slider, 120 s tracks) loaded as core load 8.
-- Split (user: "grass.c should be split"; same behavior): grass_tuft.c (tuft shape, color, projection), grass_wind.c (wind, gusts), grass_view.h, grass_random.h; the shared view (matrix, eye, planes, projection values, fog, color table) in mod/graphics/scene_view.c.
+- Split (user: "grass.c should be split"; same behavior): grass_tuft.c (tuft shape, color, projection), grass_wind.c (wind, gusts), grass_view.h, grass_random.h; the shared view (matrix, camera position, planes, projection values, fog, color table) in mod/graphics/scene_view.c.
 - Core installed 2026-12-02 (sha256 d45b5736, then 3d698469 with crush margin 0.7 m); look, frame rate and the Video page row TODO: confirm (user).
+- Review fixes (2026-12-13; 10 reviewers on mod/graphics/grass):
+  - shared code: transform setup in scene_view.c, used by grass and terrain; `gc_find_cloud_level`, `gc_bind_texture`, cell and tile constants in gc_drawing.h
+  - `gc_find_client_entity` in gc_sessions.h replaces 6 copies; `contains_ignoring_case` in mod/base/text.h replaces 5 copies
+  - viewport set through `screen_scale_set_prescaled_viewport`; the viewport hook would scale the read-back viewport twice under interface scaling
+  - worker ring: `workers_submit_job` waits when 128 jobs are queued; grass build ahead (64) plus route set-ups (128) could overwrite a queued job
+  - standing tuft with lean past `groundLean` 0.5: top rises to the sunk ground when higher; at lean 1.2 the top cut into slopes above 0.23
+  - open: issue 2 tile cap, 2047 tiles per terrain draw; user: keep it open
 #### Fog of war (`fog_of_war`)
-- Fog of war, `fog_of_war`: mod/graphics/fog/fog_of_war.c, fog_minimap.c.
+- Fog of war, `fog_of_war`: mod/graphics/fog/fog_of_war.cpp, fog_models.cpp, fog_minimap.cpp.
+  - split 2026-12-19 (user): fog_of_war.cpp keeps the cells, hooks, and queries; fog_models.cpp the model light stages.
+  - fog_of_war.cpp calls fog_models.cpp only, through fog_models.h; it also holds `fog::CellsVisionLevels_` and `fog::interpolateLevelFraction`.
+  - "unseen" became "hidden" in fog names and comments (user, 2026-12-19): `hiddenLightLevel`, `findHiddenLightLevels`.
 - 2026-12-02, in progress; user: unexplored terrain shows black.
 - Answers: explored ground "Stays fully visible"; reveal radius "Game view range".
   - Hidden: terrain elevation, grass, "Buildings and objects", "Minimap"; clouds stay.
@@ -2165,11 +3018,15 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - user: "remove transparency on the minimap"; part of `fog_of_war`
       - stage 0 alpha MODULATE in slot 35, docs/game/drawing.md "2D items"
   - While the slot 40 call draws the noted minimap item, stage 0 alpha = SELECTARG2 diffuse.
-    - Set by `fog_begin_minimap_image_draw`, from the hd_fonts.c hook; restored before the cover.
+    - Set by `fog::drawImageWithCover`, from the hd_fonts.cpp hook; restored before the cover.
     - Texture alpha as a shape mask at the map edges: TODO: confirm..
       - DrawPrimitive, XYZRHW + diffuse, through the `ui_scale` vertex hook; alpha blend on, Gouraud; alpha test, fog, Z and culling off; stage 0 diffuse; states restored
     - Dots and markers draw later, on top.
-- Menu scenes: `is_fog_ready` only in mission frames with a heightmap and a player team; otherwise nothing hidden.
+- Menu scenes: `IsFogReady` only in mission frames with a heightmap and a player team; otherwise nothing hidden.
+- `IsFogReady` implies a set `FogConfig`: only `fog::noteFrame` sets it, after reading the config; no null config tests.
+- Architect review 2026-12-17: `fog::drawModelsByLight` finds each model's `LightStep`, with one game clock read per draw.
+  - hd_fonts.cpp draws the items other than large font glyphs through `fog::drawImageWithCover`.
+  - it replaced `beginMinimapImageDraw` and `coverMinimapAfterImage`; the call after a font glyph draw never matched.
 - Hook limit: the loader took at most 64 core hooks; the 3 fog hooks were refused (log "core hook at 0x43b7a0 refused"); user chose "Raise loader limit": `MAX_CORE_HOOKS` 128 in mod/loader/reload.c (67 hooks now); installed with the game closed; user: "fog of war works now".
 - Landing area:
   - each frame
@@ -2189,7 +3046,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - the zones that `Script_AddDropzone` 0x4f1890 sends to that client
   - Log `fog of war: N drop zones of team T revealed` when N changes (core bd9c0f05).
   - All player units dead → zones seen again.
-  - Radius 300 m for both (`LANDING_REVEAL_METERS`).
+  - Radius 300 m for both (`landing_reveal_m`).
     - 150 at first; 2026-12-02 user asked for 250 m, then 300 m.
 
 ##### Fog of war: tracks, allied sight, props, dropships
@@ -2226,7 +3083,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
         - else the unseen step (0.4 of full, now 24 of 60 steps) below half seen (`is_unseen_ground`)
         - else full
     - Bug fix 2026-12-02, no switch; user: rocks and props flickered as they were uncovered bit by bit; light them at once when discovered.
-    - `fog_of_war_fade` off keeps this switch.
+    - The model fade below takes these thresholds as its target light; the instant switch was removed 2026-12-19.
     - Buildings stay hidden on unexplored ground as before.
 - Dropship visuals:
   - The dropship visual update hook (dropship_visual.c, 0x4da510) notes the ship and shadow models (`+0x10`, `+0x14`) of each kept visual.
@@ -2272,21 +3129,22 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - User: with gray-only fog of war, props must be gray too; they showed black.
   - a light-step log (removed) showed no static or scene model at the black step with gray only and fade on
   - user then: "black prop is fixed".
-- Model fade, `fog_of_war_fade`:
+- Model fade, always on:
   - per map cell
     - a model target light (0 below half explored, 0.4 below half seen, else full) and a 0.5 s linear fade from the light at the last target change
   - 2026-12-03; user: revealed props, trees, etc. fade from black to color smoothly in 1 s.
-    - Chose "Props and buildings", "Fade both"; setting default on.
-    - Check box "Fog fade-in" / "Fondu du brouillard" after Gray fog of war under MAP, Accept.
+    - Chose "Props and buildings", "Fade both".
+  - Setting `fog_of_war_fade` removed 2026-12-19; user: fading is always on.
+    - Removed with it: the instant switch path (`findCellSwitchedLightStep`) and `IsModelFadeResetPending`.
+    - The map load reset (`isNewMap`) covers the first frame; an old `fog_of_war_fade` line in gcsd_settings.ini is logged and skipped.
   - 1 s before; user 2026-12-03: "fade in and out of fog color in 0.5 sec, not 1 sec"
   - `update_model_fades` in `fog_note_frame`, game clock → pauses with the game
   - a model takes the fade of its nearest cell (`find_faded_light_step`), buildings and animated props hidden while that cell is unexplored
     - then fade from black
   - units unchanged
-  - no fade in the first frame of a map and after the setting was off.
+  - no fade in the first frame of a map.
     - Per cell, not per model: the draws see only the models in view.
-    - `LIGHT_STEP_COUNT` 16 → 61 (0.4 still a whole step: 24 of 60).
-    - Off → the instant switch above.
+    - `light_step_count` 16 → 61 (0.4 still a whole step: 24 of 60).
     - Cost: one pass over the 262k cells per frame and up to 61 draws per model list during fades (not measured).
 - Open: multiplayer clients may have no server squads → nothing revealed (TODO: confirm); cost of the minimap grid not measured.
 #### Replacement textures and folder layout
@@ -2325,7 +3183,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - rounding chain at 0x44e092 (32 bytes) → loops doubling 8 up to width `eax` / height `edi` (results `ebx` + `[esp+0x14]`, `ecx`, then `jmp 0x44e119`)
     - 2026-11-28; user choices: "Raise the limit", "no setting" (always on), max 2048; cause: 512×512 and 1024×512 sky textures showed pure white, since the texture load 0x44e010 accepts at most 256 per side
     - limits `cmp eax, 0x100` (0x44e13c) and `cmp edi, 0x100` (0x44e143) → 0x800. Checks the game bytes first (else log "unexpected code", no patch)
-    - writes them back in `stop_core`. Rounding identical to the game for 1–256 (scratch check)
+    - writes them back in `stopCore`. Rounding identical to the game for 1–256 (scratch check)
     - patch bytes disassembled with capstone. Mipmaps stay at most 6 levels (game rule). Aspect limit float `0x6117bc` = 8. Core b0de78ed… installed 2026-11-28 with the game closed (previous core in `build/mod/previous/installed_2026-11-28_before_large_textures/`)
     - in game (user): "it worked" (2048-limit log line, 1024 textures shown). Installed loader (489fcedd…) differs from the build (4442fce4…): older hook limit (healing session note), not changed here.
   - Texture switch: `mod/graphics/textures/texture_switch.c`.
@@ -2334,7 +3192,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - The `CreateFileA` import slot 0x60d124 points to `hook_create_file` (slot checked by a scratch import-table read).
       - In original mode it fails reads of `textures/...` (`GENERIC_READ`, `OPEN_EXISTING`) with `ERROR_FILE_NOT_FOUND`.
       - → the file open 0x411830 reads the archive copy
-    - restored in `stop_core`. On F11 (in a mission, from the frame hook): mode flips
+    - restored in `stopCore`. On F11 (in a mission, from the frame hook): mode flips
     - names of `textures\*.tga` (cwd = data) collected
     - Each game texture in the list at `[0x6a8094]+0x868` with a matching base name is refreshed.
       - Its device texture (+0x3c) is reloaded by 0x44eb90.
@@ -2384,7 +3242,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - Fix (user: "Both fixes"; bug fix, no switch): `mod/core/game_textures.c`, prefix `game_textures_`:
   - hook on the destructor (7 stolen bytes):
     - removes the texture from the array in order (memmove), then runs the game destructor, which then finds nothing to remove.
-  - hook on the delete-all function 0x429940 (5 stolen bytes): adds 1 to a generation; `game_textures_get` (`KeptTexture`) keeps a texture until the generation changes. Without that hook, it looks up each frame again.
+  - hook on the delete-all function 0x429940 (5 stolen bytes): adds 1 to a generation; `game_textures_get` (`KeptTexture_`) keeps a texture until the generation changes. Without that hook, it looks up each frame again.
   - users: grass.c (W_WEEDS_02); trees.c (bark, leaves) until the tree archive. Dropship call and force-fire ring already kept their textures, unchanged.
 - Result (debug log, W_MISSION6 restarted with the fix): count flat.
   - 539 textures at the start; +8 first loads (objective buttons, unit icons); then 547 at each 10 s line for over 100 s.
@@ -2587,7 +3445,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - the game device is the HAL device (D3DX device choice: docs/game/screen.md "Device choice"). mod/graphics/hardware_transform.c: at core start, a temporary DirectDraw object gives the IDirect3D7 vtable of ddraw.dll (shared by all its objects)
   - its `CreateDevice` entry gets a hook that asks for the T&L HAL device in place of the HAL device, and falls back to the HAL device when that fails
   - log "hardware transform: TnL HAL device created|failed". Takes effect at the next context creation (game start, size change). Core 8d89928c
-  - temporary device list log in profile_debug.c (`log_devices_debug`).
+  - the temporary device list log of the profiler was deleted on 2026-12-20.
   - Hardware log (2026-12-02; user: log the GPU brand for future debugging; no switch):
     - At each core load, hardware_transform.c logs `GPU: vendor, description (vendor id, device id), driver file`.
       - From `GetDeviceIdentifier` of the temporary DirectDraw object (primary display).
@@ -2640,7 +3498,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - then `start_build` runs the block search on the main thread and submits the build jobs of the next frame into the other buffer
         - with copies of the view
         - its matrix and the ground tables.
-    - `grass_finish_build` waits for the jobs at the start of `note_frame_shown`, in `stop_core`, at a map load
+    - `grass_finish_build` waits for the jobs at the start of `noteFrameStart`, in `stopCore`, at a map load
       - and at the next lit model draw if still pending (before `grass_start_shadow_frame` swaps the shadow frames).
       - before the fog of war and track updates, which the jobs read
     - A frame without a finished build ahead builds in the same frame.
@@ -2692,7 +3550,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - then c4c65ca9 without the A/B.
 ### Sound
 #### Music on repeat (`music_loop`)
-- Music on repeat, `music_loop = on|off` (2026-11-20; task: music that starts and fades away should keep playing and loop; `ModConfig.is_music_loop_on`, not a simulator switch; off in code and in mod/gcmod.ini):
+- Music on repeat, `music_loop = on|off` (2026-11-20; task: music that starts and fades away should keep playing and loop; `ModConfig_.isMusicLoopOn`, not a simulator switch; off in code and in mod/gcmod.ini):
   - Stream player `SE_StreamMp3`, loading music (= the music that fades), mission soundtrack `CL_SoundTrack`: docs/game/sound.md.
     - Sections "MP3 streams", "Loading music", "Mission soundtrack".
     - Loading tracks 3.5–5.6 MB each (music.sdf).
@@ -2715,7 +3573,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - Caveats: music volume set to 0 during the mission deletes the soundtrack tracks, the loading music keeps its last volume
     - W_MISSION10 music → ambient change still ends the music (only the loading music is kept). Log lines "music loop: loading music kept", "music loop: the soundtrack PATH replaces the loading music".
   - Pause between plays: while the loading music is kept, the loop flag `+0xd` is cleared, so the stream plays to its end and stops
-    - 2026-11-27; user: "add a delay of 10sec between music loop"; user choices: same track, starts at once (no fade), ini setting `music_loop_pause` seconds, default 10, 0 = old loop; `ModConfig.music_loop_pause_seconds`
+    - 2026-11-27; user: "add a delay of 10sec between music loop"; user choices: same track, starts at once (no fade), ini setting `music_loop_pause` seconds, default 10, 0 = old loop; `ModConfig_.music_loop_pause_seconds`
     - after the pause (`GetTickCount`, checked at each session update in the hook)
       - Play 0x53c780 (threaded 1, loop 0) rewinds and plays at the stored volume.
       - stream functions and fields: docs/game/sound.md "MP3 streams"
@@ -2755,7 +3613,26 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - config.c `save_resolution_line` generalized to any name; resolution.c calls it with "resolution"
     - `games/settings.dat` blocks have fixed sizes → no room there.
   - Folder `mod/music/` renamed `mod/sound/` (user 2026-11-28: "rename the music folder to sound").
+- Architect review of mod/sound (user, 2026-12-17): changed cuts applied; refactors, no behavior change.
+  - `voice::installHooks` renamed `voice::installHook`: one game hook, then the slider.
+  - the slider gets its 0 to 1 range in its initializer; `makeSliderLabel` builds only the label.
+  - `gc::streamSoundBuffer` is a typed field; `music::installHook` no longer repeats the `StreamState` initializers.
+  - `page::registerSlider` copies each slider into the table `SliderCopies` of mod_options.cpp (user, 2026-12-17); callers pass locals.
+- Reviewer pass of mod/sound (user, 2026-12-17): whole files; names converted; `ModConfig_` parameters are `Config`, also in settings.h, config.cpp.
+  - `gc::readVoiceVolume`, `gc::writeVoiceVolume` wrap the voice volume global; `isAmbientTrack` uses `findFolderLength`.
+  - rejected: restore the loop flag when `music_loop_pause` drops to 0; the setting applies at the next map load, with a new stream.
+  - `page::ModSlider_::p_MenuValue` became `menuValueSlot` in the interface pass.
 ### Gameplay
+#### Gameplay folder reviews (`mod/gameplay`)
+- Architect review of mod/gameplay (user, 2026-12-18): cuts 1 to 7 applied; refactors, no behavior change.
+  - crush.cpp: overflow test of the run-over list gone, because each listed foot unit is recorded at most once.
+  - crush.cpp: the damage tests read once per squad; `canTakeDamage` gone; `recordRunOvers`, `addRunOver` renamed.
+  - core.cpp passes the `crush` and `squadboarding` switches inside `isActive`; gameplay files read no switch.
+  - reverse_order.cpp: key read only for orders that are not quiet; `std::shift_left` replaces `std::memmove`.
+  - apc_exit.cpp: `findExitTarget` returns `std::optional<V2>` in place of a bool and an output argument.
+- Names of the folder converted to the C++ style: no `p_` prefixes, snake_case constants, `Orig`, `Config`.
+  - crush.cpp arrays: `Vehicles`, `FootUnits`, `RunOvers`; entry counts in `CrushListLengths`.
+- `mod/dependencies.txt` was missing from the work tree (deleted 2026-12-18 13:00, cause unknown); restored from git.
 #### Backward moves (`--reverse`)
 - Backward moves, `--reverse`:
   - 2026-11-23
@@ -2773,11 +3650,11 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - whole searched route with bends
     - player orders only
     - 0.4 fixed
-      - `REVERSE_SPEED_FRACTION`, sim.h; 0.3 until 2026-11-27, user: "squad backup movement speed to 40%"; no switch, a tuning
+      - `reverseSpeedFraction`, sim.h; 0.3 until 2026-11-27, user: "squad backup movement speed to 40%"; no switch, a tuning
     - key in ini
     - no distance limit.
   - Drive:
-    - `Unit.is_reversing`
+    - `Unit.isReversing`
       - → `sim_get_drive_direction` (−heading) in `mover_accelerate`
         - `mover_accelerate_toward_speed`
         - `sim_get_forward_share`
@@ -2793,12 +3670,12 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Core hook:
       - after the original
         - `GetAsyncKeyState(reverse_key)` and not quiet → bridge `bridge_note_move_order`.
-          - → Slot `is_reverse_pending` (player squads only) → `Squad.is_reverse_order` at the next `start_formation`.
+          - → Slot `is_reverse_pending` (player squads only) → `Squad.isReverseOrder` at the next `start_formation`.
       - reverse_order.c, stolen `mov eax,[esp+4]; mov edx,[eax]`, 6 bytes
     - Key read at OrderMove, not at the click: same or next frame in single player (TODO: confirm).
     - Mover final facing `+0x60/+0x64` written each formation frame for reversing units
       - game turns stopped units to it after the formation ends; Stop 0x50e690 keeps it
-    - `stop_forming` clears `is_reversing`.
+    - `stop_forming` clears `isReversing`.
   - Sim: scenario `reverse`.
     - FZ1, not in the run of all scenarios; medium squad backs 200 m west, heavy squad backs to a point behind-right, marines with the same flag walk forward
     - Seed 1 coord, on vs off: medium arrive 35.5 vs 13.8 s, onspot 0.0 vs 1.8 s
@@ -2810,7 +3687,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Route and queue (user 2026-11-23; built, not installed):
     - Backward moves use only the base game route, without the smoothing route.
     - All chained orders go backward, not only the first one.
-    - Decision moved to `prepare_formation_route` (`Squad.is_reversing`).
+    - Decision moved to `prepare_formation_route` (`Squad.isReversing`).
       - Members get it in `formation_finish_set_up`, `apply_reverse`.
     - a reversing squad keeps the game route with only `route_move_start`:
       - no `route_shorten`, centered route, lead-in points, smoothing (also skipped in the threaded job `smooth_in_thread`).
@@ -2823,17 +3700,17 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - quiet OrderMove → reverse when its item is in the list. Sim `reverse` scenario unchanged (straight routes)
     - old scenarios vs reverted copy: 32 run pairs, 0 differ.
   - No formation keeping:
-    - steering.c `steer_backward` (from `formation_steer_member` for `is_reversing` units):
+    - steering.c `steer_backward` (from `formation_steer_member` for `isReversing` units):
       - target = farthest lane point in sight ahead of the unit's own route progress (`find_pursuit_target`), else rejoin point (`find_rejoin_target`)
     - user 2026-11-23: "backward moving units shouldn't try to maintain formation"; asked, user chose "Own pace along route"; installed 2026-11-23, core load 8
-    - unit's own remaining route ≤ `END_BLEND_METERS` 25 and parking position in sight
-      - → approach at `get_end_speed`, stop within `END_STOP_REACH_METERS` 1 below `PARKING_SPEED` 2 (anchor ignored)
+    - unit's own remaining route ≤ `endBlendM` 25 and parking position in sight
+      - → approach at `get_end_speed`, stop within `endStopReachM` 1 below `parkingSpeed` 2 (anchor ignored)
     - speed = own top speed (× 0.3)
     - ORCA, bend limit, brake check kept
     - no detour. `formation_advance_anchor`: no slot swaps, no lag wait for reversing squads (anchor still runs for coordination). Sim `reverse` seed 1 coord, before → after: medium arrive 35.5 → 35.2, swaps 1 → 0, sep 0.2 → 0.8
     - heavy arrive 41.7 → 41.7, top share 71.4 → 97.4 %, sep 0.1 → 2.0. Old scenarios vs reverted copy: 31 run pairs, 0 differ.
   - No coordination:
-    - `sim_are_squads_coordinated` false when either squad `sim_is_driving_backward` (`is_reversing` and state `SQUAD_MOVING`)
+    - `sim_are_squads_coordinated` false when either squad `sim_is_driving_backward` (`isReversing` and state `SQUAD_MOVING`)
       - → no move-ahead waits or re-routes (moving_ahead.c), park re-routes (reroute.c) or re-route stamps (stamping.c) with it, both ways
     - user 2026-11-23: "no coordination either for backward moving"; installed 2026-11-23 while MISSION3 ran, core load not yet in the log at copy time; replaced files in `previous_mod_versions.zip`, folder `installed_2026-11-23_ownpace`
     - parked again → coordinated.
@@ -2842,8 +3719,8 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Any angle: `decide_reverse` drops the > 90° test (order + no infantry only)
     - User 2026-11-23: backward moves happen at any angle; a unit facing its goal turns on the spot, then backs up.
       - Built, not installed.
-    - `Unit.is_aligning_to_reverse` (set in `apply_reverse`):
-      - `steer_backward` holds the throttle at 0 and turns until the drive direction is within `REVERSE_ALIGN_COSINE` 0.95 (18°) of the target
+    - `Unit.isAligningToReverse` (set in `apply_reverse`):
+      - `steer_backward` holds the throttle at 0 and turns until the drive direction is within `reverseAlignCosine` 0.95 (18°) of the target
         - once per set-up.
     - Sim `reverse` + light squad facing east ordered 200 m east: onspot 1.7 s, arrive 26.7 s
     - heavy onspot 0.1 → 0.8 s, arrive 41.9 s.
@@ -2858,12 +3735,11 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Check: W_MISSION6 "Crayven Annihilator Terradyne" backs up (user: "Backs up now")
     - gcsd.log order 1 → reversing 1, no errors.
 #### Hit slowdown (`disablehitslow`)
-- Hit slowdown setting, `disablehitslow = on|off`: speed effects 0x4fb940.
-  - 2026-11-23; renamed from `hitslowdown` at the user's request; on = slowdown removed; default on.
-    - User: an ini switch disables the slowdown of a unit taking damage.
-    - User chose "both" (movement + turret); mod only, `ModConfig.is_hit_slowdown_disabled`; installed 2026-11-23.
+- Hit slowdown setting, `disablehitslow = on|off`: speed effects 0x4fb940; on = slowdown removed; default on.
+  - 2026-11-23: user asked for a switch that removes the slowdown of a unit taking damage; "both" (movement + turret); mod only.
+  - name `disablehitslow`, field `ModConfig_.isHitSlowdownDisabled` (user, 2026-12-20: more intuitive than a positive `hitslow`).
   - 6 stolen bytes; slow timer entity `+0x84`; game facts: docs/game/entities.md "Armor profiles and the Mover top speed"
-  - Hook (hit_slowdown.c, only with `on`):
+  - Hook (hit_slowdown.cpp, only with `on`):
     - timer −1 before the original (no slowdown), then timer = max(saved − frame step, 0), so other readers see the game countdown.
 #### Run-over kills (`--crush`)
 - Run-over kills, `--crush` (2026-11-23, same task; built; installed with `--reverse`; mod only, sim has one team):
@@ -2883,7 +3759,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - Enemy infantry still tries to avoid.
       - Answers: "Part of `crush`", parking "Ignore it too", infantry "Full effort".
     - the vehicle ORCA skip was already there
-    - infantry takes `FULL_EFFORT` against a vehicle that can crush it (avoidance.c).
+    - infantry takes `fullEffort` against a vehicle that can crush it (avoidance.c).
     - Moving enemy squads never coordinate (`sim_are_squads_coordinated`, one side only).
     - Mod only: the simulator scenarios have one team.
   - Game damage and death: docs/game/entities.md "Damage and death"
@@ -2895,7 +3771,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Replaced (user 2026-11-23: crush only on real hull contact, not at a distance).
   - In game (v1, MISSION3, log 2026-11-23): 7 lines "crush: a unit of squad 6 run over by squad 3" at t ~481, no crash after.
   - In game (v2, MISSION3, core load 5): 3 kills ("crush: a unit of squad 6 run over by squad 3")
-    - user: "now units never run over others" → v3: touch = radii + `CRUSH_CONTACT_MARGIN_METERS` 0.7, rest as v2
+    - user: "now units never run over others" → v3: touch = radii + `CRUSH_CONTACT_MARGIN_M` 0.7, rest as v2
       - user: "increase a bit the hitbox", then "make it to 0.7m larger"
       - 0.7 m installed 2026-11-23 with the own-pace backward moves, core load 8 in MISSION3, no hook failure; replaced files in `previous_mod_versions.zip`, folder `installed_2026-11-23_margin05`
     - installed 2026-11-23 while MISSION3 ran (core load 6, no hook failure; with the route and queue change of `--reverse`, which is thus installed too)
@@ -2916,7 +3792,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - `crush_note_frame`:
         - kills the recorded units still in their squad's member vector and alive
           - then lists vehicles and foot units (values copied, entity pointers only compared) for the next frame
-        - core.c `note_frame_shown`, end of each frame, mission and mod on
+        - core.c `noteFrameStart`, end of each frame, mission and mod on
         - `+0xb8`/`+0xbc` written, 0x4fa0f0(victim, 1); log "crush: a unit of squad N run over by squad M"
     - outside a mission or mod off → lists cleared. Kills between frames, as no squad loop is under way when a squad deletes itself. Offsets shared with the bridge in mod/core/game_entity.h.
 #### Dropship call
@@ -2937,7 +3813,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - game string helpers, list nodes, server addresses → dropship.h.
 - Call count: ini `dropship_call_count`
   - 2026-11-27; replaced 2026-11-28 by the automatic count, see "Dropship heal and call count"; user: "set number of dropships to one per mission", "hide the icon we added when depleted", "0 means no dropship available"
-  - `ModConfig.dropship_call_count`, default 1; whole number ≥ 0
+  - `ModConfig_.dropship_call_count`, default 1; whole number ≥ 0
   - badge shows calls left
   - at 0 the mod stops forcing the call button shown, and the game's button update hides it (empty ship)
   - reset in `bridge_note_map_loaded` (mission start/restart, saved game load, core reload).
@@ -2945,7 +3821,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Cause: base game data, not the mod; script action, faction chain and the list of wrong drops: docs/game/dropships.md "Script dropships".
   - Wrong drops found by a scan of every `.SCT` in Missions.sdf and DARKCONS0.sdf; MISSION14 "VITAL 4 REINFORCE" names WRATH, correct.
   - Fix (user's choice: list of known drops): ini `dropship_faction_fix = on|off`
-    - `ModConfig.is_dropship_faction_fix_on`, off in code, on in mod/gcmod.ini
+    - `ModConfig_.is_dropship_faction_fix_on`, off in code, on in mod/gcmod.ini
     - mod/gameplay/dropship/dropship_faction.c hooks 0x50c970 (7 stolen bytes: push −1, push 0x600499)
     - team byte < 0 (script drop) + faction 0 + map file name (`map_name` after the last slash, case-insensitive) + position within 1 m of a listed drop
       - → faction 1 (Order)
@@ -2957,7 +3833,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 - Current build: mod/gameplay/dropship/dropship_call.c
   - version 3, 2026-11-24; user: "Yes, build it"; normal mode, no drop mode
   - ini `dropship_call = on|off`.
-    - `ModConfig.dropship_is_call_on`, off in code, on in mod/gcmod.ini
+    - `ModConfig_.dropship_is_call_on`, off in code, on in mod/gcmod.ini
   - Installed 2026-11-24 while MISSION3 ran.
     - core load 4, sha256 d2e3f755933f5295…, no hook failure; replaced core, ini, log in build/mod/previous/installed_2026-11-24_before_normal_mode_call/
   - Hooks:
@@ -3088,7 +3964,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - fade from touchdown + 2 s for 5 s (`ENGINE_FADE_SECONDS`) on the game clock (double `[0x6a8094]+0x198`, seconds, as 0x4444d0 reads it)
       - since the visual time stops at 9 s
     - User tuned the fade: first too fast; then start 2 s after touchdown for 5 s; then 10 s, 6 s, finally 5 s. Installed 2026-11-24.
-    - touchdown clock per called visual in `engine_fades`.
+    - touchdown clock per called visual in `EngineFades`.
       - 32 entries; touchdown = frame where state `+0x4c` was 0 before the update; entry freed at the stop; a ship found without entry, e.g. after a core reload, gets touchdown = clock − (visual time − 6.5)
     - First build: fade from 6.5 s to 9 s on the visual time.
   - Fade: after the game set the channel volume: `GetVolume` + 2000·log10(1 − progress) (linear amplitude fall)
@@ -3102,7 +3978,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - At the hold: every node of the ship, the shadow and all parts gets animation index −1 (no more emission; earlier particles play out).
   - Flat ground: ground heights on a 5 m grid within 30 m must differ by ≤ 4 m
     - 0x4e5e60, cdecl float(x, y)
-    - `FLAT_HEIGHT_RANGE_METERS`; 3 m chosen first, 4 m set by the user
+    - `flatHeightRangeM`; 3 m chosen first, 4 m set by the user
     - refused calls log "ground not flat at (x, y): heights differ by N m"
     - test before the landing search.
   - Temporary logs `log_select_release` and `log_model_animations` removed.
@@ -3110,7 +3986,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - User: show the number of drops left inside the dropship icon; placeholder 2, kept infinite for tests. Installed 2026-11-24.
   - The widget update hook keeps the box of the call button for that frame
     - widget `+8` left, `+0xc` top, `+0x10` width, `+0x14` height; game code pixels
-  - `draw_dropship_call_frame` (core.c `note_frame_shown`, before the screenshot) scales it to screen pixels.
+  - `draw_dropship_call_frame` (core.c `noteFrameStart`, before the screenshot) scales it to screen pixels.
     - `scale_x_to_screen`, `scale_y_to_screen` (ui_scale.c); draws the number with GDI on the render buffer.
     - `draw_badge_text`, overlay.c: bold Arial, letters 45 % of the box height, bottom right, gap 6 %, white with a 1-pixel black outline
   - Frames without a widget update (pause menu) draw no count.
@@ -3136,7 +4012,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - as the game's own deselects (docs/game/interface.md "Selection").
   - Boundary: the minimap square (docs/game/interface.md "Minimap"; test 0x4ca5d0) taken as the map boundary.
     - inferred: cursor shape 1 outside; TODO: confirm units cannot leave it
-    - `find_landing_problem` refuses a point whose 30 m disc (`CALLED_DROPSHIP_OBSTACLE_METERS`) is not fully inside.
+    - `find_landing_problem` refuses a point whose 30 m disc (`calledDropshipObstacleM`) is not fully inside.
       - Chosen: whole ship inside, not only its center.
     - log "a ship at (x, y) would reach past the map boundary"
     - test after the cursor point, before the flat test.
@@ -3163,7 +4039,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - a core reload builds a new marker (about 1 KB of game heap left)
     - queued during the interface update (drawn this or the next frame, TODO: confirm)
     - process memory not readable from outside (OpenProcess error 5), so nothing checked live.
-- Flat limit (user: 4 m leeway): `FLAT_HEIGHT_RANGE_METERS` 3 → 4 m; installed with the building swap.
+- Flat limit (user: 4 m leeway): `flatHeightRangeM` 3 → 4 m; installed with the building swap.
   - Back to 3 m on 2026-11-28 at the user's request.
 ##### Dropship health and targets
 - Health and targets (installed 2026-11-24, sha256 77e68627479f2b0a…):
@@ -3198,8 +4074,8 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - Cause TODO: confirm; maybe more than one server update per frame, or a later visual start.
   - Touchdown mark: the mod no longer counts the server timer `+0x28`
     - installed 2026-11-24, sha256 8efca196d1b06bbf…; previous core …/gcsd_core_before_touchdown_mark.dll
-    - the client visual hook writes `TOUCHDOWN_MARK` 0 into it in the frame of the visual touchdown (state `+0x4c` 0 → 1)
-    - the server hook then creates the building and writes `STANDING_MARK` −1
+    - the client visual hook writes `touchdownMark` 0 into it in the frame of the visual touchdown (state `+0x4c` 0 → 1)
+    - the server hook then creates the building and writes `standingMark` −1
     - the visual is removed once the engine is silent and the mark is −1.
     - Single player only (client writes the server object).
     - Ships whose touchdown passed before this core load get no building.
@@ -3225,19 +4101,19 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - In game the building was created, then a fatal error (user, 2026-11-24).
       - Error: `cl_session::ParseCreateEntity(): Failed to create entity at index 169`.
       - Cause: docs/game/sessions.md "Client entities". Removed; type unchanged now.
-    - Current: server records type + spot (x, y) in a ring of 32 (`MAX_LANDED_DROPSHIPS`) before `Script_CreateEntity`
+    - Current: server records type + spot (x, y) in a ring of 32 (`maxLandedDropships`) before `Script_CreateEntity`
       - installed 2026-11-24, sha256 c7c17854…; user 2026-11-24: "It woprks as intended"; log: building created + model hidden for 2 calls in MISSION9, no crash; previous core …/gcsd_core_before_invisible_building.dll, 99c02506…
-      - client hook on 0x4bb730 (6 stolen bytes, `mov eax, fs:[0]`): type match + shown position `+0x44` within 1 m (`SAME_SPOT_METERS`)
+      - client hook on 0x4bb730 (6 stolen bytes, `mov eax, fs:[0]`): type match + shown position `+0x44` within 1 m (`sameSpotM`)
         - → model vtable 0x611744 replaced by a game-heap copy (12 slots, up to null at 0x611774) whose draw slot 1 (0x445410) = 0x50bb10 (only `ret 4`)
       - log "building model under the dropship at (x, y) hidden".
       - Spot check because mission files are binary (no use of the type found, not excluded).
     - Rejected ways to hide: model byte `+0x38` = 0; moving the model node; another model; reasons: docs/game/sessions.md "Client entities".
     - Ship removal on death: hook on *Die* 0x4fa0f0 (6 stolen bytes)
       - user 2026-11-24: "when the dropship is destroyed, remove the frozen model"; installed 2026-11-24, core sha256 e60fe771…; log in game: "destroyed" then "removed" for 2 dropships; previous core …/gcsd_core_before_ship_removal.dll, 0dd22377…
-      - alive entity of type `building_cc_dropship` within 1 m of a called server dropship (vtable 0x6133e0 + name) with `STANDING_MARK`
-        - → `DESTROYED_MARK` (−2)
-      - client visual hook sees it → `REMOVED_MARK` (−3), frees its engine fade entry, returns false (container deletes the ship)
-      - server hook sees `REMOVED_MARK` → returns false.
+      - alive entity of type `building_cc_dropship` within 1 m of a called server dropship (vtable 0x6133e0 + name) with `standingMark`
+        - → `destroyedMark` (−2)
+      - client visual hook sees it → `removedMark` (−3), frees its engine fade entry, returns false (container deletes the ship)
+      - server hook sees `removedMark` → returns false.
         - container deletes the server object; destructor frees the collision object
       - Handshake needed: the server object sends no destroy message (vtable slot 4 = `ret 4`).
       - Logs "building under the dropship at (x, y) destroyed", "dropship at (x, y) removed".
@@ -3263,7 +4139,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Core f8817024… installed 2026-11-29 while the game ran.
     - previous core in `build/mod/previous/installed_2026-11-29_before_dropship_guard/`
 - Reinforcement:
-- dropship_reinforce.c `dropship_reinforce_near`, run by `hook_server_dropship_update` every server update of each called dropship with `STANDING_MARK`.
+- dropship_reinforce.c `dropship_reinforce_near`, run by `hook_server_dropship_update` every server update of each called dropship with `standingMark`.
 - `dropship_reinforce`, gcmod.ini, off by default, on in the shipped ini
   - acts only with `dropship_call`
   - User 2026-11-24: units close to the drop pod reinforce; their lost squad members respawn.
@@ -3285,7 +4161,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - User 2026-11-24: units spawn one by one, every 10 s; infantry every 2 s.
     - Installed 2026-11-24, core sha256 7b5651f0…; previous core …/gcsd_core_before_spawn_interval.dll, cdaf6e49…
   - game clock `[0x6a8094]+0x198`
-  - per-squad wait by squad table slot (`member_waits`: squad, start, last seen)
+  - per-squad wait by squad table slot (`MemberWaits`: squad, start, last seen)
   - the first member also waits a full interval (my choice)
   - a squad not seen qualifying for `TIMER_RESET_SECONDS` 1 s (chosen) starts over
   - no free point → retried each update, the wait keeps running
@@ -3338,7 +4214,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - 0.2 m/s out of overlaps in the collision map 0x4fecf0, where the 30 m collision object of a called dropship sits, box sizes
   - spawn test does not use that map.
 - Ship gap:
-  - first ring at 30 m + `SHIP_GAP_METERS` 10 m (chosen) + r
+  - first ring at 30 m + `shipGapM` 10 m (chosen) + r
     - so a new body stays ≥ 10 m past 30 m, about 5.6 m past the cell edges of the cliff disc (cells within 30 m by their center reach about 34.4 m).
   - User 2026-11-24: units appear slightly away from the dropship, to avoid pathing trouble.
     - Installed 2026-11-24, core sha256 2f08629e…; previous core …/gcsd_core_before_ship_gap.dll, a153c6f7…
@@ -3348,12 +4224,12 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - user 2026-11-24: "make sure the units spawn in a free spot.", "no overlap with other units"; core cdaf6e49…, log: "1 members back near (2418.2, 4034.5), 0 wait for room"
   - owner 0, squad −1, type `+0x54` and profile record of the near member, height 0x4e5e60, name = squad `+4`, not sent
   - Point from `find_free_point`:
-    - rings from 30 m + r out to 100 m (`SPAWN_SEARCH_METERS`, chosen)
+    - rings from 30 m + r out to 100 m (`spawnSearchM`, chosen)
       - ring step and arc step 2r + 1 m
       - tries from the direction to the near member alternating sides
   - free = `maps_is_circle_clear` and no ground unit of any squad within r + r_other + 1 m.
     - maps.c, grid, type terrain class `+0xb0`, r + 1 m; off-map cells = 4 block ground units
-    - `SPAWN_GAP_METERS`; aircraft (class 4) and units in an APC skipped
+    - `spawnGapM`; aircraft (class 4) and units in an APC skipped
     - Facing away from the ship.
     - `+0xac` restored after
   - then 0x507c60(squad, client) (message 0x3f) and 0x50b030, as `ReinforceClientSquads` 0x4f2750. Members without a point wait for a later update (search again each update while the squad qualifies). No limit.
@@ -3413,7 +4289,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - log "N landed dropships found after the core load".
     - In game (user, core ba79e824…): "no more wreck, but terrain counts as blocking".
   - Kept disc records (bug fix, no switch):
-    - `stop_core`
+    - `stopCore`
       - → `dropship_keep_blocked_discs` (dropship_server.c) copies the maps.c table (`maps_get_blocked_disc_table`) into the process heap.
         - `HeapAlloc(GetProcessHeap())`, header = byte count.
         - It stores the address in the process environment variable `GCSD_KEPT_DISCS`.
@@ -3455,22 +4331,22 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - no switch for the call count, `dropship_call_count` removed from gcmod.ini and the code
     - User: no switch for the dropship count; remove its ini setting.
   - switch name `dropship_heal` from the user's answer.
-- Build: ini `dropship_heal = on|off` (`ModConfig.is_dropship_heal_on`, off in code, on in mod/gcmod.ini)
+- Build: ini `dropship_heal = on|off` (`ModConfig_.is_dropship_heal_on`, off in code, on in mod/gcmod.ini)
   - mod/gameplay/dropship/dropship_heal.c. Command APC: hook 0x50e100 (6 stolen bytes: `push ecx; mov al, [0x893784]`): healer entity alive with a mover (`+0x58`) → return 1, no game update (repair station has no mover; a dead Command APC still runs the game update, which frees its healer)
-  - log once per core load. Dropship: `dropship_heal_near` from the server dropship hook at `STANDING_MARK` (also needs `dropship_call`)
+  - log once per core load. Dropship: `dropship_heal_near` from the server dropship hook at `standingMark` (also needs `dropship_call`)
   - heal round = first frame ≥ 1 s after the last (`HEAL_INTERVAL_SECONDS`; same clock value = same round, so every called ship heals in that frame; clock going back = new round)
   - session squad slots (200) with squad team allied to the ship team (0x4e6840)
-    - → each member within `HEAL_RANGE_METERS` 80 below `+0x94` gets `HEAL_HIT_POINTS` 100 (cap), sent with 0x4f0480
+    - → each member within `HEAL_RANGE_METERS` 80 below `+0x94` gets `healHitPoints` 100 (cap), sent with 0x4f0480
   - log "dropship heal: N units healed near (x, y)" per round with heals. Two ships stack (my choice, not asked).
 - Call count: `count_remaining_calls` = (dropship buttons `+0x8d0` + 1) / 2 − calls made since the map load; read each widget update (buttons added by 0x4ac330 at mission start; count inferred fixed once no ship carries squads). Replaces the "Call count" entry above (`dropship_call_count` gone).
-- Shared: `ENTITY_HIT_POINTS`, `ENTITY_ALIVE` moved to game_entity.h
+- Shared: `entityHitPoints`, `entityIsAlive` moved to game_entity.h
   - session squad slots
     - `dropship_get_session_squads`
     - `dropship_sum_hit_points`
-    - `SAME_SPOT_METERS`
+    - `sameSpotM`
     - `COMBAT_PAUSE_SECONDS` (was `DAMAGE_FREEZE_SECONDS`)
-    - `CONTAINER_FIRST_NODE`
-    - `ADD_SPECIAL_OBJECT_ADDRESS` moved to dropship.h.
+    - `containerFirstNode`
+    - `addSpecialObjectAddress` moved to dropship.h.
 - Heal rays and under fire: one game healer special object per healed unit, entity = the building under the ship
   - 2026-11-28; user: "add healing rays to all units healing near a dropship"; choices: rays part of `dropship_heal`, no new setting; "under fire do not reinforce or heal", per squad, 3 s
   - `create_heal_ray`: game new 0x20, ctor 0x50df70 with range 40, hit points 0, container add 0x500050
@@ -3478,14 +4354,14 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - healer collision flags 0x20, no owner → no other healer or physics query sees it, inferred
     - Heal round finds the rays of a ship in the container, adds rays when more units heal than rays exist, writes healed id `+0x0c`, sends with 0x4f05d0
       - → client ray 1.5 s, renewed each 1 s round
-      - healer vtable, entity without mover within `SAME_SPOT_METERS` of the ship center
-      - up to `MAX_HEAL_RAYS` 64 per ship
+      - healer vtable, entity without mover within `sameSpotM` of the ship center
+      - up to `maxHealRays` 64 per ship
         - building = entity of the first ray, else `find_landed_dropship`:
           - alive entity on the spot in the session entity lists without mover, `+0x350 +0x1c` and `+0x2c`
   - works for ships called under older cores too.
 - Aircraft range:
   - `dropship_get_unit_range_meters` (dropship.h):
-    - type terrain class `+0xb0` = 4 → `AIRCRAFT_RANGE_METERS` 180 for the heal and for the reinforcement member-in-range test
+    - type terrain class `+0xb0` = 4 → `aircraftRangeM` 180 for the heal and for the reinforcement member-in-range test
   - 2026-11-28; user tuned the reinforcement and healing range of flying units: first 6×, then 160 m, 220 m, finally 200 m.
     - Folded into `dropship_heal` and `dropship_reinforce`; no new setting (my choice, after the user asked for none).
   - 480, 160, 220, 200, 190 before; user: "reduce flying units circle by 10 m", then "reduce ring by 10 more meters for aircrafts", taken as the range, so the ring keeps showing it
@@ -3560,11 +4436,11 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - 2026-11-28; user: with a squad selected, hovering a dropship shows a circle (like the placement ring) with the heal/reinforce radius.
     - Choices: ring by selection, 80 m ground and/or 180 m aircraft; own and allied ships.
     - Yellow since 2026-11-28 (user request), green before.
-      - `sp_dotted_marker_allied.tga`, `RANGE_RING_TEXTURE`; own texture pointer reloaded at each hover start.
+      - `sp_dotted_marker_allied.tga`, `rangeRingTexture`; own texture pointer reloaded at each hover start.
   - normal mode, not picking a landing point, cursor on the view, `dropship_heal` or `dropship_reinforce` on
   - selection = interface `+0x1a4` list of client squads (`+0x34` selected, `+4` terrain class, as 0x4b0870)
   - hovered ship = `dropship_find_standing` allied with the player team (interface `+0x1b8` → `+0xd`, 0x4e6840)
-    - dropship_server.c: called, `STANDING_MARK`, cursor ground point within 30 m
+    - dropship_server.c: called, `standingMark`, cursor ground point within 30 m
   - markers = the landing ring class
   - segments: marker shape = global object
     - User: more segments for larger radii; the ring looked rough.
@@ -3573,7 +4449,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - mod builds its own ring shape (game heap) and swaps it into 0x6e7770 around the ctor
   - count = 12 × radius / 30 m (dot spacing of the landing ring), at most 255 → 32 segments at 80 m, 80 at 200 m
   - turn rate (user: "make it rotate more slowly as the radius increase"):
-    - edge speed of the 30 m landing ring at π rad/s (`RING_EDGE_SPEED_METERS_PER_SECOND` 94 m/s) / radius
+    - edge speed of the 30 m landing ring at π rad/s (`RING_EDGE_SPEED_M_PER_SEC` 94 m/s) / radius
       - → 1.18 rad/s at 80 m, 0.47 rad/s at 200 m, landing ring unchanged
   - stutter at ring start (user, 2026-11-28):
     - game texture loader 0x429980 binary-searches the loaded textures by name (array 0x6a8068, count 0x6a8060) and only a miss loads the file
@@ -3823,7 +4699,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - `turn_speed`→`last_turn_rate`
         - `last_direction`→`last_facing`
         - `order_time`/`arrive_time`→`*_seconds`
-        - `spread_max`→`max_spread` (trace key `spread_max` kept)
+        - `spread_max`→`maxSpread` (trace key `spread_max` kept)
         - `shift_squad`→`jitter_squad` (`SQUAD_SHIFT_*`→`SQUAD_JITTER_*`).
     - Still proposed (not asked): vector helper names without verbs (`len`, `det2`, `mul`, `v2`)
   - `shift`→`side_shift`.- Doxygen (user: "Run Doxygen on the code", downloads allowed):
@@ -3840,23 +4716,23 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
 | headonvalleys | MISSION10 | 2 medium squads head-on in winding valleys between hill ridges. |
 | ridge | W_MISSION4 | Medium/heavy squads side by side around long cliff band. |
 | corridor | MISSION10 | Medium/light/heavy squads follow through 7-turn valleys. |
-| ~~infantry~~ | MISSION10 | Removed 2026-11-19 (user: "remove the case of one infantry unit crossing one tank unit"; `closequarters` covers it): 8 marines east over 2 infantry-only hill ridges; medium squad north through intervening valley; timed to meet at crossing. The jitter of the other scenarios keeps its old keys (`SCENARIO_JITTER_KEY`, scenarios.c; `infantry` was key 6), so every seed keeps its layouts (57 run pairs, 0 differ). Its rows in the tables below are history. |
+| ~~infantry~~ | MISSION10 | Removed 2026-11-19 (user: "remove the case of one infantry unit crossing one tank unit"; `closequarters` covers it): 8 marines east over 2 infantry-only hill ridges; medium squad north through intervening valley; timed to meet at crossing. The jitter of the other scenarios keeps its old keys (`scenarioJitterKey`, scenarios.c; `infantry` was key 6), so every seed keeps its layouts (57 run pairs, 0 differ). Its rows in the tables below are history. |
 | heavies | FZ7 | (user) Plateau; 2 heavy squads swap head-on, third crosses both. |
 | winding | MISSION6 | (user: formation slowdown alone; then "more turns and a bit sharper") Light/medium/heavy squads, fastest first, same wide cliff valleys; tank routes ~1.2km, 10–12 turns >20°. Marines on own course between cliffs (would cut over hills into tank valleys). Squads never meet. |
 | sixsquads | FZ1 | (user) 6 squads L, M, H, L, M, H side by side on a N–S line, facing east; new line E–W 250m ahead; paths do not cross (mapping my choice). End facing south (user: facing "transverse to the final line"; south my choice over north) through `scenario_order_facings`, like a dragged order in the game. `add_six_squads` in `simulator/src/scenarios.c`. Removed (user): `linesides` (same layout in an E–W valley of FZ1). |
-| singleunits | FZ7 | (user 2026-11-19: "add a scenario with single units moving, and interacting with a squad of medium tanks"; name and plateau layout chosen by user) Medium squad (3030,2950)→(3100,3480); 1-unit squads of `COMMAND_APC` (cc_commandapc, DATA2: r 4.1, vmax 20, ω 1.7; Order/Phoenix rows in `ROLE_UNIT_TYPES`): head-on (north→south), crossing east→west at y 3100, follower 50 m behind → 40 m left of medium end; lone APC south of the plateau cliffs (3300,2715)→(2850,2715), starts facing away. Index 12. |
+| singleunits | FZ7 | (user 2026-11-19: "add a scenario with single units moving, and interacting with a squad of medium tanks"; name and plateau layout chosen by user) Medium squad (3030,2950)→(3100,3480); 1-unit squads of `commandApc` (cc_commandapc, DATA2: r 4.1, vmax 20, ω 1.7; Order/Phoenix rows in `roleUnitTypes`): head-on (north→south), crossing east→west at y 3100, follower 50 m behind → 40 m left of medium end; lone APC south of the plateau cliffs (3300,2715)→(2850,2715), starts facing away. Index 12. |
 | closequarters | FZ1 | (user 2026-11-19: "tanks and infantry running into each other, moving around closely"; name mine) Meeting point (3100,2700): marines from (−60,−3) east and from (60,3) west, medium tanks from (0,−150) north, light tanks from (4,200) south (offsets from the meeting point; start distances ≈ 7.5 s at top speed); return orders to the starts at `CLOSE_RETURN_SECONDS` 16 s. Index 13, jitter key 14. |
-| marineorders | FZ1 | (user 2026-11-19: "put a light tank squad close to the infantry, then ask the infantry several move orders in many direction"; name mine) Marine row centers (3100,2706) and (3100,2694) facing east (`MARINE_ORDERS_SQUAD_GAP_METERS` 12); parked light-tank squad at (3130,2720) facing east, no order; marine orders every `MARINE_ORDERS_PERIOD_SECONDS` 8 s to order points (70,0), (40,45), (−10,30), (20,−15), (60,40) from (3100,2700), north squad +6 m north, south squad −6 m (first in tick 0, rest as timed orders: `add_timed_order`, sim.c `give_timed_orders`, run lasts while one is pending; arrival counts from the last order). Index 15, jitter key 16. Left out of the main replay; on the Close Quarters page. Tanks never move in the simulator (0.0 m in all modes). Game *Physics* pushes standing units out of overlaps in their own tick (docs/game/movement.md "*Physics*"). Simulator `apply_physics` does the same in original mode, but in the formation modes never pushes units of squads that are not busy (`is_never_pushed`, physics.c); in the mod, parked squads stay with the game, so the game pushes them. |
-| overtake | FZ1 | (user 2026-11-27: "Add an open-ground scenario where a fast squad catches a slow one?" → yes; name `overtake`, "Column of three", "Fast squad ends ahead", default runs: all user) Heavy (2750,2750), medium 45 m behind, light 90 m behind (`OVERTAKE_GAP_METERS`), all facing east; destinations on the same line: heavy 400 m east (`OVERTAKE_ADVANCE_METERS`), medium +60 m, light +120 m (`OVERTAKE_END_GAP_METERS`). Line y 2750 = open ground. In `SCENARIO_RUN_ORDER` after corridor; jitter key 21; totals over all scenarios now differ from older entries. Heavy squad: 2 units, half width 16.5 m. |
-| (group layout) | | Used by lightdiagonal, mixedgroup, mixedgroupdiagonal (from the removed `straightline`; user: squads start "as close as the game would put them in formation if all ordered to move to the starting position"). `set_up_group_move`, `GROUP_MOVE_SQUAD_COUNT` 4: squad i → position i at start and end (the game pairs by index). Group positions = game group order layout (`lay_out_group`, scenarios.c): `gc_lay_out_formation` with type 5 (`GROUP_FORMATION_TYPE`, 4 per row), radius = widest squad width, smallest terrain class, as `Ingameinterface::CalculateSquadFormationPoints` (0x4b1020); squad width (0x4e7bb0, read 2026-11-27: `fild n; fsqrt; fadd [0x6130a8]; ftol` for type 1, else n) = (int)(√n + 0.9) × radius for square squads (`get_group_squad_width`, `SQUAD_WIDTH_ROUNDING`; constant at 0x6130a8 = 0.8999999761581421). Crayven 4-unit squads: width 2 × 3.5 = 7 m → squad centers 3.5 × 7 = 24.5 m apart (seed 0 trace: y 2663.2, 2687.8, 2712.2, 2736.8; index 0 south); neighbor squads' edge units 12.25 m apart, the same as within a squad. |
+| marineorders | FZ1 | (user 2026-11-19: "put a light tank squad close to the infantry, then ask the infantry several move orders in many direction"; name mine) Marine row centers (3100,2706) and (3100,2694) facing east (`marineOrdersSquadGapM` 12); parked light-tank squad at (3130,2720) facing east, no order; marine orders every `MARINE_ORDERS_PERIOD_SECONDS` 8 s to order points (70,0), (40,45), (−10,30), (20,−15), (60,40) from (3100,2700), north squad +6 m north, south squad −6 m (first in tick 0, rest as timed orders: `add_timed_order`, sim.c `give_timed_orders`, run lasts while one is pending; arrival counts from the last order). Index 15, jitter key 16. Left out of the main replay; on the Close Quarters page. Tanks never move in the simulator (0.0 m in all modes). Game *Physics* pushes standing units out of overlaps in their own tick (docs/game/movement.md "*Physics*"). Simulator `apply_physics` does the same in original mode, but in the formation modes never pushes units of squads that are not busy (`is_never_pushed`, physics.c); in the mod, parked squads stay with the game, so the game pushes them. |
+| overtake | FZ1 | (user 2026-11-27: "Add an open-ground scenario where a fast squad catches a slow one?" → yes; name `overtake`, "Column of three", "Fast squad ends ahead", default runs: all user) Heavy (2750,2750), medium 45 m behind, light 90 m behind (`overtakeGapM`), all facing east; destinations on the same line: heavy 400 m east (`overtakeAdvanceM`), medium +60 m, light +120 m (`overtakeEndGapM`). Line y 2750 = open ground. In `SCENARIO_RUN_ORDER` after corridor; jitter key 21; totals over all scenarios now differ from older entries. Heavy squad: 2 units, half width 16.5 m. |
+| (group layout) | | Used by lightdiagonal, mixedgroup, mixedgroupdiagonal (from the removed `straightline`; user: squads start "as close as the game would put them in formation if all ordered to move to the starting position"). `set_up_group_move`, `groupMoveSquadCount` 4: squad i → position i at start and end (the game pairs by index). Group positions = game group order layout (`lay_out_group`, scenarios.c): `gc_lay_out_formation` with type 5 (`groupFormationType`, 4 per row), radius = widest squad width, smallest terrain class, as `Ingameinterface::CalculateSquadFormationPoints` (0x4b1020); squad width (0x4e7bb0, read 2026-11-27: `fild n; fsqrt; fadd [0x6130a8]; ftol` for type 1, else n) = (int)(√n + 0.9) × radius for square squads (`get_group_squad_width`, `squadWidthRounding`; constant at 0x6130a8 = 0.8999999761581421). Crayven 4-unit squads: width 2 × 3.5 = 7 m → squad centers 3.5 × 7 = 24.5 m apart (seed 0 trace: y 2663.2, 2687.8, 2712.2, 2736.8; index 0 south); neighbor squads' edge units 12.25 m apart, the same as within a squad. |
 | lightdiagonal | FZ1 | (user 2026-11-27: "one with only light tanks and a traget destiantion shifted up so that they all have to go in diagonal"; name, 400 m north (45°), end row facing along the move ("as a plain click order"), default runs: user) Four light squads, start row around (2800,2600) facing east, end row around (3200,3000) laid out facing north-east; squad i → position i. Start moved from (2800,2700): the end row there failed (`lay_out_group`, blocking terrain). Free band checked on the map file (scratchpad `find_free_diag.py`: no cell above class 1 within 70 m of the diagonal; from (2800,2700) only the straight move is free). Jitter key 24. Squads leaving one after another (move ahead yields: parallel diagonal routes 17.3 m apart, closer than two capsule half widths plus the 2 m gap): fixed by `--sidebyside`. Lightdiagonal seed 73, squad 2: one unit lost (parking error 4.8 m); not looked into. |
 
 #### Scenarios (continued)
 | Scenario | Map | Setup |
 |---|---|---|
-| mixedgroup | FZ1 | (user 2026-11-30: from screenshot `gc_2026-11-30_18-25-20.bmp`, GOG screenshots folder; layout as read confirmed, names, 400 m: user) 8 Crayven squads in the game group layout (2 rows of 4, 24.5 m), order point (2800,2600), facing east; front row north→south: scouts (`SCOUT_VEHICLE`, 3), light, medium, command APC; back row: artillery (`ARTILLERY_VEHICLE`, 1), medium, Jaegers (`JAEGER`, 4), artillery. Squad index = group layout index (0 = front south). One group order 400 m east; targets by the mod's group order matching (`groups_match_places`, first member place; game pairing by index not used). Read from the screenshot: squad bar 0–8, squad 1 (8 marines) not on the field → left out; foot units 4.7 m apart = Jaeger layout 4.55 m (marines 3.5 m). New role rows in `ROLE_UNIT_TYPES` (user: "Role equivalents"): scout wc_scoutvehicle / px_scouttank, artillery wc_artilleryvehicle / px_artilleryvehicle, Jaeger wc_templar / px_sniper (3 units). Free band ±60 m checked on the map file (scratchpad `fz1.py`). Jitter key 25; run order after lightdiagonal; totals over all scenarios now differ from older entries. 20 seeds G / F / C (`compare.py`, sums of squad means, build before the 180-expansion route search): arrive 208.0 / 191.4 / 193.0, never 1 / 3 / 0, slow 16.6 / 32.2 / 5.4, onspot 11.7 / 25.9 / 1.5, bmpx 23.5 / 26.7 / 0.4. |
-| mixedgroupdiagonal | FZ1 | (user 2026-11-30) Same group and start; order point 400 m east + 400 m north (`DIAGONAL_NORTH_METERS`, was `LIGHT_DIAGONAL_NORTH_METERS`), end rows facing north-east. Matching gives the front row to the 4 squads farthest ahead along NE: seed 0 squads 3, 2, 7, 6 (scouts, light, north artillery, back medium) → back-row medium 6 crosses front-row medium 1. Jitter key 26. 20 seeds G / F / C: arrive 311.5 / 266.6 / 270.7, never 3 / 8 / 0, slow 49.0 / 75.5 / 5.3, onspot 43.1 / 65.5 / 5.7, bmpx 35.5 / 66.9 / 0.6. |
-| boarding | FZ1 | (user 2026-11-19: "two infantry squads starting next to each other, boarding an apc that starts close and tries to go beyond the infantry"; name mine) Marine row centers (3100,2709) and (3100,2691) facing east (`BOARDING_SQUAD_GAP_METERS` 18, user: "a bit further apart"; first 12); command APC 60 m west of (3100,2700) (`BOARDING_APC_BEHIND_METERS`, user: "put the apc a bit further apart"; first 40); both marine squads walk to board it from t 0 (`set_boarding`, no squad order); APC order to 150 m east at `BOARDING_APC_ORDER_SECONDS` 2 s (user: "make the infantry start moving first ... then start apc"; `scenario_order_seconds`, sim.c `give_late_orders`; arrival counts from that order). Index 14, jitter key 15. Left out of the main replay (`LEFT_OUT_SCENARIOS`); on the Close Quarters page. Marines walk, so no order-time stamps. |
+| mixedgroup | FZ1 | (user 2026-11-30: from screenshot `gc_2026-11-30_18-25-20.bmp`, GOG screenshots folder; layout as read confirmed, names, 400 m: user) 8 Crayven squads in the game group layout (2 rows of 4, 24.5 m), order point (2800,2600), facing east; front row north→south: scouts (`scoutVehicle`, 3), light, medium, command APC; back row: artillery (`artilleryVehicle`, 1), medium, Jaegers (`jaeger`, 4), artillery. Squad index = group layout index (0 = front south). One group order 400 m east; targets by the mod's group order matching (`groups_match_places`, first member place; game pairing by index not used). Read from the screenshot: squad bar 0–8, squad 1 (8 marines) not on the field → left out; foot units 4.7 m apart = Jaeger layout 4.55 m (marines 3.5 m). New role rows in `roleUnitTypes` (user: "Role equivalents"): scout wc_scoutvehicle / px_scouttank, artillery wc_artilleryvehicle / px_artilleryvehicle, Jaeger wc_templar / px_sniper (3 units). Free band ±60 m checked on the map file (scratchpad `fz1.py`). Jitter key 25; run order after lightdiagonal; totals over all scenarios now differ from older entries. 20 seeds G / F / C (`compare.py`, sums of squad means, build before the 180-expansion route search): arrive 208.0 / 191.4 / 193.0, never 1 / 3 / 0, slow 16.6 / 32.2 / 5.4, onspot 11.7 / 25.9 / 1.5, bmpx 23.5 / 26.7 / 0.4. |
+| mixedgroupdiagonal | FZ1 | (user 2026-11-30) Same group and start; order point 400 m east + 400 m north (`diagonalNorthM`, was `LIGHT_DIAGONAL_NORTH_METERS`), end rows facing north-east. Matching gives the front row to the 4 squads farthest ahead along NE: seed 0 squads 3, 2, 7, 6 (scouts, light, north artillery, back medium) → back-row medium 6 crosses front-row medium 1. Jitter key 26. 20 seeds G / F / C: arrive 311.5 / 266.6 / 270.7, never 3 / 8 / 0, slow 49.0 / 75.5 / 5.3, onspot 43.1 / 65.5 / 5.7, bmpx 35.5 / 66.9 / 0.6. |
+| boarding | FZ1 | (user 2026-11-19: "two infantry squads starting next to each other, boarding an apc that starts close and tries to go beyond the infantry"; name mine) Marine row centers (3100,2709) and (3100,2691) facing east (`boardingSquadGapM` 18, user: "a bit further apart"; first 12); command APC 60 m west of (3100,2700) (`boardingApcBehindM`, user: "put the apc a bit further apart"; first 40); both marine squads walk to board it from t 0 (`set_boarding`, no squad order); APC order to 150 m east at `BOARDING_APC_ORDER_SECONDS` 2 s (user: "make the infantry start moving first ... then start apc"; `scenario_order_seconds`, sim.c `give_late_orders`; arrival counts from that order). Index 14, jitter key 15. Left out of the main replay (`LEFT_OUT_SCENARIOS`); on the Close Quarters page. Marines walk, so no order-time stamps. |
 
 ### Runs, metrics and replay
 - Run and display order: `SCENARIO_RUN_ORDER` in `simulator/src/scenarios.c`.
@@ -3983,7 +4859,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - local check: no console errors.
     - Replaced by the infantry switches in version 152.
 - `--orcaskip`:
-  - `formation_compute_orca_velocity` (avoidance.c) adds no line for a neighbor when `can_reach_within` stays ≥ r (radii + `orca_margin_meters`)
+  - `formation_compute_orca_velocity` (avoidance.c) adds no line for a neighbor when `can_reach_within` stays ≥ r (radii + `orcaMarginM`)
   - 2026-11-27; in review, default off, mod ini `orcaskip = off`.
     - User: in straightline, the first 3 s show much avoidance; units should go straight with this much space.
     - Asked: "Skip safe neighbors", name `--orcaskip`.
@@ -3995,7 +4871,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - tangent at the VO point nearest the current relative velocity, on the truncation disc
   - Stop at own parking:
     - toward a still unit
-      - `get_stop_seconds` ends the checked path when the unit comes level with its own final parking position (`unit->parking_position`)
+      - `get_stop_seconds` ends the checked path when the unit comes level with its own final parking position (`unit->parkingPosition`)
       - if that position lies within one unit radius of the preferred line and ahead.
     - 2026-11-27; user: in parkend, units went around their parking position, then back; they should stop at it.
       - Asked: "Stop at own parking", "Part of --orcaskip".
@@ -4029,7 +4905,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - user: "move ahead seems to hold back squads for too long"; fix built as `--sidebyside`, see "Side by side" under Passing
     - every tick predicts a meeting at the first step
       - because neighbor capsules already overlap (18 m apart < 2 × 9.6 + 2), and the passing squad is predicted at top speed while it still accelerates.
-      - `first_wait_travel` 0, wait 0.25–0.5 s, lateral −18 m, ahead 24 → 60 m
+      - `firstStopTravelM` 0, wait 0.25–0.5 s, lateral −18 m, ahead 24 → 60 m
     - Prototype `MA_SKIP0=1`, 50 seeds coord: bmpx 3.7 → 14.3, corridor slower (bmpx 0 → 7.52) → not used.
       - no yield for a same-way meeting whose first wait is at the first step
     - `MA_SKIP0=2` = `--sidebyside`
@@ -4055,7 +4931,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
         - Radius = body radius + 2 × moving unit radius (2 m for marines).
         - and only cells whose center lies inside (`stamp_parking_disc` `is_center_test`)
     - 2026-11-27; user: infantry plans tightly around parked units; one infantry unit width beside the parked tank is enough.
-    - everyone else: + `PARKED_STAMP_MARGIN_METERS` 1 m, every touched cell.
+    - everyone else: + `parkedStampMarginM` 1 m, every touched cell.
     - Free-parking overlap tests and move-ahead discs unchanged.
     - A parked foot unit can leave no stamped cell (cell center up to 4.4 m from any point of its cell).
     - First rule (0.5 m margin, touched cells): almost no effect.
@@ -4065,14 +4941,17 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
     - closequarters seed 28: 2 squads never arrive.
 - `--squadboarding` (`switches_is_squad_boarding_on`, 2026-11-27; user: "make infantry units all board if at least one boarded"; asked: "At once, anywhere", "All squads", "Game and simulator"; default off in code, gcmod.ini `squadboarding = on`):
   - Game boarding: docs/game/entities.md "APC boarding".
-    - three steps: carrier `+0xac` = target (`ENTITY_CARRIER`), APC reference 0x50de30, entry message 0x61 through 0x4ee960 and 0x4f1cf0
+    - three steps: carrier `+0xac` = target (`entityCarrier`), APC reference 0x50de30, entry message 0x61 through 0x4ee960 and 0x4f1cf0
   - Mod:
     - per squad, for each carried member, each alive member on the ground whose mover target is that carrier gets the same three steps (`gc_board_member`)
     - `squad_boarding_note_frame`, mod/gameplay/squad_boarding.c; called at frame end in core.c after `crush_note_frame`, only in a mission with the mod on, and only with a server and session
     - log line "squad boarding: N more units of squad S boarded".
     - TODO: confirm that the boarded units hide and come out again as with normal boarding.
+    - `boardingactivetest` (`switches::is_boarding_active_test_on`, default true, ini only; 2026-12-20, review open choice):
+      - on: the unit test is `gc::isOnGround`, which adds the entity active flag; off: alive, mover, no carrier.
+      - no simulator effect: simulator units have no active flag.
   - Simulator (`boarding_board_if_close`, simulator/src/game/boarding.c):
-    - the other chasing members with the same carrier get `is_carried` in the same tick.
+    - the other chasing members with the same carrier get `isCarried` in the same tick.
   - Close Quarters page version 20 (after `--infantrysquads` was removed); 8.5 MB.
     - "New features" = `--infantrymates`, `--infantrystamp` (new rule), `--squadboarding`.
     - Seed tabs `marineorders` 94, `closequarters` 10, `boarding` 3.
@@ -4114,7 +4993,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
       - both squads lay out around one APC center, spots overlap, members block each other until arrival
     - hand-back at anchor end (current): form 10.0 / 13.2, coord 11.3 / 14.2.
   - Formation chase:
-    - carrier > 2 radii from `squad->destination` → `destination` = carrier position, `is_rerouting`, `sim_start_route_search` (re-route search; the squad keeps its old route meanwhile)
+    - carrier > 2 radii from `squad->destination` → `destination` = carrier position, `isRerouting`, `sim_start_route_search` (re-route search; the squad keeps its old route meanwhile)
     - 2026-12-04; kept after the replay check despite the slower mean boarding (user: "Keep it").
       - User: can infantry chase the APC while keeping formation? Then "Yes, build it".
       - Answers: "Part of --formationboarding" (no own switch, so no A/B by switch), "Current APC position".
@@ -4261,9 +5140,9 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - Slowdown at a formation switch: switch to and from column formation is instant
     - found during `--regroup`/`--closeup`; temporary prints, removed; scratchpad `file/switches.py`, `file/catchup.py`; 30 seeds, C
     - column formation slots lie far back (medium column position 3 ≈ 47m behind the anchor at 20 m/s) vs ±~5m in square formation
-    - on leaving column formation the rear member is ~29m behind its new slot → lag wait crawls at `CRAWL_FRACTION` 0.25 every time
+    - on leaving column formation the rear member is ~29m behind its new slot → lag wait crawls at `crawlFraction` 0.25 every time
     - tanks brake at once but gain only acceleration − friction (medium 5 m/s²) → leaving column formation loses far more anchor time than entering.
-    - Below `LAG_WAIT_METERS` 8m only the lag factor (≤`LAG_SLOWDOWN_FRACTION` 0.1) slows the anchor
+    - Below `LAG_WAIT_METERS` 8m only the lag factor (≤`lagSlowdownFraction` 0.1) slows the anchor
       - → last 8m of a catch-up take about as long as the 20m before.
     - Faster close-up costs arrival: squads stretch out again at the next column formation.
 - Lessons: steering toward avoidance velocity while re-orienting freezes units
@@ -4422,11 +5301,11 @@ Parts: requirement and measurement
     - wave 1 to a grid 300 m east (same place index)
       - wave 2 to the mirrored place of that grid (index 31 − i, crossing traffic)
       - wave 3 back to the start grid.
-- Simulator limits raised: `MAX_SQUADS` 8 → 32, `MAX_UNITS` 48 → 256, `MAX_TIMED_ORDERS` 32 → 128
+- Simulator limits raised: `maxSquads` 8 → 32, `maxUnits` 48 → 256, `maxTimedOrders` 32 → 128
   - `game_image.c` first in `SOURCES` (simulator/build.sh)
     - Because the larger `sim_units`/`sim_squads` arrays of sim.o would otherwise push `game_image_space` past 0x400000.
       - gc.exe `SizeOfImage` 0x852000, space 0xd00000.
-  - Job ring `MAX_JOBS` 32 = `MAX_SQUADS` (at most one threaded set-up per squad per tick).
+  - Job ring `maxJobs` 32 = `maxSquads` (at most one threaded set-up per squad per tick).
 - Result (20 seeds coord, 2026-11-20): every squad arrives
   - far over the 1 ms budget (90 % of order ticks, 29 % of moving ticks)
   - moving time 90 % in `coordination_avoid_moving_ahead`, 94–98 % of it wait predictions
@@ -4451,7 +5330,7 @@ Parts: requirement and measurement
       - the `_Thread_local` lane arrays
   - see Rejected features.
   - Kept in workers.c: `count_job_threads`
-  - `workers_stop` public, called by `stop_core` before each core unload, removes its console and crash handlers.
+  - `workers_stop` public, called by `stopCore` before each core unload, removes its console and crash handlers.
 - Details below as measured before the decision.
 - Request (user): propose ways to reduce slow frames without adding delay; thread as much as possible; try all, with switches.
   - Switch names mine (TODO: confirm with user).
@@ -4465,9 +5344,9 @@ Parts: requirement and measurement
 - Mod:
   - bridge.c `set_up_squad_route` threads the set-ups of the orders of a frame with `setupthreads` (re-routes stay serial)
     - `finish_frame_set_ups` before the coordination
-  - `stop_core` calls `workers_stop` (joins threads before unload; handlers removed at stop). gcmod.ini: `setupthreads`, `finishthreads`, `predictthreads`, `predictstop` = off.
+  - `stopCore` calls `workers_stop` (joins threads before unload; handlers removed at stop). gcmod.ini: `setupthreads`, `finishthreads`, `predictthreads`, `predictstop` = off.
   - Load test not run: `mod/tools/loadtest.py` pointed to a Steam folder that does not exist here (tool removed 2026-11-27).
-- Shared code: `ThreadedSetUp`, `formation_submit_threaded_smoothing`, `formation_finish_threaded_set_up` moved to formation.c (sim + mod); workers.c `count_job_threads`, `workers_stop` public, `MAX_JOBS` 32 → 128.
+- Shared code: `ThreadedSetUp`, `formation_submit_threaded_smoothing`, `formation_finish_threaded_set_up` moved to formation.c (sim + mod); workers.c `count_job_threads`, `workers_stop` public, `maxJobs` 32 → 128.
 - Identity: `--predictstop`, `--predictthreads` alone 0 differ vs v1.0; `--finishthreads` differs from the serial set-up in all `--lanes off` runs (cause not found, TODO: confirm).
 - Timing (stress 5 seeds): none of the three cut the count of ticks over 1 ms much (3880 → 3642 per run with all three; squad batches of 8–31 pairs still ~1 ms at 32 squads); reasons per switch: Rejected features "Computation cost".
 
@@ -4485,7 +5364,7 @@ Parts: requirement and measurement
 - Request (user): "Implement Stop failed smoothings early"; approved (user: "keep it and accept"). Switch name mine (TODO: confirm with user).
 - Finding (probe, 100 seeds coord): every failed smoothing lacks body clearance at every displacement iteration 2–60; every successful one has it from iteration 6 on, except ridge seed 99 squad 1 (lost and regained it by turns; body-clear at iteration 60 by chance).
 - Rule (`run_displacement_iteration`, smoothing.c):
-  - Curve still without body clearance after `BODY_PATIENCE_ITERATIONS` (10) displacement iterations → the displacement phase ends.
+  - Curve still without body clearance after `bodyPatienceIterations` (10) displacement iterations → the displacement phase ends.
     - Route unchanged (same result as a failure after 60). 10 chosen for margin.
   - patience 4 would stop 112 successful smoothings, 5 would stop 10; ridge seed 99 regained clearance late
 - Check: off = build before (63 run pairs, 0 differ).
@@ -4521,9 +5400,9 @@ Parts: requirement and measurement
   - Widen stop: widening ends a set number of iterations after its last better curve. 30: changes no route (20 and 10 change a few).
     - no switch since 2026-11-16 (user)
       - was `--widenstop`
-      - `WIDEN_PATIENCE_ITERATIONS` 30
+      - `widenPatienceIterations` 30
       - maximum unchanged:
-        - up to `SMOOTHING_ITERATIONS` 60 displacement iterations, then up to 100 widening iterations, widening steps only in the first `WIDEN_ITERATIONS` 40
+        - up to `smoothingIterations` 60 displacement iterations, then up to 100 widening iterations, widening steps only in the first `widenIterations` 40
   - Ray arithmetic (exact): a cell skip starts from the cell of the probe, rays multiply by 1/direction, own round-up instead of MinGW `ceilf`.
   - All exact steps: output identical.
   - Rejected (see Rejected features): stopping displacement iterations early; `--arcturns` (option 1); `--mergewiden` (option 2).
@@ -4532,7 +5411,7 @@ Parts: requirement and measurement
 ### Resolution and parameter scans (2026-11-15)
 - Curve position spacing scan 2026-11-15: 4 m kept (lowest stops, bmpx and onset)
   - User: scan sample resolutions from 0.5 to 20 m.
-    - `CURVE_POSITION_SPACING_METERS` 0.5–20 m; bends still measured over ±8 m; 100 seeds coord.
+    - `curvePositionSpacingM` 0.5–20 m; bends still measured over ±8 m; 100 seeds coord.
   - ≤ 2 m slower and drives worse
   - ≥ 8 m more bmpx and time in blocking terrain (clearance is only tested at curve positions)
   - 6 m ≈ 4 m quality with a faster order tick. 1 m drives far worse than 0.5 m.
@@ -4544,7 +5423,7 @@ Parts: requirement and measurement
     - Point counts can stay, computed from the resolution.
     - The code handles any route length.
   - smoothing.c, lanes.c, coordination.c; older entries use the old count names, e.g. `BEND_STENCIL_SAMPLES`, `PUSH_SPREAD_AFTER`
-  - Spacings: control 16m, curve positions 4m, lane cross-sections 2m on every route up to 8km; longer routes scale all of them by length / 8km. Before: coarser above ~2km, lanes cut off after 8km. `MAX_WAYPOINTS` 512 → 4096 (~2MB more static data, still below the game image at 0x400000).
+  - Spacings: control 16m, curve positions 4m, lane cross-sections 2m on every route up to 8km; longer routes scale all of them by length / 8km. Before: coarser above ~2km, lanes cut off after 8km. `maxWaypoints` 512 → 4096 (~2MB more static data, still below the game image at 0x400000).
   - Kept as counts: structure and capacity values (B-spline piece, pinned curve ends, `ROUTE_POSITION_COUNT`, memo/cache sizes, bisection steps).
   - Checks: output identical vs the build before (scenario routes < 2km). Long-route path (both limits set to 300 m in a test): every squad arrives; more time in blocking terrain (coarser resolution, expected).
 - Distance-parameter scan 2026-11-15 (user: "Perform a parameter scan for all these resolutions"; one parameter at a time, 100 seeds coord): no variant beats the defaults on every metric; nearly every gain in arrival, stops or bmpx costs time in blocking terrain; defaults kept.
@@ -4556,7 +5435,7 @@ Parts: requirement and measurement
   - the start size fits most smoothings (the `clearance_memo` comment says "most", user wording).
 
 ### Displacement reach (2026-11-15)
-- Displacement reach 2026-11-15: one displacement reach `DISPLACEMENT_SPREAD_METERS` 64m (4 control points) on both sides
+- Displacement reach 2026-11-15: one displacement reach `displacementSpreadM` 64m (4 control points) on both sides
   - first behind the switch `--shortpush` (on 64m, off 80m `LONG_PUSH_SPREAD_METERS`), switch and 80m constant removed (see Rejected features).
   - Mechanism: spreads count control points from `spot_index` (floor of the spot position; spot lies a fraction f past it), fade from the spot
   - behind it, 4 points reach 4+f ≥ every point with fade > 0
@@ -4569,8 +5448,8 @@ Parts: requirement and measurement
   - Kept 64m.
   - Redundant parameters:
     - displacement reach ≥ the fade (80m) changes nothing, because the cosine fade is 0 there (before 80/96m, after 96/112m = default byte for byte)
-      - so the old `PUSH_SPREAD_AFTER_METERS` 80 = `DISPLACEMENT_FADE_METERS` had no effect of its own (now one reach `DISPLACEMENT_SPREAD_METERS` 64m)
-    - `AVERAGE_WINDOW_METERS` > `COLUMN_WINDOW_METERS` (8m) = 8m, because the average loop only visits the column window (10m and 14m identical).
+      - so the old `PUSH_SPREAD_AFTER_METERS` 80 = `displacementFadeM` had no effect of its own (now one reach `displacementSpreadM` 64m)
+    - `averageWindowM` > `columnWindowM` (8m) = 8m, because the average loop only visits the column window (10m and 14m identical).
     - Interactions between parameters not tested.
 
 ### Start delay and search budget (2026-11-15)
@@ -4640,7 +5519,7 @@ Ablations of 2026-11-14 to 2026-11-16 (100 seeds unless stated); their results a
   - User: does `--parkrobust` clash with `--detour` when a unit is stuck? 100 seeds coord, 2×2.
   - `--parkrobust` acts only in coord, so form has no overlap.
   - Code logic (user: "check the game logic"; not seen in runs):
-    - park leeway counts a member as parked when it is stopped on its final parking position, turns on the spot (`is_turning_on_spot`) or circles tightly
+    - park leeway counts a member as parked when it is stopped on its final parking position, turns on the spot (`isTurningOnSpot`) or circles tightly
   - a stuck unit stopped by the brake check that turns toward its target counts, one that stands without turning does not. (1) Flicker: anchor at the route end + stuck unit turning on the spot → squad settles → `coordination_reroute_around_parked`
     - after `IGNORE_LAG_SECONDS` the anchor drives on past a stuck laggard
   - its detour then moves it → not parked → unsettled
@@ -4681,7 +5560,7 @@ Ablations of 2026-11-14 to 2026-11-16 (100 seeds unless stated); their results a
     - was "teleport fix"; user: "should never happen"; headonvalleys seeds 66/76, 51/372m in one tick
     - the game's ray cast returned the first cell of blocking terrain along that grid line 55/381m away, and the slide set x there.
     - Fix (bug fix, no switch):
-      - in formation modes, a hit cell whose center is >1 cell (`HIT_REACH_CELLS`) from the ray counts as clear (`measure_segment_distance`)
+      - in formation modes, a hit cell whose center is >1 cell (`hitReachCells`) from the ray counts as clear (`measure_segment_distance`)
     - base game keeps the game's behavior.
     - Check: no per-tick step >3m after the fix.
   - Corner cut: base game route (2087,831)→(2013,838)→(2007,680) went 74m due west then 158m south (base game same route)
@@ -4902,7 +5781,7 @@ Built and tested, then removed or never made default; kept so they are not tried
 
 ### Coordination: parked squads
 - `--parkedgap`:
-  - `stamp_unit` stamped parked bodies + 2 m instead of `PARKED_STAMP_MARGIN_METERS` 1 m
+  - `stamp_unit` stamped parked bodies + 2 m instead of `parkedStampMarginM` 1 m
     - to close narrow gaps between parked squads where units got stuck in game.
   - 2026-11-23; removed (user): "remove --parkedgap"; installed once in game
   - Why: user removed it
@@ -4935,11 +5814,11 @@ Built and tested, then removed or never made default; kept so they are not tried
 
 ### Faction tuning
 - Phoenix set of the faction tuning:
-  - `squeezed_gap_meters` 9, `pursuit_look_seconds` 1.6, `column_gap_radii` 3.4, `pursuit_slot_meters` 2, `corner_cut_margin_meters` 12.
+  - `squeezedGapM` 9, `pursuit_look_seconds` 1.6, `columnGapRadii` 3.4, `pursuitSlotM` 2, `cornerCutMarginM` 12.
   - 2026-11-19; removed (user, replay version 118): Phoenix keeps the Mod values; the new ones are not better.
   - Why: not better in the replay, although the scan totals were (300 seeds coord: never 75 → 20, bmpx 78.2 → 32.0).
-  - Round-4 candidates (`far_bend_look_seconds` 1.6, `column_gap_radii` 4.0) not tested further.
-- Crayven and Phoenix values of the second faction tuning pass: Crayven `lag_wait_meters` 16 → 8, Phoenix `corner_cut_margin_meters` 8 → 4.
+  - Round-4 candidates (`far_bend_look_seconds` 1.6, `columnGapRadii` 4.0) not tested further.
+- Crayven and Phoenix values of the second faction tuning pass: Crayven `lagWaitM` 16 → 8, Phoenix `cornerCutMarginM` 8 → 4.
   - 2026-11-30, as `--factionretune`; rejected (user): "keep new tuning for order, revert for crayven and phoenix"; switch removed
   - Bad results: Crayven with 8: `singleunits` seed 87 command APC (single unit) never arrived (32.6 s with 16; cause not checked), worst-run regressions `mixedgroup` 60 medium +27.2 s, `lightline` 17 light +20.9 s, `ridge` 55 medium +19.2 s
   - Phoenix with 4: sepmax 461.2 → 476.2 (50 seeds coord), only stops better at paired |z| ≥ 2.
@@ -5072,7 +5951,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - 2026-11-20; removed (mine); v11 work for headon seed 34
   - Why: own-squad ORCA shuffles right after the start
   - 100 seeds no rules 1525.0 → 1551.8 (headonheavy +10.5 s, heavies +13.7 s)
-  - kept only as the wrong-side retry (`EARLY_SIDE_STAMP_RADII` 3).
+  - kept only as the wrong-side retry (`earlySideStampRadii` 3).
 
 ### No encircling (`--noencircle`, 2026-11-28; rejected by the user: "reject it, did not fix the issue"; code removed)
 - Request (user): Order corridor seed 0, ~8 s: the 2 heavies pass lagging light unit 7 on both sides.
@@ -5142,7 +6021,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Known limit: a `D_tree_12` square across a thin cliff line could cut it.
 - Procedural trees: crossed quads drawn by the mod; planted after `CL_Session::SetupWorld` (0x4a1640) in noise woods with empty plains.
   - Design and model sizes: docs/PROCEDURAL_TREES.md at the tag.
-  - Not game props: the fog of war dimming stops above 8192 static models (`MAX_SHOWN_MODELS`).
+  - Not game props: the fog of war dimming stops above 8192 static models (`max_shown_models`).
 - Kept in the mod: the texture table crash fix (`game_textures.c`) and the grid hash in the clearance cache key.
 
 #### Large fonts (Orbitron)
@@ -5171,7 +6050,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - The log showed the Crayven large font loaded at game start.
       - `large font: ... for gfx/ingameinterface/_crayven/font/font_igui.tga`
     - Tool and core made generic: any game font path
-    - `MAX_HD_FONTS` 16.
+    - `maxHdFonts` 16.
     - Menu font colors (fill, shadow): font_mui (155, 218, 244) like font_igui, font_mui_white (255, 255, 255), _ond and _px variants per faction.
   - White set (user: "here they are"): `font_mui_white` 2000x711, `_ond` and `_px` 1500x534, RGBA
     - aspect 2.809 against 2.813 of the game font: at most 0.14 game pixel off at the bottom row after the resize
@@ -5259,7 +6138,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - alone it still jammed one `headonvalleys` squad.
 - Fog of war line of sight: per unit a cached viewshed mask up to 800 m, recomputed when the unit moved > 3 m, at most 8 per frame, 256 masks.
   - 2026-12-02; removed the same day (user: "remove the line of sight feature"), before any test; mod/graphics/fog/fog_sight.c deleted
-  - eye = game sight eye, docs/game/aiming.md "Sight"; target 2 m above the ground; rings around the eye cell, "XDraw" horizon blend; 50 m radial fade, then a 25 m binomial blur
+  - origin = unit firing point, docs/game/aiming.md "Sight"; target 2 m above the ground; rings around its cell, "XDraw" horizon blend; 50 m radial fade, then a 25 m binomial blur
   - Cost: 0.032 ms per mask at 300 m.
   - Why: user decision, no reason given
   - units reveal the plain view range circle again.
@@ -5389,7 +6268,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - mod/pathfinding/coordination/moving_ahead.c; coord only; needs `--parkreroute`, `--parkrobust`
   - segment one half width inside rear/front ends, radius half width
   - other squads get lead/lag `TIME_MARGIN_SECONDS` 0.5 s
-  - meeting = bodies closer than `GAP_METERS` 2 m
+  - meeting = bodies closer than `gapM` 2 m
   - step `STEP_SECONDS` 0.25 s, up to `MAX_PREDICTION_SECONDS` 120 s
   - a squad counts only until its arrival.
     - final parking positions left to park ahead:
@@ -5408,17 +6287,17 @@ Built and tested, then removed or never made default; kept so they are not tried
     - Check: within needed gap + 6 cells of the current route (`is_route_close`, v6), new arrival ≤ old arrival (incl. wait) − `MIN_GAIN_SECONDS` 1 s (`is_route_earlier`), and no meeting with any coordinated moving squad at any step until own arrival.
       - `avoid_met_squad`; a met squad gets one more search around its corridor, v6
     - Taken → real re-route (`sim_start_route_search`), stamping the discs stored at the trial through search and set-up
-      - flag `is_move_ahead_reroute`, cleared at `start_squad_move`, `fail_move`, rejection, other re-route triggers, orders
+      - flag `isMoveAheadReroute`, cleared at `start_squad_move`, `fail_move`, rejection, other re-route triggers, orders
     - no second check since v5. Rejected → squad unchanged (only the pair flag). Head-on pairs: see v5 below.
-  - Yield: the squad of the pair with the shorter useful wait gets `yield_speed_cap` = travel to its first wait / (time of first wait + wait)
+  - Yield: the squad of the pair with the shorter useful wait gets `yieldSpeedCap` = travel to its first wait / (time of first wait + wait)
     - no re-route; predicted wait ≥ `MIN_YIELD_WAIT_SECONDS` 0.5 s, re-route trials need ≥ 2 s
-    - `is_yielding_to`: both waits predicted; wait = `LARGE_VALUE` when the other would still meet the waiting formation (`is_met_while_waiting`, oncoming squad on the same route); tie → higher squad index
+    - `is_yielding_to`: both waits predicted; wait = `largeValue` when the other would still meet the waiting formation (`isMetWhileWaiting`, oncoming squad on the same route); tie → higher squad index
     - `coordination_coordinate_squads` applies it in the next tick (before `update_give_up`, so the give-up timer covers it).
-    - Kept yield (v3, `yield_to_index`): the squad keeps yielding to that squad while any wait is predicted
+    - Kept yield (v3, `yieldToIndex`): the squad keeps yielding to that squad while any wait is predicted
     - the other squad counts it as giving way, also for `YIELD_HOLD_SECONDS` 2 s after the yield ends (v12, `last_yield_seconds`).
   - Fixes during the build: (1) corridor 16 s → until the predicted old-route arrival
     - ridge seed 62: new route rejoined the heavy path past the corridor end, met it after 46 s
-    - (2) trial search first: a rejected re-route had side effects (`is_rerouting` stayed set → later stamps/detours differed)
+    - (2) trial search first: a rejected re-route had side effects (`isRerouting` stayed set → later stamps/detours differed)
     - (3) new-route prediction starts the anchor at the route start with the current formation reach
       - was front at the start: corridor trials passed on identical routes
     - (4) corridor stamps also during the set-up.
@@ -5429,20 +6308,20 @@ Built and tested, then removed or never made default; kept so they are not tried
   - rejections = "slow" or no path.
     - waiting cheaper than any detour, but nothing made the squad wait
     - corridor over the whole path of the other closed own start or destination
-- Version 2 (current): windowed corridor + yield + either squad may try (see Rule). First form of the yield (yielder only, wait test missing): the waiting squad got hit by the oncoming one in head-ons → `is_met_while_waiting`.
+- Version 2 (current): windowed corridor + yield + either squad may try (see Rule). First form of the yield (yielder only, wait test missing): the waiting squad got hit by the oncoming one in head-ons → `isMetWhileWaiting`.
 - v5:
   - pair re-route (`try_pair_routes`):
     - when the first predicted wait is head-on
       - both squads run trial searches
       - each around discs along the other route over the corridor window
-      - moved by half the needed gap (`(w_own + w_other + GAP_METERS) / 2`) to its own left
+      - moved by half the needed gap (`(w_own + w_other + gapM) / 2`) to its own left
       - radius twice that half (so each route passes ≥ half the gap to its right)
   - User: in headon scenarios only one unit detours; both should, to minimize each squad's route change.
-  - `is_head_on`: front directions more than 135° apart, `HEAD_ON_COSINE` −0.7
+  - `isHeadOn`: front directions more than 135° apart, `headOnCosine` −0.7
   - taken when both routes exist, their gains add up to ≥ `MIN_GAIN_SECONDS` (the other squad's own wait can be under 2 s; headon seed 0: 1.75 s), they do not meet each other, and neither meets another moving squad
-  - else single trial as before. Stamps now stored as discs in the squad at the trial (`move_ahead_stamp_centers`; corridor parking disc dropped), so the real search and set-up stamp the same discs even when the other squad searches too
+  - else single trial as before. Stamps now stored as discs in the squad at the trial (`moveAheadStampCenters`; corridor parking disc dropped), so the real search and set-up stamp the same discs even when the other squad searches too
   - the second check of the real route removed (the trial is the check).
-    - The first form also paired on `is_met_while_waiting`.
+    - The first form also paired on `isMetWhileWaiting`.
       - This gave same-way pairs where a faster rear squad would run into the waiting front squad (corridor seed 4: light 64.4 s).
       - → Head-on only.
 
@@ -5457,19 +6336,19 @@ Built and tested, then removed or never made default; kept so they are not tried
   - (1) Head-on detour: v5 29.8 / 29.1 m
     - smoothed route, max distance from old route; half gap 10.6 m in headon seed 0
     - cause = search discs end half gap past the other route, cells stamped where touched (up to 1 cell diagonal past the disc), search corner gap 2r
-      - then smoothing keeps formation clearance (half width + max radius + `LANE_MARGIN_METERS` 1.5 m) from the stamps = about another formation width.
+      - then smoothing keeps formation clearance (half width + max radius + `laneMarginM` 1.5 m) from the stamps = about another formation width.
     - Fix: per-disc radii, search vs set-up
-      - `move_ahead_stamp_radii`, `move_ahead_set_up_stamp_radii`, sim.h; `coordination_stamp_parked_for_search`, stamping.c, used by `sim_start_route_search`, `update_search`, `mover_search_path`
+      - `moveAheadStampRadii`, `moveAheadSetUpStampRadii`, sim.h; `coordination_stamp_parked_for_search`, stamping.c, used by `sim_start_route_search`, `update_search`, `mover_search_path`
     - pair search radius = needed gap − corner gap of the front unit
     - set-up radius = search radius − (own half width + 1.5 m).
   - (2) Light tanks re-routed through another valley: trial route deviation from the current route 148–154 m (corridor), 696 m (ridge seed 55).
     - Fix:
-      - `is_route_close` rejects trial routes farther than needed gap + `DEVIATION_MARGIN_CELLS` 6 cells (37.5 m) from the current route (sampled every 4 m)
+      - `is_route_close` rejects trial routes farther than needed gap + `deviationMarginCells` 6 cells (37.5 m) from the current route (sampled every 4 m)
     - 6 cells lie between local corridor detours (≤ +37 m past needed gap + 2 cells) and valley switches (≥ +107 m).
   - (3) Heavies seed 85: pair 0/1 rejected because squad 0's pair route met crossing squad 2
     - then squad 1 re-routed alone around squad 2 (its route also cleared 0).
     - Retry around squad 2's corridor made the pair routes meet each other.
-      - `avoid_met_squad`, `MAX_TRIAL_SEARCHES` 2, `CORRIDOR_STAMPS` 64 discs per corridor
+      - `avoid_met_squad`, `maxTrialSearches` 2, `corridorStamps` 64 discs per corridor
     - Fix: pair check counts a third squad as passed when either side could wait for it without being met while waiting (`can_either_wait`; yield handles it later)
     - retry kept for both trial kinds.
   - Cost of (2): without a passing rule the light squad follows the slower squads in their valley (corridor), the ridge medium follows the heavy. Trial ticks now run up to 4 searches (pair × 2; timing not measured). Replay version 135 ("New features" = rules off + moveahead v6; same seed tabs as 134).
@@ -5485,11 +6364,11 @@ Built and tested, then removed or never made default; kept so they are not tried
     - Fix: cap uses only the first wait without a break (`first_wait_length_seconds`).
   - (2) Cause: v6 search radius minus corner gap also shrank the set-up radius (edge 7.5 m to own left of the other route) → smoothed routes drifted back. Fix: set-up radius = needed gap − (own half width + 1.5 m) again (independent of the search radius).
   - (3) Prediction: a squad that arrives stands at its final parking positions
-    - `parker`, member bodies, `does_capsule_meet_parking`, gap 2 m as park ahead's `PARKED_ROUTE_MARGIN_METERS`
-    - `coordination_predict_wait` ends at the first block (`is_blocked_by_parking`, `blocked_seconds`)
+    - `parker`, member bodies, `does_capsule_meet_parking`, gap 2 m as park ahead's `parkedRouteMarginM`
+    - `coordination_predict_wait` ends at the first block (`isBlockedByParking`, `blocked_seconds`)
       - waits count only the moving formation (yield and trials unchanged by parking).
     - Block within `PARKING_LOOK_SECONDS` 16 → `reroute_around_parking` = park ahead's action
-      - sets `is_avoiding_parking`, re-route without trial, once per other squad and order
+      - sets `areParkingSquadsAvoided`, re-route without trial, once per other squad and order
     - `coordination_avoid_parking_ahead` off when `--moveahead` and `--parkrobust` are on.
     - Trial meeting checks leave parking out.
   - Tried first:
@@ -5505,10 +6384,10 @@ Built and tested, then removed or never made default; kept so they are not tried
 - v9: pair search for every meeting with front directions more than 45° apart at the first wait
   - User, 2026-11-20: all squads should move their routes; mostly one adapted to all the others.
     - Asked how squads share; user chose "Both keep right".
-  - `is_other_direction`, `SAME_WAY_COSINE` 0.7; was head-on only, 135°
+  - `is_other_direction`, `sameWayCosine` 0.7; was head-on only, 135°
   - stamps now along the own route over the own section of the meeting window, `shift` to the own left
     - search radius 2 × shift − corner gap, set-up radius 2 × shift − (half width + 1.5 m)
-  - shift (`get_pair_shift`): head-on (`HEAD_ON_COSINE` −0.7) = half needed gap
+  - shift (`get_pair_shift`): head-on (`headOnCosine` −0.7) = half needed gap
   - crossing = max.
     - half gap, wait of the squad that passes second / (1/v_own + 1/v_other)
     - keeping right, the squad from the other's right passes first: `det2(own, other) > 0` → own second
@@ -5523,14 +6402,14 @@ Built and tested, then removed or never made default; kept so they are not tried
   - headon 34, 85: only one unit moves, and it ends on the other side from its start.
   - heavies 0: the north squad again reroutes alone.
   - Crossings (front directions 45°–135° apart): no trials, yield only (v9 crossing pairs removed). Same way: single corridor trial as before.
-  - Head-on: pass side = side on which the other front already lies at the first wait (`lateral_meters`, `get_pass_side`; same from both squads)
+  - Head-on: pass side = side on which the other front already lies at the first wait (`lateralM`, `get_pass_side`; same from both squads)
     - pair and single head-on trials stamp discs along the own route on the other side, starting a disc radius ahead of the own front
       - `add_side_stamps`; pair shift half gap, single shift whole gap
       - discs over the members made the search leave on the near side
     - `is_route_close` rejects routes whose farthest point lies on the wrong side (`measure_polyline_offset`)
     - pair tries the other side when the first fails.
       - headon seed 0: light's right had no room → its route went 39 m left → both now pass on their left, 18.9 / 18.0 m
-  - `DEVIATION_MARGIN_CELLS` 6 → 3 (headonvalleys single detours 44 m > needed gap 21.3 + 18.75 → rejected; routes unchanged there).
+  - `deviationMarginCells` 6 → 3 (headonvalleys single detours 44 m > needed gap 21.3 + 18.75 → rejected; routes unchanged there).
   - Headon seed 34, heavies seed 85: pair rejected on both sides, single head-on trial taken (34: medium 29.3 m right; 85: squad 1 53.5 m right); fixed in v11. Heavies seed 0: head-on pair 1–2 both move (44.9 / 27.3 m), crossing squad 0 keeps its route and yields.
   - Replay version 140. Temporary prints added: `DEBUG moveahead deviation`, `DEBUG moveahead pair reason`.
 
@@ -5551,7 +6430,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - Fix:
       - per pass side
         - A squad whose pair route strays to the wrong side (`is_route_on_wrong_side`) searches once more.
-          - Its discs start `EARLY_SIDE_STAMP_RADII` 3 disc radii ahead of its front end.
+          - Its discs start `earlySideStampRadii` 3 disc radii ahead of its front end.
     - the other squad keeps its discs.
   - Rejected: crossing third squad passed, side discs from the front for every head-on trial (see Rejected features, Move ahead).
     - Discs from 1 radius ahead in the retry: own-squad ORCA at the start
@@ -5566,10 +6445,10 @@ Built and tested, then removed or never made default; kept so they are not tried
         - → The other squad became the yielder (`is_yielding_to`) → both capped.
         - Cap from t 2.4 s, first wait ~10 s ahead; 14.7 of 20 m/s.
   - Fix (bug fix, no switch): `is_giving_way_to` also true for `YIELD_HOLD_SECONDS` 2 s after the last yield tick.
-    - `last_yield_seconds[MAX_SQUADS]` in `Squad`, sim.h; reset to `-LARGE_VALUE` at orders: `squad_order_move`, squad.c; order hook, mod/pathfinding/bridge.c
+    - `last_yield_seconds[maxSquads]` in `Squad`, sim.h; reset to `-largeValue` at orders: `squad_order_move`, squad.c; order hook, mod/pathfinding/bridge.c
     - Cross seed 0: only squad 1 slows.
   - Rejected variants (a)–(e) and the every-meeting `--lateyield`: see Rejected features, Move ahead.
-  - New switch `--lateyield`: at crossings only (`is_crossing`), yield cap applied only once below `LATE_YIELD_SPEED_FRACTION` 0.5 of top speed.
+  - New switch `--lateyield`: at crossings only (`isCrossing`), yield cap applied only once below `lateYieldSpeedFraction` 0.5 of top speed.
     - default off, `is_late_yield_on`; name reused, the old `--lateyield` became part of `--crossing` 2026-11-16 and was removed with the rules
     - First form at every meeting: rejected (Rejected features, Move ahead).
   - Hold kept.
@@ -5582,14 +6461,14 @@ Built and tested, then removed or never made default; kept so they are not tried
       - user: "install the mod in the game"; loader, core and ini; ini kept `resolution = 1920x1080`; old files in `previous_mod_versions.zip`, folder `installed_2026-11-19`
 - v13 `--closepass` (user, 2026-11-20: in heavies and headon, less space between passing squads):
   - Switch name mine; default off; mod ini `closepass = off`.
-  - Problem: min body gap (unit distance − both radii) headon seed 0 15.7 m, seed 34 27.0 m; needed gap between route centers = both half widths + `GAP_METERS` 2 m (headon 21.3 m).
+  - Problem: min body gap (unit distance − both radii) headon seed 0 15.7 m, seed 34 27.0 m; needed gap between route centers = both half widths + `gapM` 2 m (headon 21.3 m).
   - Causes: (1) each squad shifts by half the needed gap even when the squads already drive side by side
     - lateral offset at the meeting: headon seed 34 11.8 m, seed 85 18.7 m, heavies 12–22 m
     - (2) search and set-up stamps block every touched cell → routes up to 1 cell past the discs.
       - headon seed 0: half gap 10.6 m, trial route 17.8 / 18.4 m, final route 18.6 m
-  - Rule: shift = needed gap − smaller |lateral offset| of the two predictions + `CLOSE_PASS_MARGIN_METERS` 4 m, at most the needed gap (`get_pass_shift`; pair and single head-on trials)
-    - search and set-up discs −0.5 cell each (`CLOSE_PASS_CELLS`, `CLOSE_PASS_SET_UP_CELLS`)
-    - search radius ≥ `CLOSE_PASS_MIN_RADIUS_CELLS` 2 cells, inner disc edge kept.
+  - Rule: shift = needed gap − smaller |lateral offset| of the two predictions + `closePassMarginM` 4 m, at most the needed gap (`get_pass_shift`; pair and single head-on trials)
+    - search and set-up discs −0.5 cell each (`closePassCells`, `closePassSetUpCells`)
+    - search radius ≥ `closePassMinRadiusCells` 2 cells, inner disc edge kept.
       - 1 cell: headon seed 34 search went around the far side → no trial taken, ORCA 6.6 / 7.5 s, +3 s
   - Check: switch off = v13 baseline build (`compare_builds.py`, 31 pairs, 0 differ).
   - Margin 4 chosen: margins 0 and 2 slowed closequarters (Rejected features, Move ahead). Replay version 145 ("New features" = `--closepass on`). Approved 2026-11-20 (user: "approve. upload on github, v1.0"): default on, mod ini `closepass = on`; released in v1.0.
@@ -5615,13 +6494,13 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Rule:
   - parked area = convex hull of the stopped
     - not carried members of each not-busy other squad (`coordination_find_stopped_hull`)
-    - reach = their max radius + `PARKED_STAMP_MARGIN_METERS` 1 m
+    - reach = their max radius + `parkedStampMarginM` 1 m
   - stamping.c `coordination_shift_parking_positions`; sim squad.c `lay_out_parking_positions`, mod bridge.c `start_formation` and `sim_start_route_search`, before `coordination_free_parking_positions`
   - trigger: any final parking position within reach + own radius of an area (blocking terrain alone does not trigger)
   - search:
     - one shift for all positions
-      - rings `WHOLE_PARKING_RING_METERS` 2 m apart
-      - `WHOLE_PARKING_MAX_RINGS` 25 (50 m)
+      - rings `wholeParkingRingM` 2 m apart
+      - `wholeParkingMaxRings` 25 (50 m)
       - 6 × ring candidates per ring
       - first ring point away from the overlapped area center (`get_ring_offset`, shared with free parking)
       - alternating sides
@@ -5630,7 +6509,7 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Route-end fix: cause = route end at the parked squad edge
   - User: in parkend seed 0, units slow down too early, as if trying to reroute.
   - set-up stamps (parked bodies + 1 m) leave no free range there
-  - `limit_range_changes` (`LANE_SLOPE` 0.3) spreads the narrowing ~40 m back → lanes not wide enough → column formation from ~50 m before the end
+  - `limit_range_changes` (`laneSlope` 0.3) spreads the narrowing ~40 m back → lanes not wide enough → column formation from ~50 m before the end
     - squeeze
     - ORCA slowdown to 2–9 m/s (Mod too, not only New features).
   - Caveat: the moved last segment is not checked for blocking terrain (smoothing and lane clamp only).
@@ -5655,10 +6534,10 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Switch name mine (TODO: confirm with user).
 - Behavior:
   - stamping.c `coordination_free_parking_positions`, after the layout:
-    - A final parking position whose body comes within `PARKED_STAMP_MARGIN_METERS` 1 m of a stopped unit of a parked squad moves.
+    - A final parking position whose body comes within `parkedStampMarginM` 1 m of a stopped unit of a parked squad moves.
       - Those are the units an order search stamps.
-      - It moves to the first free candidate on rings 1–`FREE_PARKING_MAX_RINGS` 12 unit radii out.
-      - `FREE_PARKING_RING_POINTS` 6 × ring candidates
+      - It moves to the first free candidate on rings 1–`freeParkingMaxRings` 12 unit radii out.
+      - `firstRingCandidateCount` 6 × ring candidates
       - starting away from that unit
       - alternating sides
   - sim: squad.c `lay_out_parking_positions`, formation modes; mod: bridge.c `start_formation`, `sim_start_route_search`, on the game's final parking positions
@@ -5676,22 +6555,22 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Decisions (user): one switch for both parts; name `--smoothreorder`; "lead-in point"; test scenario `reorder` (FZ1).
 - Behavior:
   - (1) route.c `route_add_lead_in_points`, after shortening and centered search (shortening would remove them):
-    - points every ≤ `LEAD_IN_STEP_RADIANS` π/4 on the turning circle that leaves the start along the mean velocity
-      - Radius = `LEAD_IN_RADIUS_FRACTION` 0.7 × max over members of speed / (`BEND_SPEED_MARGIN` 0.8 × turn rate).
+    - points every ≤ `leadInStepRad` π/4 on the turning circle that leaves the start along the mean velocity
+      - Radius = `leadInRadiusFraction` 0.7 × max over members of speed / (`bendSpeedMargin` 0.8 × turn rate).
         - Fraction 1.0 until the sharper turn, below.
       - up to the tangent point toward route point 1
-  - new orders only, not re-routes; squad mean member speed ≥ `REORDER_MIN_SPEED` 2 m/s
+  - new orders only, not re-routes; squad mean member speed ≥ `reorderMinSpeed` 2 m/s
   - turn side of route point 1
   - the other side only when route point 1 lies inside the first circle (loop fix, below)
-  - skipped below `LEAD_IN_MIN_SWEEP_RADIANS` 0.2 or when a band of the widest radius crosses blocking terrain
+  - skipped below `leadInMinSweepRad` 0.2 or when a band of the widest radius crosses blocking terrain
   - (2) formation.c `reset_squad_motion`: anchor speed = `get_reorder_speed` (mean member speed, ≤ squad top speed) instead of 0.
   - A single lead-in point one radius ahead (first try) worsened medium and heavy at seed 0 (U-turn hairpin): replaced by the arc.
 - Off = build before (57 run pairs, 0 differ). Constants in PARAMETERS.md "Route smoothing set-up" since approval.
 - Sharper lead-in turn (user, 2026-11-19: the reorder was too wide; take slightly sharper turns to follow orders more closely):
-  - Cause: smoothing.c widening re-widened the lead-in arc toward `full_speed_min_radius + half_width` (the one bend limit of the whole route); `reorder` seed 0: heavy U-turn loop ~40 m out, outer light unit ~35 m past the re-order point.
+  - Cause: smoothing.c widening re-widened the lead-in arc toward `fullSpeedMinRadius + halfWidth` (the one bend limit of the whole route); `reorder` seed 0: heavy U-turn loop ~40 m out, outer light unit ~35 m past the re-order point.
   - Change (part of `--smoothreorder`, no own switch): (1) control points up to the last lead-in point frozen for widening and tightening
-    - `Squad.lead_in_point_count`, `Smoothing.lead_in_control_count`
-    - (2) lead-in radius = `LEAD_IN_RADIUS_FRACTION` 0.7 × current-speed radius (formation.c)
+    - `Squad.leadInPointCount`, `Smoothing.lead_in_control_count`
+    - (2) lead-in radius = `leadInRadiusFraction` 0.7 × current-speed radius (formation.c)
     - squad members slow down in the turn through the bend speed limit (steering.c).
   - Fraction 0.7 kept ("a bit sharper"; freeze alone barely changes the turns, 0.5 gives more stops); cost: `closequarters` slower with more stuck time (cause TODO: confirm). Shown in replay "New features" (version 123), then approved with the rest of the switch.
 - Mod: shared code, so in the core; `smoothreorder = on` in gcmod.ini.
@@ -5723,7 +6602,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - User, in game: after several close reroutes with near destinations, units did a small spin before going.
   - Cause:
     - `route_add_lead_in_points` (route.c) fell back to the other side whenever the first side gave no lead-in points
-      - also when route point 1 needed almost no turn (sweep < `LEAD_IN_MIN_SWEEP_RADIANS`) or the first band crossed blocking terrain
+      - also when route point 1 needed almost no turn (sweep < `leadInMinSweepRad`) or the first band crossed blocking terrain
     - that other-side sweep ≈ 2π → whole squad drives a full loop.
       - light squad at 28 m/s, radius ~13 m, destination ~40 m straight ahead, then drives on
   - Fix: other side only for route point 1 inside the first circle; else first side or no lead-in.
@@ -5748,12 +6627,12 @@ Built and tested, then removed or never made default; kept so they are not tried
   - unit type of the same role, `unit_types_get_faction_type`, units.c
   - Defaults = scenarios as written
   - output identical (compare_runs 20 seeds × 4 setups + 3 traces).
-- Code: `Unit.top_speed` = unit type top speed × profile speed modifier, read every tick wherever the top speed counts.
+- Code: `Unit.topSpeed` = unit type top speed × profile speed modifier, read every tick wherever the top speed counts.
   - Friction cap, AvoidUnits rank, anchor, ORCA, steering limits, coordination, metrics
   - Route and lane geometry (full-speed minimum radius, bend widening, shift transitions) use the top speeds at the set-up
     - so a speed change during a move does not change them (adapting them, `--speedadapt`: Rejected features).
 - Fixes for wide formations (defaults identical): lane free distances measured up to max
-  - `LANE_MAX_DISTANCE_METERS`, outer slot + widest radius + `LANE_MARGIN_METERS`
+  - `minFreeProbeM`, outer slot + widest radius + `laneMarginM`
   - before: a line of 4 Order light tanks, 68 m wide, was squeezed into column formation even in open terrain
   - clearance-test rays up to half the wide passage width
   - crossing search start from the wider half width of the pair.
@@ -5775,7 +6654,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Second pass 2026-11-30: Order value kept; Crayven and Phoenix values rejected.
 - Switch removed: `--factiontuning`, `is_faction_tuning_on`, `DEFAULT_TUNING` (same values as the Phoenix row) and the "second drop" options row
   - User 2026-11-30: remove the faction tuning switch; always on when applicable.
-  - `formation_get_tuning` always returns `FACTION_TUNING[faction]`.
+  - `formation_get_tuning` always returns `factionTuning[faction]`.
   - Check: compare_builds quick set against the build before, 22 pairs 0 differ.
 - Decision (user, after replay version 118): keep the new values for Crayven and Order of the New Dawn; Phoenix keeps the Mod values.
   - → Phoenix row = untuned values (Rejected features); Crayven, Order rows kept.
@@ -5783,7 +6662,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Scan the relevant constants without new logic; separate sets per faction are likely.
   - Then also scan Crayven; then stop the tuning (round 5 stopped, not used).
 - Unit data (units.c): Order radius 5–6.5 m (Crayven 3.5), top speed 25–30 m/s, Order light friction 30 (brakes slowly); Phoenix turn rate 1.1 rad/s, acceleration − friction 1–3 m/s².
-- Code: `FactionTuning` (formation.h), rows `FACTION_TUNING[faction]` in `formation/tuning.c`, `formation_get_tuning(unit_type)`; `UnitType.faction` (units.c); 10 former `#define`s now fields (values: PARAMETERS.md "Faction tuning").
+- Code: `FactionTuning` (formation.h), rows `factionTuning[faction]` in `formation/tuning.c`, `formation_get_tuning(unitType)`; `UnitType.faction` (units.c); 10 former `#define`s now fields (values: PARAMETERS.md "Faction tuning").
 - First pass: round 1: 31 constants × 2–4 values, 100 seeds
   - 2026-11-19; scratchpad `fac/`: `variants.py` one build per constant change, `run_scan.py`, `summarize.py` z-score ranking
   - round 2: wider ranges, 300 seeds
@@ -5791,20 +6670,20 @@ Built and tested, then removed or never made default; kept so they are not tried
   - round 4: all constants again on top of each set, 100 seeds (small gains, not applied).
   - `never` is chaotic (Order variants 2–16 never at 100 seeds)
   - judged on continuous metrics.
-- Sets: Order `brake_look_seconds` 1.6 (nearly all the gain alone) + `pursuit_slot_meters` 8
-  - Phoenix `squeezed_gap_meters` 9
+- Sets: Order `brake_look_seconds` 1.6 (nearly all the gain alone) + `pursuitSlotM` 8
+  - Phoenix `squeezedGapM` 9
     - `pursuit_look_seconds` 1.6
-    - `column_gap_radii` 3.4
-    - `pursuit_slot_meters` 2
-    - `corner_cut_margin_meters` 12 (`lane_margin` 0.5 added nothing)
-  - Crayven `orca_margin_meters` 1, `far_bend_look_seconds` 1.6, `lag_wait_meters` 16, `heading_time_constant_seconds` 0.05.
+    - `columnGapRadii` 3.4
+    - `pursuitSlotM` 2
+    - `cornerCutMarginM` 12 (`lane_margin` 0.5 added nothing)
+  - Crayven `orcaMarginM` 1, `far_bend_look_seconds` 1.6, `lagWaitM` 16, `heading_time_constant_seconds` 0.05.
   - Order `heading_time_constant_seconds` 0.3 cut slow time and bumps but slowed arrival (not used).
 - After the first pass (300 seeds coord): Order headonvalleys (bmpx 24) and sixsquads (bmpx 4.3) still far above Crayven; Crayven: more spread (sepmax) and avoidance onsets (wider ORCA margin).
   - Arrival totals exclude never-arriving squads, so arrive across factions or with different never counts is not comparable.
 - Second pass (2026-11-30): each `FactionTuning` field alone, one lower and one higher value, 3 factions, 50 seeds coord, `--setupthreads false`
   - one recommended change per faction, tried as `--factionretune` (removed).
   - Order: every other change worse or mixed. bmpx varies most between seeds: large total changes rarely reach paired |z| ≥ 2.
-- Decision: Order `brake_look_seconds` 1.6 → 0.8 in `FACTION_TUNING`
+- Decision: Order `brake_look_seconds` 1.6 → 0.8 in `factionTuning`
   - user 2026-11-30: "keep new tuning for order, revert for crayven and phoenix"
   - 6 metrics better at paired |z| ≥ 2: stops, slow_s, onspot, bmpo, bmpx, onset; faster arrival at the same never count
   - Crayven and Phoenix values: Rejected features "Faction tuning".
@@ -5841,23 +6720,23 @@ Built and tested, then removed or never made default; kept so they are not tried
   - `--speedreroute` also reroutes when the speed drops.
   - Switch names mine (TODO: confirm with user).
 - `--tightbends`:
-  - in each widening iteration (first `WIDEN_ITERATIONS` 40)
+  - in each widening iteration (first `widenIterations` 40)
     - after `widen_bends`
-    - each free unfrozen control point moves `TIGHTEN_STEP_FRACTION` 0.5 of the way to its neighbor midpoint (curve shortening; pulls bends to their inner side)
+    - each free unfrozen control point moves `tightenStepFraction` 0.5 of the way to its neighbor midpoint (curve shortening; pulls bends to their inner side)
   - `tighten_bends`, `is_better_curve`, smoothing.c; acts only with `--smooth` and `--widebends`
   - Move undone if the polygon curvature at the point or a neighbor would pass a limit.
-    - Limit: `TIGHTEN_CURVATURE_FRACTION` 0.9 × `1 / turn_radius`, and its old value.
+    - Limit: `tightenCurvatureFraction` 0.9 × `1 / turn_radius`, and its old value.
     - No kinks, unlike the rejected taut string.
   - displacements keep the clearance and freeze moved control points as before.
-  - Better curve: smaller bend excess, or same/smaller excess and ≥ `TIGHTEN_MIN_GAIN_METERS` 0.5 m shorter
+  - Better curve: smaller bend excess, or same/smaller excess and ≥ `tightenMinGainM` 0.5 m shorter
   - body clearance and no more cramped positions as before.
-  - Tightening counts as widening for the phase end (any move ≥ `TIGHTEN_MIN_MOVE_METERS` 0.05 m).
+  - Tightening counts as widening for the phase end (any move ≥ `tightenMinMoveM` 0.05 m).
   - `measure_polygon_curvature` now shared by `widen_bends` (same float operations).
 - Check: both off = build before (`compare_builds.py`, 63 run pairs, 0 differ).
 - Lane radius check:
   - rule `turn_radius` = squad full-speed minimum radius + half width keeps the innermost lane at the full-speed radius only where the route reaches it.
   - User: confirm that all units in a squad can turn at max speed on their lanes.
-    - Traces seeds 0–9 × Crayven/Order/Phoenix; need = unit top speed / (`BEND_SPEED_MARGIN` 0.8 × turn rate).
+    - Traces seeds 0–9 × Crayven/Order/Phoenix; need = unit top speed / (`bendSpeedMargin` 0.8 × turn rate).
     - Not covered: column-formation sections and head-on shifts (trace lanes written without them, TODO: confirm).
   - Lanes below their unit's need (about 1 % of lane length; Phoenix most, turn rate 1.1):
     - mostly narrow passages the widening cannot open (corridor, ridge, headonvalleys, winding, sixsquads)
@@ -5910,7 +6789,7 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Rule:
   - `formation_note_reroute_anchor` (formation.c)
     - called at the start of `sim_start_route_search` (squad.c, bridge.c)
-    - stores the anchor point on the old route (`Squad.reroute_anchor`) for a moving squad that re-routes
+    - stores the anchor point on the old route (`Squad.rerouteAnchor`) for a moving squad that re-routes
   - `prepare_formation_route` then sets the route start there, skips `route_move_start` and `route_take_shorter_centered`
     - `route_try_start_at`, route.c: passable cell and clear line to `route[1]`
   - falls back to the old set-up when the point cannot start the route.
@@ -5922,15 +6801,15 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Status: 2026-11-28; approved 2026-11-29 (user accepted all other changes); default on, mod ini `teleportguard = on`.
 - Request (user): cancel any move in one tick longer than 10× the max distance at top speed in one tick.
   - Answers: "Mod and simulator", "Any jump, restore", name `--teleportguard`.
-- Rule: allowed step = `TELEPORT_SPEED_FACTOR` 10 × `top_speed` × tick length (`get_teleport_step_meters`, mover_steps.c).
+- Rule: allowed step = `TELEPORT_SPEED_FACTOR` 10 × `topSpeed` × tick length (`get_teleport_step_meters`, mover_steps.c).
   - Simulator:
     - `cancel_teleport` (movement.c) after `physics_integrate` in `movement_tick_mover` (move + collision push + slide + slope rescue)
       - → position back to the one before `physics_integrate`
   - velocity kept.
   - Mod:
     - `cancel_teleport` (bridge.c) runs at the start of `bridge_tick_formation_mover` for every laid-out unit.
-      - Checked against `Unit.guard_position` / `guard_step_meters`, stored at the start of the tick before (tick length of that frame).
-      - → writes `ENTITY_X`/`ENTITY_Y` back (height left to the next `Integrate`)
+      - Checked against `Unit.guardPosition` / `guard_step_meters`, stored at the start of the tick before (tick length of that frame).
+      - → writes `entityX`/`entityY` back (height left to the next `Integrate`)
   - log at most once per `TELEPORT_LOG_INTERVAL_SECONDS` 1
   - new laid-out units (spawn, APC exit) unchecked until their first record
   - only while the mod is on.
@@ -5952,7 +6831,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - likely member pushes between the 5× and 10× limits cancelled; cause not confirmed
   - Replay version 171.
   - User kept 5× ("Keep 5x") despite the `winding` regression.
-- Fixed limit (2026-11-29; user: cancel a move over 20 m in one tick): `TELEPORT_STEP_METERS` 20 m (sim.h).
+- Fixed limit (2026-11-29; user: cancel a move over 20 m in one tick): `teleportStepM` 20 m (sim.h).
   - `get_teleport_step_meters` and `Unit.guard_step_meters` removed; the speed no longer matters.
   - Slope rescues (3.12 m) and collision pushes pass; the `winding` marine squad arrives again.
 
@@ -5966,7 +6845,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - so the outer unit drives 14.7 m beside its spot until the end section starts (anchor 25 m before the route end)
   - it then turns in at 27 m/s, 20 m out, cannot bend its motion, passes 6 m beyond the spot and loops back (arrives 24.4 s; Crayven 0.4 m past).
 - Rule (steering.c): (1) `apply_end_section`: end section = max
-  - `END_BLEND_METERS` 25, top speed² / (2 × `END_BRAKING_FRACTION` 0.3 × friction)
+  - `endBlendM` 25, top speed² / (2 × `endBrakingFraction` 0.3 × friction)
   - only the Order light tank changes (50 m). (2) `get_end_speed` capped by `get_turn_in_speed`:
     - circle tangent to the motion (velocity direction, else drive direction) through the spot, R = d / (2 sin a)
   - cap = min
@@ -6012,10 +6891,10 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Status: 2026-11-29; approved 2026-11-29 (user accepted all other changes); part of `--squadscoordination` since 2026-11-29.
 - Request (user): "Better prediction" for the crossings, then, after the yield finding: "Yield-aware (Recommended)", name `--yieldpredict`.
 - Rule (moving_ahead.c):
-  - `coordination_avoid_moving_ahead` records `Squad.yield_hold_end_seconds` = now + (first wait + first wait length) when it lowers `yield_speed_cap`
-  - `coordination_predict_squad_motion` gives a squad with cap < top speed and a hold end in the future `hold_speed` = cap for `hold_seconds`
+  - `coordination_avoid_moving_ahead` records `Squad.yield_hold_end_seconds` = now + (first wait + first wait length) when it lowers `yieldSpeedCap`
+  - `coordination_predict_squad_motion` gives a squad with cap < top speed and a hold end in the future `holdSpeed` = cap for `hold_seconds`
     - then top speed (`coordination_get_travel_after`, `get_speed_after`)
-  - the probed squad's own cap is reset to `NO_LIMIT` before its own prediction, so no feedback.
+  - the probed squad's own cap is reset to `noLimit` before its own prediction, so no feedback.
   - Arrival predictions (re-route gains) unchanged (remaining / top speed).
 - Check: off = build before (seeds 4, all factions, identical). Caveat: Order sixsquads more bumps between squads and slow time with it.
 - Replay version 175: "New features" adds `--yieldpredict`. Mod builds; not installed.
@@ -6069,8 +6948,8 @@ Built and tested, then removed or never made default; kept so they are not tried
   - At the column exit (t 25.96) the anchor drops to 6.8 m/s, unit 5 keeps 27–30 m/s, up to 103 m ahead (t 33)
   - back in place at t 40.
 - Runaway time (pursuit and > 15 m ahead of the slot), 20 seeds coord, per run: light squads Order corridor 23.6 s, headonline 27.0; Crayven 1.8 / 3.9; Phoenix 7.0 / 7.9; heavier types near 0. Column order from the actual order along the route start (scratch test): no change → not done.
-- Fix: `LOW_FRICTION_LIMIT` 50 (steering.c): units below it (only the Order light tank) brake with target = speed − decel × 0.1 s (decel as designed); others keep the old rule. As designed for all units (scratch test): Order +12.0 s, Crayven +8.7, Phoenix +8.5 (as the rejected full braking).
-- Installed 2026-11-29 (core built 20:14 from the working tree, sha256 c03bf666…; same as `build/mod/dist`); in game: worked (user: "it worked"); `LOW_FRICTION_LIMIT` added to docs/PARAMETERS.md.
+- Fix: `lowFrictionLimit` 50 (steering.c): units below it (only the Order light tank) brake with target = speed − decel × 0.1 s (decel as designed); others keep the old rule. As designed for all units (scratch test): Order +12.0 s, Crayven +8.7, Phoenix +8.5 (as the rejected full braking).
+- Installed 2026-11-29 (core built 20:14 from the working tree, sha256 c03bf666…; same as `build/mod/dist`); in game: worked (user: "it worked"); `lowFrictionLimit` added to docs/PARAMETERS.md.
 - Report again 2026-12-01 (user):
   - User: corridor seed 0 Order: the light tank squad does not keep formation; the first one stays ahead.
   - Cause (scratch debug build, with the re-route tail): at the column exit (t 25.0) the anchor drops to 6.8 m/s
@@ -6079,7 +6958,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - But `mover_accelerate_toward_speed` (mover_steps.c) compares it with the speed along the drive direction.
     - A sliding hover keeps that speed lower (27.7).
     - → throttle up instead of braking.
-- Fix (bug fix, no switch): for units below `LOW_FRICTION_LIMIT`, the braked target starts from the drive-direction speed.
+- Fix (bug fix, no switch): for units below `lowFrictionLimit`, the braked target starts from the drive-direction speed.
   - For all units (first try): Phoenix never 4 → 6, slow 206.7 → 216.8 s, bumps within squads 155.6 → 174.2 → kept to the low-friction units.
   - Results, 50 seeds coord, Order (other factions unchanged): arrive 1489.6 → 1489.9 (±3.3), sepmax 312.3 → 293.2, corridor 131.9 → 133.5, never 11 → 11.
   - Corridor seed 0 light squad: sep 20.1 → 9.5 m, sepmax 45.8 → 25.4 m, arrive 44.4 → 44.5 s.
@@ -6089,7 +6968,7 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Request (user): "move ahead seems to hold back squads for too long", then "Yes, build it"; name chosen by the user.
 - Rule:
   - Same-way meeting (`is_same_way_meeting`), first wait at the first prediction step (`first_wait_seconds` ≤ `STEP_SECONDS`).
-    - And the other front farther to the side than the own half width (|`lateral_meters`| > `half_width`).
+    - And the other front farther to the side than the own half width (|`lateralM`| > `halfWidth`).
     - → no yield, no reroute for that pair.
   - `is_side_by_side_start`, moving_ahead.c; checked in `coordination_avoid_moving_ahead` after the `--pass` passed-squad skip, before yields and reroutes
   - Followers in the same lane still yield.
@@ -6140,14 +7019,14 @@ Built and tested, then removed or never made default; kept so they are not tried
 #### Passing rule and trials
 - Rule (moving_ahead.c, needs `--moveahead`):
   - passer = same-way meeting (`is_same_way_meeting`: wait > 0, not head-on, not crossing), own top speed > other's, other front ahead at the first wait.
-  - new `WaitPrediction.ahead_meters`, along the own front direction
+  - new `WaitPrediction.aheadM`, along the own front direction
   - Passed squad = same way, other faster, other front behind → `coordination_avoid_moving_ahead` skips that pair (no yield, no trial; parking check still first).
   - Trial `try_pass` (replaces the corridor trial for passers):
     - window = first to last time the own capsule, driving on without waits, meets the other (`find_pass_window`)
     - side stamps over the own route from 2 s before to 2 s after:
       - center = needed gap beside the route
         - search radius 2 × needed gap (edge at the needed gap on the pass side)
-        - set-up radius 2 × needed gap − half width − `LANE_MARGIN_METERS` 1.5
+        - set-up radius 2 × needed gap − half width − `laneMarginM` 1.5
       - `add_pass_stamps`, row via `add_side_stamp_row`, no early start
     - side `get_pass_side` first, then the other
     - checks of `check_single_route`.
@@ -6168,7 +7047,7 @@ Built and tested, then removed or never made default; kept so they are not tried
     - The set-up discs of that form (edge at shift − half width − 1.5 m) then reached into the formation → lanes squeezed.
   - Column rule:
     - after the trial route passes `check_single_route`, `does_pass_keep_lanes` stamps as the set-up of the new route does
-      - Then tests the trial route with `formation_is_wide_enough` every 2 m (`PASS_LANE_STEP_METERS`).
+      - Then tests the trial route with `formation_is_wide_enough` every 2 m (`PASS_LANE_STEP_M`).
         - From the front member to own speed × (window end + 2 s).
     - 2026-11-27; user: allow a pass only if the squad never needs to squeeze into a column during it.
     - `coordination_stamp_parked` while rerouting: parked squads, move-ahead discs with set-up radii
@@ -6241,9 +7120,9 @@ Built and tested, then removed or never made default; kept so they are not tried
 | `--neuralparallel` | renamed from `--parallelplanning` (2026-11-30; user wrote "neurralparallel", taken as a typo) |
 | `--orca` | `--orcaskip`, `--infantrymates` |
 | `--squadscoordination` (new; `switches_is_squad_coordination_on`) | `--moveahead`, `--yieldpredict`, `--closepass`, `--lateyield`, `--pass`, `--sidebyside` (these only with `--smooth`); `--friendcoord` with `--ignoreboarders` (2026-11-30) |
-| always on, no setting (mod) | `dropship_faction_fix` (2026-11-30, user: "the correct dropship fix should always be on, no switch"; `ModConfig.is_dropship_faction_fix_on` removed); `modern_resolution` and `screenshot` (same day, user: "the two options under interface should always be on, and fixed to f12", "remove from menu"); `log` (same day, user: "remove the option to turn on or off the log"; `is_log_on` kept only to silence the defaults); `APPLY_AT_ACCEPT` gone with them |
+| always on, no setting (mod) | `dropship_faction_fix` (2026-11-30, user: "the correct dropship fix should always be on, no switch"; `ModConfig_.is_dropship_faction_fix_on` removed); `modern_resolution` and `screenshot` (same day, user: "the two options under interface should always be on, and fixed to f12", "remove from menu"); `log` (same day, user: "remove the option to turn on or off the log"; `is_log_on` kept only to silence the defaults); `APPLY_AT_ACCEPT` gone with them |
 | mod movement mode, no setting | `avoid` removed from the mod (2026-11-30, user: "remove the formation and coordination switches, always on"; choice "Movement mode row"): the mod always runs `AVOID_COORD` (bridge.c); the simulator keeps `--avoid original|form|coord` |
-| `dropship_reinforce` | `dropship_heal`, `dropship_call` (2026-11-30, user: "dropship_call integrated into dropship_reinforce"; `ModConfig.dropship_is_call_on` removed; tab entry "Call, reinforcement, healing") |
+| `dropship_reinforce` | `dropship_heal`, `dropship_call` (2026-11-30, user: "dropship_call integrated into dropship_reinforce"; `ModConfig_.dropship_is_call_on` removed; tab entry "Call, reinforcement, healing") |
 | always on, no switch | `--fastswap` (swap check 0.25 s), `--groupfocus`, `--groupcenter`, `ai_voice_slider`; `--keeporder`, `--clickdeselect`, `--middlerotate`, `--reverse`, `--teleportguard` (2026-11-30) |
 
 - Code removed: 0.5 s swap interval; bend look of `--driving` off (`BEND_LOOK_SECONDS`, `BEND_SLOT_FRACTION`); game-tracking path of `--groupcenter` off (`track_entity`).
@@ -6313,7 +7192,7 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Status: 2026-12-01; approved (user); part of `--squadscoordination` since 2026-12-01; switch and options row removed.
 - Merge check (scratchpad `merge_identity.py`): new defaults = old build `build/sim_before_follow_merge.exe` with `--followbehind true`; 17 scenarios × 3 seeds × defaults / `--avoid original` / `--squadscoordination false` / `--faction phoenix`, 204 run pairs, 0 differ.
 - Rule (user choices: "Front past the rear", name `--followbehind`):
-  - `is_side_by_side_start` (moving_ahead.c) counts the probed squad as beside only when `ahead_meters` < nearby squad length.
+  - `is_side_by_side_start` (moving_ahead.c) counts the probed squad as beside only when `aheadM` < nearby squad length.
     - That is, its front lies ahead of the nearby rear.
   - Default off
   - mod options row "followbehind" (default false)
@@ -6366,15 +7245,15 @@ Built and tested, then removed or never made default; kept so they are not tried
   - `route_shorten` removes that kink.
 - Re-route tail:
   - `formation_note_reroute_anchor` keeps the old route from the rearmost member's route progress to the anchor.
-    - `keep_reroute_tail`, `MAX_REROUTE_TAIL_POINTS` 512.
+    - `keep_reroute_tail`, `maxRerouteTailPoints` 512.
   - user choice: "Keep old route behind"
     - Tested as `--reroutetail`, accepted 2026-12-01 without its own switch.
       - → Switch and options row removed; always on with `--smoothroute`.
     - merge check:
       - build before the merge with `--reroutetail true` = new build without the braking fix below, 17 scenarios × 3 seeds × 5 setups, 255 pairs, 0 differ
   - `prepare_formation_route` puts it in front of the new route after `route_shorten` (`prepend_reroute_tail`)
-  - `formation_finish_set_up` starts the anchor at the projected anchor point (`start_anchor_on_tail`; `anchor_start_distance`) and projects the members onto the route (`project_members_onto_tail`).
-  - Start-offset fading and the first swap check count anchor travel from `anchor_start_distance` (`get_anchor_travel`).
+  - `formation_finish_set_up` starts the anchor at the projected anchor point (`start_anchor_on_tail`; `anchorStartDistance`) and projects the members onto the route (`project_members_onto_tail`).
+  - Start-offset fading and the first swap check count anchor travel from `anchorStartDistance` (`get_anchor_travel`).
 - Limits (from 50-seed tests, coord): first version for all squads: Crayven arrive 1883.4 → 1886.2, bmpo 81.1 → 137.1 → no tail for infantry squads.
   - marine squads in marineorders and closequarters about twice the bumps; marineorders seed 46 Order squad 1 never arrives
   - Vehicle-only version:
@@ -6392,8 +7271,8 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Medium squad 1 parks right behind light squad 2 (end rows); squad 2 parks first.
 - Cause 1 (bug, fixed without a switch, user agreed):
   - `coordination_predict_wait` (moving_ahead.c) stepped the probed formation up to one step past its route end (next_travel 325.0 vs remaining 320.2)
-    - so its capsule touched squad 2's parking positions → `is_blocked_by_parking` → `reroute_around_parking` at t 16.2.
-  - Fix: `next_travel` clamped to `remaining_meters`.
+    - so its capsule touched squad 2's parking positions → `isBlockedByParking` → `reroute_around_parking` at t 16.2.
+  - Fix: `next_travel` clamped to `remainingTravelM`.
 - Cause 2:
   - when squad 2 settles (t 23.9)
     - `coordination_reroute_around_parked` → `does_route_go_past_squad` → `find_go_past_distance` (reroute.c).
@@ -6429,7 +7308,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Saving thresholds and identity comparison unchanged.
   - Brute-force permutation search and its limit of 8 members (`MAX_SWAP_MEMBERS`) removed:
     - squads of 9–16 members now swap slots and get optimal parking matching (was identity).
-- Unit type `FAITHFUL` (wc_faithful, DATA2 ENT; no `TurnOffset` → close range 5): docs/PARAMETERS.md "Unit types"
+- Unit type `faithful` (wc_faithful, DATA2 ENT; no `TurnOffset` → close range 5): docs/PARAMETERS.md "Unit types"
   - public, no Crayven role, `--faction` keeps it.
   - Scenario `bigsquads` (FZ1, jitter key 27):
     - `set_up_infantry_orders` (was `set_up_marine_orders`) with two Faithful squads 20 m apart (start body gap 3.8 m at seed 0) and the parked light tanks
@@ -6464,14 +7343,14 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Base game:
   - Squad search budget `push 0x3c` (60 expansions per frame) at 0x50a6a5 is an imm8, so it cannot hold 180.
     - → Hook on `PathFinder::Update` (0x4e8760, 7 stolen bytes; mod/gameplay/search_budget.c).
-    - Budget = `SQUAD_SEARCH_EXPANSIONS` (180, sim.h) when the return address is 0x50a6b8 (the squad search call).
+    - Budget = `maxSearchExpansions` (180, pathfinding.h) when the return address is 0x50a6b8 (the squad search call).
 - Mod searches (bridge.c `route_searches`):
-  - order and re-route searches step at `SQUAD_SEARCH_EXPANSIONS` per frame (stamp, step, backward fallback, unstamp)
+  - order and re-route searches step at `maxSearchExpansions` per frame (stamp, step, backward fallback, unstamp)
   - order without a path keeps the game route
   - re-route without a path keeps its route.
 - Left: simulator
   - remove `--fullsearch`, every search at 180 per tick, check against a build before
-  - detour search (`DETOUR_SEARCH_BUDGET` 500) and move-ahead trial searches spread at 180.
+  - detour search (`detourSearchBudget` 500) and move-ahead trial searches spread at 180.
     - user: checks run again when a search ends; chained searches one after the other; the two searches of a pair side by side
 
 ### Game profile (2026-11-30)
@@ -6488,7 +7367,7 @@ Built and tested, then removed or never made default; kept so they are not tried
 |---|---|---|
 | whole frame | 8.8–12.6 ms | 23–34 ms; 0–6 frames over 20 ms per window |
 | draw calls (game, timed in ui_scale.c hooks; 11k–19k calls) | 2.1–3.4 ms | 9.6 ms |
-| mod frame features (`note_frame_shown` before the HUD) | 1.36–1.64 ms | 9.3 ms once |
+| mod frame features (`noteFrameStart` before the HUD) | 1.36–1.64 ms | 9.3 ms once |
 | `begin_frame` | 0.18–0.31 ms | 2.7 ms |
 | move ahead (most of the squad loop; 8–17 calls) | 0.16–0.26 ms | not recorded |
 | formation members | 0.05–0.13 ms | not recorded |
@@ -6609,14 +7488,14 @@ Built and tested, then removed or never made default; kept so they are not tried
   - Experiment (removed): one empty job before the runs → cross 335 / off 264, training 189 / off 108
   - rest (~70–90 µs; TODO: confirm) likely first-use memory per thread (grid copy, search nodes).
 - Distance field (`neural/distance_field.c`), route band:
-  - one field per squad, only cells within `ROUTE_BAND_METERS` 60 m of the route (box of the route + 66 m, own array)
+  - one field per squad, only cells within `routeBandM` 60 m of the route (box of the route + 66 m, own array)
   - User: use the game's base search as an initial route to speed this up, now.
     - Name mine, TODO: confirm; no own switch.
   - chamfer steps 3/4 thirds of a cell, no corner cuts, +0–6 thirds near blocking terrain (clearance < 6 m vehicles, 2 m infantry), Dial's algorithm
   - added costs per terrain class over the whole grid computed once per map.
     - `neural_prepare_distance_fields`, sim run start after the map load
   - A point outside the band (or on a band cell without a way) enters through the cheapest band cell within 8 cells (straight distance + its cost)
-  - none → `UNREACHED_FIELD_METERS`.
+  - none → `unreachedM`.
   - Order tick max (seed 0, random weights; mod defaults in brackets): cross 0.6 (0.9) ms, corridor 1.1 (4.9), winding 2.3 (4.4), sixsquads 1.3 (1.3)
   - before (whole-grid fields, costs per order): cross 72 ms, corridor 86 ms.
 - Inputs 193 (191 before slots): own 7, goal 12, squad 9, terrain 17, 8 units × 9, 4 squads × 19.
@@ -6635,7 +7514,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   - −3 per s turning on the spot
   - −5 bump
   - +5 parked.
-    - stopped within `reach_last` + 1 m with `--neuralgamereach`, else 2 m
+    - stopped within `reachLast` + 1 m with `--neuralgamereach`, else 2 m
 
 #### Training fixes and runs
 - Fixes after replay 148 (user, 2026-11-26):
@@ -6646,15 +7525,15 @@ Built and tested, then removed or never made default; kept so they are not tried
   | Issue | Finding | Fix (user choice) |
   |---|---|---|
   | seed 4 (and 0) stand still | sim bug: run-end test counted only timed orders; a run whose only orders were delayed (≤ 3 s) or second orders ended 3 s after start (seed 4 trace ends at 2.94 s; mod stood still too) | `has_pending_order` (sim.c) counts delayed first orders and second orders; mod seed 4 arrives 69.7 s, seed 0 13.7 s; neural off = build before (33 pairs, 0 differ) |
-  | spinning at parking | stop needed < 1 m and < 2 m/s; stop not sticky | "Game reach": `--neuralgamereach` (default on): stop within `reach_last` = radius (≥ 1 m) at any speed, as base game `update_mover`; sticky until next order; members of a squad not `SQUAD_MOVING` stand (arrival `movement_stop_at` clears `is_stopped`) |
+  | spinning at parking | stop needed < 1 m and < 2 m/s; stop not sticky | "Game reach": `--neuralgamereach` (default on): stop within `reachLast` = radius (≥ 1 m) at any speed, as base game `update_mover`; sticky until next order; members of a squad not `SQUAD_MOVING` stand (arrival `movement_stop_at` clears `isStopped`) |
   | formation spread | spread cost weak (1/s per 10 m, cap 20 m) | "Slot targets": `neural_find_formation_slot` (neural_inputs.c): own final parking offset from the parking center (final facing frame) laid around the squad center, turned to the field way 20 m ahead of it; blends onto the final parking position over the last 40 m of way left of the center; input (2) + slot cost |
-  | seed 29 goals | parking cells free and reachable on the field (debug print, removed); 2 squads behind cliffs: routes long detours (mod 81 s / 123 s) > 90 s training run | "Check every goal" (training_orders.c): route ≤ `MAX_DETOUR_RATIO` 1.5 × straight; layout at the destination free (`can_place_squad`) and reached by a field of the route (`is_parking_reachable`); `neural_reset_pathing` moved before `scenario_set_up` so the check reads the costs of the new map |
+  | seed 29 goals | parking cells free and reachable on the field (debug print, removed); 2 squads behind cliffs: routes long detours (mod 81 s / 123 s) > 90 s training run | "Check every goal" (training_orders.c): route ≤ `maxDetourRatio` 1.5 × straight; layout at the destination free (`can_place_squad`) and reached by a field of the route (`is_parking_reachable`); `neural_reset_pathing` moved before `scenario_set_up` so the check reads the costs of the new map |
 - Check after fixes: 64 training seeds, mod: 145 squads, 3 never arrive, 0.31 s per run; 9 of 64 runs placed no squad; 3 runs needed > 90 s (seeds 1, 27, 46: 150.6 / 177.2 / 155.2 s; long route kind, 600–1500 m). Fresh weights, 24 seeds: 376,916 records, 193 inputs, no NaN; 4 parked rewards.
-- Then: long route 600–1500 → 300–800 m straight (`LONG_MIN_METERS`, `LONG_RANGE_METERS`)
+- Then: long route 600–1500 → 300–800 m straight (`longMinM`, `longRangeM`)
   - User: shorten long routes, then start training; remove runs with no squads.
   - every route ≤ unit type top speed × `MAX_ROUTE_SECONDS` 60 s (marines 8 m/s → 480 m)
   - a draw without an ordered squad is drawn again. 128 seeds, mod: 369 squads, 2 never arrive (seeds 56, 60), 0 empty runs, 0 runs > 90 s, 0.39 s per run
-    - `training_set_up_orders`, up to `MAX_RUN_DRAWS` 50; `scenario_clear` split out of `scenario_set_up`; `neural_forget_distance_fields` after each `maps_load_map`
+    - `training_set_up_orders`, up to `maxRunDraws` 50; `scenario_clear` split out of `scenario_set_up`; `neural_forget_distance_fields` after each `maps_load_map`
   - neural off = build before (33 pairs, 0 differ).
 - Training run 2026-11-26
   - `build/training/ppo`, from scratch, 600 iterations, all fixes above, ~2–4 s per iteration
@@ -6719,10 +7598,10 @@ Built and tested, then removed or never made default; kept so they are not tried
       - floor ~0.011; TODO: confirm: inputs lack the anchor and lane state that the mod reads
     - smaller saves < 4 µs per decision next to ~6 µs of inputs.
   - DAgger bug (fixed): `label_with_mod` restored the whole `Unit`, so in `label` mode the mod's per-unit state never advanced
-    - `update_route_progress` searches only near the last `route_progress` → progress stuck at the route start → labels turned back.
+    - `update_route_progress` searches only near the last `routeProgress` → progress stuck at the route start → labels turned back.
       - first DAgger run: new-round validation 0.16 / 0.21 / 0.29, turn error up to 0.56
     - Fix:
-      - `advance_mod_state` (steering.c) runs `drive_by_hand` every frame in `label` mode and keeps `route_progress`
+      - `advance_mod_state` (steering.c) runs `drive_by_hand` every frame in `label` mode and keeps `routeProgress`
         - detour
         - progress check
         - `orca_wait_seconds`
@@ -6807,7 +7686,7 @@ Built and tested, then removed or never made default; kept so they are not tried
   | Parked squads | with `--neuralpathing`: no re-routes around parked squads (`--parkreroute`, park ahead of `--moveahead`); units drive around them by the model; slots stay on the old route → formation reward relaxed near parked units; order route search still stamps parked squads |
 - Code (2026-11-26): `mod/pathfinding/neural/`
   - `neural.h`; `neural_inputs.c` 120 inputs; `neural_net.c` 120→128→128→2 `tanh` MLP, weights file "GCNN" v1; `neural_driving.c` decisions, labels
-  - `steering.c` split: `formation_steer_member` = dispatcher, `drive_by_hand` = old body (sets `Unit.target_speed`, `target_direction`)
+  - `steering.c` split: `formation_steer_member` = dispatcher, `drive_by_hand` = old body (sets `Unit.targetSpeed`, `targetDirection`)
   - without loaded weights `--neuralpathing` keeps the hand-made driving.
   - Sim only: `simulator/src/rollout.c` (`--rollout FILE`, 508-byte records, reward), `simulator/src/training_orders.c`
     - scenario `training`, index 19, jitter key 20, not in `SCENARIO_RUN_ORDER`
@@ -6833,9 +7712,9 @@ Built and tested, then removed or never made default; kept so they are not tried
   - −1 slide
   - −2 per s in terrain
   - −2 stop
-  - −3 per s turning on the spot (`TURN_ON_SPOT_COST`)
+  - −3 per s turning on the spot (`turnOnSpotCost`)
   - −5 per bump
-    - `BUMP_COST`, within the squad or with another, both units pay
+    - `bumpCost`, within the squad or with another, both units pay
   - +5 parked on the final parking position (< 2 m).
   - History: bump cost added 2026-11-26 (user: "Yes, add bumps") at −2, turning on the spot −1
   - raised to −5 / −3 the same day.
@@ -6861,9 +7740,9 @@ Built and tested, then removed or never made default; kept so they are not tried
 - Imitation v1, 20 seeds vs mod: failed (never 892 vs 4; onspot 6739 vs 31).
   - target velocity vector output, last turn rate input; 600 seeds, 2.25M samples, validation MSE 0.0063
   - Causes: (1) a tiny target velocity got an arbitrary direction → full-lock steering at the start
-    - cross seed 0 unit 1: share (−0.01, 0.02) × 20 m/s > `STEER_MIN_SPEED`
+    - cross seed 0 unit 1: share (−0.01, 0.02) × 20 m/s > `steerMinSpeed`
   - (2) copycat: the last turn rate input made the model keep turning.
-  - Fix: outputs = speed share + direction turn (`(1+tanh u0)/2`, `PI·tanh u1`), turn rate input dropped, DAgger rounds.
+  - Fix: outputs = speed share + direction turn (`(1+tanh u0)/2`, `pi·tanh u1`), turn rate input dropped, DAgger rounds.
     - network drives, `drive_by_hand` labels each decision with the unit state restored after
 - Imitation v2. 10 seeds coord, 17 scenarios (`evaluate.py`; top, sep = means over squads, rest sums):
   - `imitate.py 600 12 3`: round 0 = 600 hand-made runs, 2.25M samples; rounds 1–3 = 300 network runs each, labeled; 8.8M samples total; decisions every 14 frames; validation MSE 0.0062 round 0, 0.0144 round 3 on all samples
@@ -6965,7 +7844,7 @@ User 2026-11-16:
   - 2026-11-26/27, user: "strip all .c and .h files of their comments", then a `rules-reviewer` pass per 4 files, "address the rest of the reviews"
   - TODO answers from NOTES.md, docs and that backup passed as `WHY:` notes.
     - Code:
-      - bug fixes (no switch) `store_found_route` path limit `MAX_WAYPOINTS - 1` (squad.c)
+      - bug fixes (no switch) `store_found_route` path limit `maxWaypoints - 1` (squad.c)
         - empty open list fails in `route_update_path_search` (path_search.c)
         - destination cell outside the band box (distance_field.c `neural_compute_squad_field`)
         - touchdown reuses a visual's own engine fade entry (dropship_visual.c)
@@ -6974,7 +7853,7 @@ User 2026-11-16:
       - simulator-only declarations `simulator/src/simulator.h`
       - `mod/pathfinding/workers.h`
       - `mod/pathfinding/neural/distance_field.h`
-      - `NO_LIMIT` for speed caps
+      - `noLimit` for speed caps
       - many renames and helpers.
     - Check: 45 sim runs byte-identical to the build before.
       - 16 seeds all modes, stress/reverse/training, teacher, weights, `--tick 0.01`, trace, rollout, `--find`, `--searchcheck`
@@ -6994,14 +7873,12 @@ User choices:
 - Loader changes "Both" (build check + versioned interface); build check as setting `exe_check`, default log only.
 - Profiler kept with a setting; archive removed, index in docs; game facts in new `mod/game/`.
 - SWITCHES.md "Generate everything"; CI workflow added (not pushed); version from `git describe`.
-- Game facts (user: every game address define goes in a gc_X.h file, shared or not; scope "Addresses + stolen bytes"):
-  - Every gc.exe address and stolen byte count lives in `mod/game/gc_*.h`.
-  - Field offsets used by one file stay in that file.
+- Game facts: all of them in `mod/game/gc_*.h`; see "User rules".
 - Headers: `mod.h` split into one header per area
   - `loader.h`, `settings.h`, `overlay.h`, `core.h`, `profiler.h`, `gameplay.h`, `interface.h`, `sound.h`, `graphics.h`
   - `mod.h` keeps `mod_write_log`, `mod_get_game_folder_path`
   - no file outside `mod/pathfinding/` includes `sim.h`.
-- Settings table: `SETTINGS` in `mod/main/settings.c`, one `Setting` row each
+- Settings table: `SETTINGS` in `mod/main/settings.c`, one `Setting_` row each
   - kind heading/on-off/choice/whole/float/scale/resolution; page Mod/Video/off; apply at mission start or Accept
   - `config.c` parses by kind
     - `mod_options.c` builds the Mod page from page rows
@@ -7012,14 +7889,16 @@ User choices:
   - `dropship_restore_blocked_discs` now after the "map loaded" log line
   - dropship and group-focus resets before the bridge map clear.
   - `fullsearch` has no effect in the mod (only simulator squad.c) → in SIMULATOR_SWITCHES.md.
-- Profiler: `mod/core/profiler.c`; setting `profiler` (Mod page, MOD heading, Accept, default off); off = no device/surface vtable hooks, no log lines, `profiler_add*` add nothing (`profiler_now` still reads the counter); `profiler_update_frame` in the core frame.
+- Profiler: `mod/core/profiler.cpp`; setting `profiler` (Mod page, MOD heading, Accept, default off); off = no device/surface vtable hooks, no log lines, `prof::add*` add nothing (`prof::readClockSec` still reads the counter); `prof::updateFrame` in the core frame.
+  - state in structs (user, 2026-12-14): `SectionTimes` per section, `ProfileState ps`, `DeviceHooks dh`.
+    - were loose globals and parallel arrays from the C file.
 - Build check: `GC_EXE_TIMESTAMP` 0x3a19640b (gc_application.h)
   - loader `exe_check.c` reads the `exe_check` line of `gcsd_settings.ini` itself (core not loaded yet)
   - mismatch + off (default) = one log line, hooks installed
   - mismatch + on = log line, no hooks, no core
   - takes effect at next game start.
   - `tools/mod/check_hooks.py`: 78 hooks, all pass on the GOG gc.exe (2026-12-04, after the landing test hook removal).
-- Core interface: `CORE_API_VERSION` 1, first field of `CoreHost` and `CoreApi`
+- Core interface: `CORE_API_VERSION` 1, first field of `CoreHost_` and `CoreApi_`
   - core returns NULL for another host version
   - loader refuses NULL or another version (removes core hooks, frees the DLL, logs).
   - One-time break:
@@ -7048,7 +7927,7 @@ User choices:
 - Plan part 2, names, log tags, format, docs (2026-12-04):
   - Names: every public function and global has its module prefix
     - `tools/rename_symbols.py TABLE FILE...` with a 464-name table, 148 files
-    - kept: `vector.h` and `fast_math.h` helpers (user: "Keep the vector helpers"), `CoreApi`/`CoreHost` field names
+    - kept: `vector.h` and `fast_math.h` helpers (user: "Keep the vector helpers"), `CoreApi_`/`CoreHost_` field names
     - global `map_name` → `maps_map_name` by hand.
     - Prefix list per area: each area README.
   - Rename tool bug (fixed): trailing comments of `#define` lines were renamed outside backticks; 50 lines restored, plus one sketch line with an odd backtick (tree_shape.c).
@@ -7056,6 +7935,12 @@ User choices:
   - Format: `.clang-format`
     - LLVM base, 4 spaces, 99 columns (code style: lines under 100), `ReflowComments: Always`.
     - 8 spaces before trailing comments, `SkipMacroDefinitionBody`, short functions on own lines.
+    - `BinPackParameters: OnePerLine` (user, 2026-12-15): a wrapped header lists one parameter per line.
+      - with `AllowAllParametersOfDeclarationOnNextLine: false` (2026-12-16); the LLVM default put all parameters on one continuation line.
+      - with `PenaltyReturnTypeOnItsOwnLine: 1000` (user, 2026-12-19): the LLVM default put a long return type alone on a line, parameters on the next.
+        - reformat changed about 25 headers in 17 files; also in ~/.claude/templates/.clang-format.
+    - blank line after a wrapped definition header: not a clang-format option; inserted by script, 210 headers.
+      - clang-format keeps it: LLVM default `KeepEmptyLines: AtStartOfBlock: true`; rule in code-style.md.
     - `tools/check_format.py [--fix]`, run by CI and `check_release.sh`
     - one-time reformat of 160 C files.
   - Format findings:
@@ -7075,7 +7960,7 @@ User choices:
   - `#define` lines are not formatted (`SkipMacroDefinitionBody`); a new one must be kept under 100 columns by hand.
   - Review pass (Stop hook, 31 groups): comments written for all changed files, 0 STALE left.
     - Follow-up renames:
-      - `grass_next_random`
+      - `grass_next_random`, now `grass_roll_random`
         - static `find_cloud_level` in terrain_renderer.c
         - `formation_steer_member`
         - `screen_scale_is_in_game_screen`
@@ -7146,13 +8031,16 @@ User choices:
   - `--ignorebehind` removed (always on), compare_builds DEFAULT_ON updated (21 run pairs since).
 
 ### Architecture checks and review
-- Checks: `tests/run_tests.sh`
-  - 7203 checks pass: permutation solver vs brute force up to 6 members, random and tied costs; group places
+- tests/ and reviews/ deleted (2026-12-20, user: keep them deleted); their references removed from CI, tools, docs, and maps.
+  - earlier lines of this file that name tests/ or reviews/ describe the state before the deletion.
+  - `coord::doCapsulesMeet` was public only for a test; now private to motion_prediction.cpp (user, 2026-12-20).
+- Checks:
   - `.github/workflows/build.yml`
-    - windows-2022, llvm-mingw 20261006 sha256-checked, both builds, SWITCHES.md current, tests
+    - windows-2022, llvm-mingw 20261006 sha256-checked, format, duplicates, both builds, lint, SWITCHES.md current
   - `tools/check_release.sh LAST_SIM`
-    - builds, tests, hooks, SWITCHES.md committed, 0 STALE required; simulator comparison listed for review only
-  - `tools/list_markers.py`.
+    - builds, hooks, format, lint, duplicates, SWITCHES.md committed; simulator comparison listed for review only
+  - `tools/list_markers.py`: TODO, FIXME, temporary.
+    - `STALE:` and `WHY:` markers dropped 2026-12-18 (user); the main session writes final comments.
 - Result: `compare_builds.py` against the build before the changes: 22 run pairs, 0 differ; both builds without warnings.
 - Review: `rules-reviewer` pass 2026-12-04 (Stop hook) over all changed files
   - `mod/core/settings.c` in a second start.
@@ -7176,11 +8064,91 @@ User choices:
     - fog_of_war.c in graphics uses them; mod/gameplay would be a cross-area include
   - cloud helpers in grass_ground.c kept for the archived clouds (docs/ARCHIVE.md)
   - `option` names in mod_options.c (page rows)
-  - no `CLIENT_ENTITY_SHOWN_X`
-    - `CLIENT_ENTITY_SHOWN_POSITION` is the x, height, y vector start
   - `begin_frame_if_new` keeps its own NULL-checked clock read.
   - Left: 4 `STALE:` lines.
     - crush.c, fog_of_war.c, ui_scale.c from the review fixes; grass_tuft.c older
+- Full review of every line (user, 2026-12-15, in progress): method, group status, findings and decisions in `reviews/full_review.md`.
+  - Unit names (user, 2026-12-16): 253 names with `_METERS`, `_meters`, `Meters`, `_RADIANS` renamed to `_M`, `_m`, `M`, `_RAD` in code and docs.
+  - Grass block test widened sideways by the largest tuft half width plus lean (user: "Fix it"); before, edge blocks could drop tufts that reach into the view.
+  - mod/graphics done 2026-12-16: all accepted findings applied; rejected ones with reasons in `reviews/full_review.md`.
+    - checks pass: both builds, tests, format, lint, duplicates, dependencies, search check; simulator compare skipped
+  - Bug fixes from the review:
+    - large fonts: pairings keep the texture generation; a mission load deletes all textures (`game_tex::isGenerationCurrent`)
+    - grass and terrain batches: at most `D3DMAXNUMVERTICES` indices per draw; TODO: confirm the DirectX 7 index limit
+    - terrain: texture indexes past `terrainTileCount` skipped; fog of war: `bool` array per team byte, not `1u << team`
+    - minimap cover: grid size checked where it enters; no cover queued for an image without texture
+    - texture switch: names of 64 or more chars skipped, not cut; log line when 256 files are listed
+  - Rule change (user, 2026-12-16): function overviews at most 2 lines; older 3-line overviews remain in the code.
+
+#### Formation folder review (`mod/pathfinding/formation`)
+- Architect review (user, 2026-12-19): 19 cuts and 1 map fix applied; refactors, no behavior change; simulator compare skipped.
+  - written at their one call: `findBestPermutation`, `findReformingPermutation`, `computeSlotCost`, `getFormationFrame`.
+    - also `getBendPointDistance` (steering.cpp) and `unfoldLanes` (lanes.cpp).
+  - output arguments became returned tuples or optionals: `measureMembers`, `measureMotion`, `getSlot`, `form::getTargetSlot`.
+    - also `matchParkingPositions`, `measureSwapCoordinates`, the ORCA helpers, `findPursuitTarget`.
+  - six constants used by one file moved from formation.h into that file; `form::` public names 45 to 39.
+  - ORCA line arrays are locals of 1 KB each, no longer static; renamed `updateSwapTimer`, `updateProgressCheck`.
+  - parking match dropped its `cost >= 1e30` branch: the costs are squared map offsets, far below it.
+  - formation.cpp still past 1000 lines, about 1035.
+- Rules review (user, 2026-12-19): 4 reviewers, 19 fixes, all names and comments; unused `<algorithm>` dropped from formation.cpp.
+  - docs/PARAMETERS.md now gives the new file of each of the 6 moved constants.
+  - checks pass: both builds without warnings, tests, format, duplicates; lint shows only the old sim.cpp finding.
+- Whole-file rules review after the name conversion (user, 2026-12-20): 8 reviewers, one per file; refactors except one bug fix.
+  - returns of calculations, element references, loop bounds, and copies removed; members walked as `span` with range-for.
+  - sim.h fields renamed: `type`, `index`, `slotOffset`, `detourPoints`, `rerouteTailPoints`, `rerouteTailLengthM`, and kin.
+  - formation.h: `middleX`, `halfWidthM`, `OrcaAvoidedUnits`, `minFreeProbeM`, `speedTimeConstantSec`.
+  - bug fix, no switch: the end-section swap check no longer counts an identity hand-over in `swapCount`; only the "swaps" metric drops.
+  - `form::setUpLanes` buffers static (about 256 KB off the game thread stack); `findBottleneckCost` sorts with `ranges::sort`.
+  - bug fix, no switch (user): `canReachWithin` and `getStopSec` test squared speeds against `squared(lengthEpsilon)`.
+    - before: against `lengthEpsilon` itself, a speed cutoff of 1e-3 m/s instead of 1e-6.
+  - open: names of unconverted folders used here (`sim::units`, `sim::tick_sec`, `switches::is_*`).
+  - simulator compare skipped; tests, format, duplicates, and lint pass; lint shows only the old sim.cpp finding.
+
+#### Coordination folder review (`mod/pathfinding/coordination`)
+- Architect review (user, 2026-12-20): 15 cuts applied; refactors, no behavior change; folder about 2674 to 2520 lines.
+  - written at their one call: `updateGiveUp`, `getYieldWaitSec`, `predictSecondSquadWait`, `isSameWayMeeting`, `tryReroutes`.
+  - `collectPairs` and its file arrays deleted; `avoidMovingAhead` loops over `sim::squads` with skip tests.
+  - output arguments became tuples or optionals: `measureAlongExtent`, `getCorridorRange`, `describeMeeting`, `predictCapsule`.
+    - also `findFreeParkingSpot`, `findOverlapAwayDirection`; `findStoppedHull` became `findParkedArea`.
+  - file flag `is_search_stamping` removed: `stampPathObstacles` takes `isSearch`; `stampParked` and `stampParkedForSearch` wrap it.
+    - the pair is accepted in tools/accepted_duplicates.txt; a bool at 15 calls would not tell them apart.
+  - `beginTrial` returns nothing; `isRouteCloseOnSide` takes the route, not the squad.
+  - `form::Shape_` deleted (user): `coord::measureShape` returns a tuple of front reach, half width, rear distance, top speed.
+- Name conversion (user, 2026-12-20): 597 declarations in 9 files; folder .clang-tidy copied from formation.
+  - file variables: `UndoLog`, `UndoEntries`, `TrialRoutes`; `coord::sb` became `coord::StampBox` in sim.h, stamping.cpp, formation.cpp.
+  - a local `minWaitSec` shadowed the constant after the conversion; renamed `shortestWaitSec`; shadow check now clean.
+- Whole-file rules review (user, 2026-12-20): 8 reviewers, one per file; names, comments, spacing, returns, loop bounds.
+  - renamed `stampParkingDisc` to `stampDisc`, `stampSquadParkingDisc` to `stampSquadDisc`, `StampUndo_` to `UndoEntry_`.
+- Cross-file renames: `coord::capsuleGapM`, `coord::predictionStepSec`; route fields `dist`, `pointCount`.
+  - `WaitPrediction_`: `totalSec`, `firstMeetSec`, `finalMeetSec`, `firstStopTravelM`, `firstStopLengthSec`.
+  - `PredictedMotion_`: `endMarginM`, `remainingTravelM`, `routePointCount`, `routeDist`; pass sides `sideSign`.
+  - docs/PARAMETERS.md constant names updated to the code, also for older renames.
+- Bug fixes from the reviews (user, 2026-12-20), no switch; simulator compare skipped:
+  - yield record: a new target was recorded one tick late; `wasYielding` now reads the target saved before the loop.
+    - before: the stale target of the previous tick blocked the record; the other squad could yield back for that tick.
+  - `hasTried` counts only a pass or reroute that ran; before, a crossing used up the try of the tick.
+  - yield hold time ends with the first wait: `firstMeetSec` is the end of the first wait step, so one step is subtracted.
+    - before: the hold ran one step too long, and the hold speed was slightly low.
+  - `checkPairRoutes` writes both wrong-side flags whenever both routes are found; before, `&&` skipped the second check.
+  - `stampSquadDisc` skips an empty squad, which coordinates with every squad; before, its disc center was NaN.
+  - `getCellIndex` multiplies by the float 1 / `gc::cellSideM` in double, as the game does; border points now pick the game's cell.
+- `sim::getSquadMembers` (sim.h, user, 2026-12-20) returns the member span of a squad; used in formation.cpp, reroute.cpp, stamping.cpp.
+- Checks: both builds without warnings; tests, format, duplicates, shadow check pass; lint shows only the old sim.cpp finding.
+
+### Code style: `int` for counts and sizes (2026-12-13, done, nothing committed)
+- Rule: `int` line of `~/.claude/rules/c-style.md`; applied to mod/, simulator/, tests/; decompilation/ excluded.
+- Converted: locals, parameters, and a few size fields to `int`; `(size_t)` and `(DWORD)` casts only at API calls.
+- Kept fixed-width or unsigned:
+  - game memory layouts, team bytes, entity and squad ids, packed 2-bit grid cells, packed colors, light tables
+  - hashes, random states, wrapping frame counters, `GetTickCount` values
+  - hook and game callback signatures, cpuid leaves, addresses in simulator game_image.c
+  - grass frame and version counters: user chose "Keep unsigned"
+  - `Setting_.fieldOffset` stays `size_t`; set by `offsetof` in 38 table rows
+- Check: disassembly per function before and after; identical except loop guards and range checks
+  - these differ only for negative values or values above 2^31, which the inputs never reach
+  - wsock32.dll code changed in `mod_start` and `loader_prepare_core_reloads`: signed `MAX_PATH` checks, same behavior
+  - `compare_builds.py`: 21 run pairs, 0 differ; mod and simulator builds without warnings; tests pass
+- Left: 1 `STALE:` line in simulator movement.c `pop_waypoint`.
 
 ## Repository map
 Layout: `shared/` = C code compiled into both the simulator and the mod
@@ -7219,16 +8187,16 @@ Layout: `shared/` = C code compiled into both the simulator and the mod
 |---|---|
 | `docs/game/` | Game code reference, one file per subsystem (user 2026-11-28: "in separate files for each separate parts of the game code"); index `README.md` (conventions, evidence marks, globals); `movement.md` (was `docs/PATHFINDING.md`): orders, squad state machine, formations, AI, search, steering, avoidance, collisions; `entities.md` (entity, unit data, armor profiles, speed effects, damage, collision objects, boarding), `sim_squads.md`, `path_search.md`, `sessions.md`, `interface.md`, `input.md`, `camera.md`, `screen.md`, `drawing.md`, `sound.md`, `dropships.md`, `loader.md` (DLL loading, every hooked function), `application.md` (main loop, frame time, archive format). |
 | `decompilation/gc_decompiled.c` | Ghidra 12.2 pseudo-C, 12MB, all gc.exe functions. |
-| `docs/SWITCHES.md` | Every switch (only features with a toggle; user 2026-11-16: "remove features that do not have a toggle"); generated by `mod/build.sh` (`tools/mod/write_switches_doc.c`) from the rows of `mod/main/settings.c` that have a `doc_section`; never edit by hand. |
+| `docs/SWITCHES.md` | Every switch (only features with a toggle; user 2026-11-16: "remove features that do not have a toggle"); generated by `mod/build.sh` (`tools/mod/write_switches_doc.c`) from the rows of `mod/main/settings.c` that have a `docSection`; never edit by hand. |
 | `docs/SIMULATOR_SWITCHES.md` | Hand-written: simulator-only switches (`neuralpathing`, `neuralparallel`, `fullsearch`, `parkedpush`, `squadfriends`, `gamelayout`) and the simulator part of shared switches (boarding scenario, simulator files). |
 | `docs/ARCHIVE.md` | Index of archived features (clouds, ambient occlusion, grass mix, Orbitron fonts): `git show v1.4:archive/...` paths, use-again notes. |
-| `mod/game/` | All gc.exe addresses and stolen byte counts (`gc_*.h`, one per game area), `GC_EXE_TIMESTAMP`, `game_object.h` readers, `gc_entities.c`/`gc_dropships.c` (game-object helpers moved out of feature files). |
-| `mod/main/settings.c`, `mod/core/settings.h` | Settings table (one `Setting` row per setting: kind, page, default, limits, apply time, labels, doc text); `ModConfig`. |
+| `docs/NAMESPACE_IDEAS.md` | Namespace layout ideas with their costs: one header per namespace, nested namespaces, aliases, descriptive names with one table; on hold, user 2026-12-15. |
+| `mod/game/` | All gc.exe facts: addresses, stolen byte counts, field offsets, function types (`gc_*.h`, one per game area); `GC_EXE_TIMESTAMP`, `game_object.h` readers, `gc_entities.cpp`/`gc_dropships.cpp` (game-object helpers moved out of feature files). |
+| `mod/main/settings.c`, `mod/core/settings.h` | Settings table (one `Setting_` row per setting: kind, page, default, limits, apply time, labels, doc text); `ModConfig_`. |
 | `mod/core/profiler.c` | Frame profiler (was `profile_debug.c`), `profiler_*` functions, `profiler` setting. |
 | `mod/pathfinding/sources.txt`, `pathfinding.h`, `mod/base/vector.h` | Shared source list read by both build scripts; public pathfinding header (limits, switches, bridge functions); 2D vector helpers. |
-| `tests/run_tests.sh`, `tests/test_pathfinding.c` | Unit tests without game files (permutation solver vs brute force, group places). |
 | `tools/mod/check_hooks.py`, `tools/list_markers.py`, `tools/check_release.sh`, `.github/workflows/build.yml` | Hook check against gc.exe; marker list; release check; CI build (not pushed). |
-| `mod/pathfinding/game/game.c`, `mod/pathfinding/game/game.h`, `simulator/src/game/game_image.c` | Wraps gc.exe functions (shared with the mod); maps gc.exe into sim.exe (sim only). |
+| `mod/pathfinding/game/grid.cpp`, `mod/pathfinding/game/grid.h`, `simulator/src/game/game_image.cpp` | Reads and writes the game grid cells (shared with the mod); maps gc.exe into sim.exe (sim only). |
 | `mod/pathfinding/game/mover_steps.c`, `mod/pathfinding/coordination/stamping.c` | Base game steering/acceleration/unit search used by formation following; parked squads stamped as cliffs during searches (both shared with the mod). |
 | `simulator/src/sim.c`, `mod/pathfinding/sim.h`, `mod/pathfinding/switches.c` | CLI/run loop; shared types, globals, prototypes, cell helpers (vector helpers in `mod/base/vector.h`, limits and switch externs in `pathfinding.h` since 2026-12-04); switch flags + `switches_find_on_off_switch` (also compiled into the mod). |
 | `mod/build.sh`, `mod/loader/`, `mod/core/` | Game mod: loader `build/mod/dist/wsock32.dll`, reloadable core `gcsd_core.dll`; settings file `gcsd_settings.ini` written by the game options (see "Game mod"). |
@@ -7246,7 +8214,7 @@ Layout: `shared/` = C code compiled into both the simulator and the mod
 ### Paths and roles (continued)
 | Path | Role |
 |---|---|
-| `docs/PARAMETERS.md` | (user: "Create .md in the project that lists all parameters ... for quick reference"; only capital constants with a physical meaning) Constants by code name: value, unit, meaning; parts (user: "clearly separate constants set by the game (we didn't touch those), and the ones coming with the modified behavior we introduced"): "Base game" (game values only); "Our changes", with a "Fix or change" column (was "Kind", renamed 2026-11-16; user: label fixes and changes of base game movement; e.g. `SLOPE_RESCUE_MAX_CELLS` = fix, all modes: the game slope rescue (Physics calls 0x511000) tries ±x/±y, then loops logging "IS STILL STANDING IN SLOPE" with no other exit, and cells outside the map read 4 → never legal); "Testing" (user: test variables in a separate category at the end); "Tuning status" (user: parameters "optimized by testing a range of values, vs the ones that have not been tested yet"; tuned constants with values tried and scope; scan-result column removed (user)). `WORLD_MIN/MAX_METERS` = clamp of Integrate 0x5109e0. Left out: hash/random constants, sentinels, flags, file-format offsets, conversions, pure counts. Update it when a listed constant changes, only once the fix is confirmed (user). |
+| `docs/PARAMETERS.md` | (user: "Create .md in the project that lists all parameters ... for quick reference"; only capital constants with a physical meaning) Constants by code name: value, unit, meaning; parts (user: "clearly separate constants set by the game (we didn't touch those), and the ones coming with the modified behavior we introduced"): "Base game" (game values only); "Our changes", with a "Fix or change" column (was "Kind", renamed 2026-11-16; user: label fixes and changes of base game movement; e.g. `slopeRescueMaxCells` = fix, all modes: the game slope rescue (Physics calls 0x511000) tries ±x/±y, then loops logging "IS STILL STANDING IN SLOPE" with no other exit, and cells outside the map read 4 → never legal); "Testing" (user: test variables in a separate category at the end); "Tuning status" (user: parameters "optimized by testing a range of values, vs the ones that have not been tested yet"; tuned constants with values tried and scope; scan-result column removed (user)). `WORLD_MIN/MAX_METERS` = clamp of Integrate 0x5109e0. Left out: hash/random constants, sentinels, flags, file-format offsets, conversions, pure counts. Update it when a listed constant changes, only once the fix is confirmed (user). |
 | `docs/GAMEPLAY_NOTES.md` | Deleted 2026-11-23 (user: "forget about gameplay notes"); was: (2026-11-15; user: line of sight "will influence how units shoot or not at allies on the way ... add a gameplay notes md file in the project highlighting that this needs to be looked for and verified") Simulator changes that can affect gameplay beyond movement if ported to the game, each with change, risk, steps to verify. Now: line of sight past parked squads (`is_in_sight`, movement.c; extra test only in waypoint following; target search 0x507ce0/0x507db0 and weapons line test TODO: confirm). Not added (ask first): parked squads never pushed in formation modes. |
 | `tools/simulator/compare_builds.py` | `OLD NEW [--full] [-- ARGS]`: proof that two builds print the same stdout and traces (defaults + baseline switches, each switch of `DEFAULT_ON`/`DEFAULT_OFF` flipped, 3 traces byte for byte, 2 `--find`; quick by default (user: the check was "too slow"), `--full` more seeds); `-- ARGS` go to NEW only; old exe must know every flipped switch. |
 | `simulator/replay/make_replay.py`, `simulator/replay/replay_template.html`, `simulator/replay/replay.css`, `simulator/replay/replay*.js` (5 scripts) | Traces→single HTML replay. |

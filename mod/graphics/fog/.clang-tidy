@@ -1,0 +1,5 @@
+# The fog folder names its structs with a final `_` (naming skill, "C++ names"). This
+# setting moves to the root .clang-tidy once the other folders use these names too.
+InheritParentConfig: true
+CheckOptions:
+  readability-identifier-naming.StructSuffix: '_'

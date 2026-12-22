@@ -6,43 +6,43 @@ The gameplay area changes the rules of a mission: the dropship call (with reinfo
 
 | Path | Content |
 |---|---|
-| `dropship/dropship_call.c` | the player side of the dropship call: the call button, the landing point checks, and the pathfinding map cells that it blocks under the dropship |
-| `dropship/dropship_server.c` | the server side of a called dropship: it stays on the ground, gets hit points, and is removed once destroyed |
-| `dropship/dropship_visual.c` | the client side: the dropship visual lands and stays; the downwash of landing and departing ships for the grass |
-| `dropship/dropship_reinforce.c` | reinforcement of player squads near a called dropship |
-| `dropship/dropship_heal.c` | healing near a called dropship |
-| `dropship/dropship_guard.c` | the guard order on a called dropship |
-| `dropship/dropship_faction.c` | the Order dropship model for script drops that name the wrong force |
-| `crush.c` | a moving vehicle kills the enemy infantry that it touches (`crush`) |
-| `reverse_order.c` | backward moves |
-| `apc_exit.c` | infantry leaves an APC toward the move or attack target |
-| `squad_boarding.c` | the whole squad boards an APC (`squadboarding`) |
-| `search_budget.c` | the node budget of the game's squad route search |
-| `hit_slowdown.c` | units that take damage keep their speed (`disablehitslow`) |
+| `dropship/dropship_call.cpp` | the player side of the dropship call: the call button, the landing point checks, and the pathfinding map cells that it blocks under the dropship |
+| `dropship/dropship_server.cpp` | the server side of a called dropship: the ship does not take off, has hit points, and is removed once destroyed |
+| `dropship/dropship_visual.cpp` | the client side: the dropship visual lands and stays, and landing and departing ships send their downwash to the grass |
+| `dropship/dropship_reinforce.cpp` | reinforcement of player squads near a called dropship |
+| `dropship/dropship_heal.cpp` | healing near a called dropship |
+| `dropship/dropship_guard.cpp` | the guard order on a called dropship |
+| `dropship/dropship_faction.cpp` | the Order dropship model for script drops that name the wrong force |
+| `crush.cpp` | a moving vehicle kills the enemy infantry that it touches (`crush`) |
+| `reverse_order.cpp` | backward moves |
+| `apc_exit.cpp` | infantry leaves an APC toward the move or attack target |
+| `squad_boarding.cpp` | the whole squad boards an APC (`squadboarding`, `boardingactivetest`) |
+| `search_budget.cpp` | the node budget of the game's squad route search |
+| `hit_slowdown.cpp` | units that take damage keep their speed (`disablehitslow`) |
 
 ## Public header
 
-`gameplay.h` declares each feature's install functions and the dropship functions that `mod/main/core.c` calls. `dropship/dropship.h` is internal to the dropship files.
+`gameplay.h` declares each feature's install functions and the dropship functions that `mod/main/core.cpp` calls. `dropship/dropship.h` is internal to the dropship files.
 
 ## Allowed includes
 
 `base`, `game`, `core`, `pathfinding`, `graphics`, `interface` (`mod/dependencies.txt`).
 
-## Name prefixes
+## Namespaces
 
-| Prefix | Path |
+| Namespace | Path |
 |---|---|
-| `dropship_` | `dropship/` |
-| `crush_` | `crush.c` |
-| `reverse_order_` | `reverse_order.c` |
-| `apc_exit_` | `apc_exit.c` |
-| `squad_boarding_` | `squad_boarding.c` |
-| `search_budget_` | `search_budget.c` |
-| `hit_slowdown_` | `hit_slowdown.c` |
+| `drop::` | `dropship/` |
+| `crush::` | `crush.cpp` |
+| `reverse_order::` | `reverse_order.cpp` |
+| `apc::` | `apc_exit.cpp` |
+| `boarding::` | `squad_boarding.cpp` |
+| `budget::` | `search_budget.cpp` |
+| `slow::` | `hit_slowdown.cpp` |
 
 ## Set-up and teardown
 
-`start_core` calls each `*_install*` function, and the loader removes the hooks. At each map load, `dropship_reset_calls` clears the called dropships. Before a core unload, `dropship_keep_blocked_discs` keeps the map discs under called dropships, and after the next map load `dropship_restore_blocked_discs` puts them back.
+`start_core` calls each `install*` function, and the loader removes the hooks. At each map load, `drop::noteMapLoaded` zeroes the count of calls used in the mission. Before a core unload, `drop::storeBlockedDiscs` keeps the map discs under called dropships, and after the next map load `drop::restoreBlockedDiscs` puts them back.
 
 ## Threads
 

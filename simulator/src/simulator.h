@@ -1,171 +1,299 @@
-// Only the simulator uses these declarations: map tools, unit types and profiles, scenarios,
-// rollout recording, the result table, the replay trace, and the clock. They are kept out of
-// sim.h, because the game mod also compiles sim.h.
-#ifndef SIMULATOR_H
-#define SIMULATOR_H
+// Only the simulator uses these declarations: the game image and map loads, the unit and squad
+// mechanics of game/, map tools, unit types and profiles, scenarios, rollout recording, the
+// result table, and the replay trace. They are kept out of sim.h, because the game mod also
+// compiles sim.h.
+#pragma once
+
+#include <cstdio>
 
 #include "sim.h"
 
-// `find_spots` loads the map `searched_map_name` and tries `try_count` random medium tank
-// routes on it. For each route with a path, it prints the route ends, the ratio of path length
-// to straight distance, the turn count, and the narrowest passage.
-void find_spots(const char *searched_map_name, int try_count);
+namespace gc {
 
-// `find_search_test_route` searches a path for `unit_type` from `start` to `end` with the game
-// search, backward only when the forward search fails. It stores the path in `sim_path_points`
-// and returns its point count, or 0 when no path is found.
-int find_search_test_route(V2 start, V2 end, const UnitType *unit_type);
+// `gc::load` maps `gc.exe` at its base address and runs its setup, so that game code can run
+// (game/game_image.cpp). Returns false when the file cannot be read or mapped.
+[[nodiscard]] bool load(const char *p_Path);
 
-// `search_check_path` loads the map `map_name_to_check` and compares `search_count` random
-// searches of the game code with its C copy. It prints the totals and the number of
-// differences. The totals are not reset; a second call would add to those of the first.
-void search_check_path(const char *map_name_to_check, int search_count);
+}
 
-// Unit profiles (`--profile`), the armor profiles of the game. `PROFILE_SPEED_MODIFIER` holds
-// the factor that each profile applies to the top speed of a unit when the unit spawns.
-enum { PROFILE_BALANCED, PROFILE_DEFENSIVE, PROFILE_OFFENSIVE, PROFILE_SPEED, PROFILE_COUNT };
+// Unit movement along routes (game/movement.cpp).
+namespace movement {
 
-// Names that `--faction` and `--profile` accept, indexed by the faction values of sim.h and
-// by the profile values.
-extern const char *FACTION_NAME[FACTION_COUNT];
-extern const char *PROFILE_NAME[PROFILE_COUNT];
-extern const float PROFILE_SPEED_MODIFIER[PROFILE_COUNT];
+// `movement::setMove` starts `unit` on `route`, with `parking_pos` in place of the route end.
+// A unit without a path to the first waypoint stays where it is.
+void setMove(sim::Unit_ &unit, std::span<const V2> route, V2 facing, V2 parking_pos);
 
-// Unit types that the scenarios use: Crayven types, and the Order type `FAITHFUL`. No Crayven
-// type has the same squad size as `FAITHFUL`. The other types of the other factions are reached
-// through `unit_types_get_faction_type`.
-extern const UnitType MEDIUM_TANK;
-extern const UnitType LIGHT_TANK;
-extern const UnitType HEAVY_TANK;
-extern const UnitType MARINE;
-extern const UnitType COMMAND_APC;
-extern const UnitType SCOUT_VEHICLE;
-extern const UnitType ARTILLERY_VEHICLE;
-extern const UnitType JAEGER;
-extern const UnitType FAITHFUL;
+// `movement::stopAt` makes `unit` drive to `point` and stop there, within its last waypoint reach.
+void stopAt(sim::Unit_ &unit, V2 point);
 
-// `unit_types_get_faction_type` returns the unit type of `faction` that has the same role as the
-// Crayven type `unit_type`. A type that is not a Crayven type is returned unchanged.
-const UnitType *unit_types_get_faction_type(const UnitType *unit_type, int faction);
+// `movement::tickMover` steers and accelerates one unit for one tick, in the current avoidance
+// mode.
+void tickMover(int index);
 
-// Number of scenarios, and number of those that run when no scenario is named.
-#define SCENARIO_COUNT 19
-#define RUN_ORDER_COUNT 15
+}
+
+// Boarding of carriers (game/boarding.cpp).
+namespace board {
+
+// `board::isChasing` tells whether a unit still heads for its carrier.
+bool isChasing(const sim::Unit_ &unit);
+
+// `board::boardIfClose` puts the unit inside its carrier once it comes within 2 carrier radii.
+void boardIfClose(sim::Unit_ &unit);
+
+// `board::aimAtCarrier` sets the carrier position as the unit waypoint.
+void aimAtCarrier(sim::Unit_ &unit);
+
+// `board::rideInCarrier` moves the unit along with its carrier.
+void rideInCarrier(sim::Unit_ &unit);
+
+// `board::findChasedCarrier` returns the carrier that the first member of `squad` chases with
+// `--formationboarding`, or `nullptr`.
+const sim::Unit_ *findChasedCarrier(const sim::Squad_ &squad);
+
+// `board::hasCarrierLeft` tells whether the carrier is more than 2 carrier radii from the squad
+// destination.
+bool hasCarrierLeft(const sim::Squad_ &squad, const sim::Unit_ &carrier);
+
+// `board::replanCarrierChase` starts a route search toward the carrier once it has left, at most
+// once per `carrierReplanSec` before the route end, and returns true when it starts one.
+bool replanCarrierChase(sim::Squad_ &squad);
+
+}
+
+// Unit physics (game/physics.cpp).
+namespace physics {
+
+// `physics::turn` turns the unit by `steering` (clamped to -1..1) times its turn rate per tick.
+void turn(sim::Unit_ &unit, float steering);
+
+// `physics::applyFriction` slows the unit down and caps its speed at the top speed.
+void applyFriction(sim::Unit_ &unit);
+
+// `physics::integrate` moves the unit by its velocity and pushes it out of other units and
+// blocking terrain.
+void integrate(int index);
+
+}
+
+// Squad orders and updates (game/squad.cpp).
+namespace squad {
+
+// `squad::orderMove` gives `squad` a move order to `destination` and starts its
+// route search. `squad::route_search_count` counts the started searches.
+void orderMove(sim::Squad_ &squad, V2 destination);
+
+extern int route_search_count;
+
+// `squad::update` runs one tick of a squad: its route search and set-up, its anchor, its
+// re-routes, and its arrival.
+void update(sim::Squad_ &squad);
+
+// `squad::finishThreadedSetUps` waits for the route set-ups that run on worker threads
+// (`--setupthreads`) and starts the moves of their squads.
+void finishThreadedSetUps();
+
+// `squad::planNeuralRoutes` runs the route searches of all squads that got an order in the current
+// tick on the worker threads (`--neuralparallel`), and starts their moves.
+void planNeuralRoutes();
+
+}
+
+namespace finder {
+
+// `finder::listTestRoutes` tries `try_count` random medium tank routes on the map `p_Name`, and
+// prints each path's ends, path-to-straight length ratio, turn count, and narrowest passage.
+void listTestRoutes(const char *p_Name, int try_count);
+
+// `finder::searchTestRoute` searches a path for `type` from `start` to `end` with the game search,
+// backward when forward fails, into `sim::PathPoints`, and returns its point count or 0.
+int searchTestRoute(V2 start, V2 end, const sim::UnitType_ &type);
+
+// `finder::drawMapPoint` returns a random point on the map, drawn uniformly, and advances
+// `random_state`.
+V2 drawMapPoint(uint32_t &random_state);
+
+}
+
+namespace check {
+
+// `check::checkPath` compares `search_count` random searches of the game code and its C++ copy
+// on `p_MapNameToCheck`, and prints the totals and differences, never reset between calls.
+void checkPath(const char *p_MapNameToCheck, int search_count);
+
+}
+
+// Unit profiles (`--profile`), the armor profiles of the game.
+enum class Profile { BALANCED, DEFENSIVE, OFFENSIVE, SPEED, COUNT };
+
+// Names that `--faction` and `--profile` accept, indexed by `Faction` and `Profile`.
+extern const char *const factionName[static_cast<int>(sim::Faction::COUNT)];
+extern const char *const profileName[static_cast<int>(Profile::COUNT)];
+
+// Factor that each profile applies to the top speed of a unit when the unit spawns.
+extern const float profileSpeedModifier[static_cast<int>(Profile::COUNT)];
+
+// Unit types that the scenarios use: Crayven types, and the Order type `faithful`. No Crayven
+// type has the same squad size as `faithful`. The other types of the other factions are reached
+// through `units::getFactionType`.
+extern const sim::UnitType_ mediumTank;
+extern const sim::UnitType_ lightTank;
+extern const sim::UnitType_ heavyTank;
+extern const sim::UnitType_ marine;
+extern const sim::UnitType_ commandApc;
+extern const sim::UnitType_ scoutVehicle;
+extern const sim::UnitType_ artilleryVehicle;
+extern const sim::UnitType_ jaeger;
+extern const sim::UnitType_ faithful;
+
+namespace units {
+
+// `units::getFactionType` returns the unit type of `faction` that has the same role as the
+// Crayven type `type`. A type that is not a Crayven type is returned unchanged.
+const sim::UnitType_ *getFactionType(const sim::UnitType_ &type, sim::Faction faction);
+
+}
 
 // Formation layouts of the scenario squads (`--layout`).
-enum { LAYOUT_SQUARE, LAYOUT_LINE, LAYOUT_COUNT };
+enum class Layout { SQUARE, LINE, COUNT };
 
-// Speed boost of the scenarios (`--boost`, `--boostcycle`, `--booststagger`). `NO_BOOST` as
-// the start time turns the boost off, and `NO_BOOST_CYCLE` as the cycle length gives one
-// boost of fixed length instead of a cycle of boosts and pauses.
-#define NO_BOOST (-1e9f)
-#define NO_BOOST_CYCLE 0.0f
+// Names that `--layout` accepts, indexed by `Layout`.
+extern const char *const layoutName[static_cast<int>(Layout::COUNT)];
+
+// Speed boost of the scenarios (`--boost`, `--boostcycle`, `--booststagger`).
+constexpr float noBoost = -1e9f;            // start time that turns the boost off
+constexpr float noBoostCycle = 0.0f;        // cycle length for one boost, without pauses
+
+
+namespace scen {
+
+// Number of scenarios, and number of those that run when no scenario is named.
+constexpr int scenarioCount = 19;
+constexpr int runOrderCount = 15;
 
 // Command-line variants that apply to all scenarios.
-extern const char *LAYOUT_NAME[LAYOUT_COUNT];        // names that `--layout` accepts
-extern int scenario_faction;                         // `--faction` value
-extern int scenario_max_member_count;                // `--members` limit, or 0 for full squads
-extern int scenario_layout;                          // `--layout` value
-extern int scenario_profile;                         // `--profile` value
-extern float scenario_boost_start_seconds;           // start of the first squad boost
-extern float scenario_boost_cycle_seconds;           // length of each boost and of each pause
-extern float scenario_boost_stagger_seconds;         // delay of each squad boost after the boost
-                                                     // of the squad with the next lower index
+struct Variant {
+    sim::Faction faction = sim::Faction::CRAYVEN;        // `--faction` value
+    int max_member_count = 0;                            // `--members` limit, or 0 for full squads
+    Layout layout = Layout::SQUARE;                      // `--layout` value
+    Profile profile = Profile::BALANCED;                 // `--profile` value
+    float boost_start_sec = noBoost;                     // start of the first squad boost
+    float boost_cycle_sec = noBoostCycle;                // length of each boost and of each pause
+    // Delay of each squad boost after the boost of the squad with the next lower index.
+    float boost_stagger_sec = 0;
+};
 
-// `scenario_update_speed_effects` sets the top speed and acceleration of each unit for this tick,
-// from the base values, the boosts, and the reverse speed limit.
-void scenario_update_speed_effects(void);
+// `scen::updateSpeedEffects` sets the top speed and acceleration of each unit for the current
+// tick, from the base values, the boosts of `variant`, and the reverse speed limit.
+void updateSpeedEffects(const Variant &variant);
 
-// Scenario names on the command line and in the results, the description of each scenario
-// in the trace, and the scenarios that run when none is named, in their order.
-extern const char *SCENARIO_NAME[SCENARIO_COUNT];
-extern const char *SCENARIO_DESCRIPTION[SCENARIO_COUNT];
-extern const int SCENARIO_RUN_ORDER[RUN_ORDER_COUNT];
+// Scenario names, descriptions, and the scenarios that run when none is named.
+extern const char *const
+    scenariosName[scenarioCount];        // name on the command line and in the results
+extern const char *const scenariosDescription[scenarioCount];        // description in the trace
+extern const int runOrder[runOrderCount];        // scenarios in their run order
 
-// Orders of the scenario, per squad. An order with `scenario_order_seconds` above 0 comes at
-// that time, and the others at the start. A zero `scenario_order_facings` entry leaves the
-// facing to the move order. The second order comes at `scenario_second_order_seconds`.
-extern V2 scenario_order_destinations[MAX_SQUADS];
-extern V2 scenario_order_facings[MAX_SQUADS];
-extern bool scenario_has_order[MAX_SQUADS];
-extern float scenario_order_seconds[MAX_SQUADS];
-extern V2 scenario_second_order_destinations[MAX_SQUADS];
-extern float scenario_second_order_seconds[MAX_SQUADS];
-extern bool scenario_has_second_order[MAX_SQUADS];
+// First orders of the scenario, indexed by squad.
+extern V2 order_facings[sim::maxSquads];        // zero: the move order sets the facing
+extern bool has_order[sim::maxSquads];
+extern float order_sec[sim::maxSquads];        // order time if above 0, else the start
 
-// Further order of a scenario, for scenarios that give a squad more than two orders.
-typedef struct {
-    int squad_index;
-    float seconds;        // run time when the order is given
-    V2 destination;
-    bool is_given;
-} TimedOrder;
+// `scen::setUp` loads the map of a scenario and places its squads and orders, as `variant` sets
+// them: exactly for seed 0, else moved by small random amounts, in a sequence per scenario.
+void setUp(int scenario_index, unsigned seed, const Variant &variant);
 
-// Timed order list. Orders beyond `MAX_TIMED_ORDERS` are dropped without notice.
-#define MAX_TIMED_ORDERS 128
-extern TimedOrder scenario_timed_orders[MAX_TIMED_ORDERS];
-extern int scenario_timed_order_count;
+// `scen::giveDueOrders` gives the scenario orders that are due in the current tick, and on the
+// first tick (`is_first_tick`) also the first orders without a delay.
+void giveDueOrders(bool is_first_tick);
 
-// `scenario_set_up` loads the map of a scenario and places its squads and orders. A nonzero
-// `seed` moves the squads and units by small random amounts, with a different random sequence
-// for each scenario; seed 0 places them exactly.
-void scenario_set_up(int scenario_index, unsigned seed);
+// `scen::hasPendingOrder` tells whether any scenario order is still waiting for its time.
+bool hasPendingOrder();
 
-// Team of the scenario squads, and the game formation types of the square and line layouts.
-#define SCENARIO_TEAM 1
-#define SQUARE_FORMATION_TYPE 1
-#define LINE_FORMATION_TYPE 0
+// `scen::addSquad` adds a parked squad in the game layout of `formation_type` at `row_center`,
+// facing `direction`, and exits the program when the layout fails.
+void addSquad(const Variant &variant,
+              const sim::UnitType_ &unit_type,
+              int member_count,
+              V2 row_center,
+              V2 direction,
+              int formation_type);
 
-// `scenario_add_squad` adds a parked squad of `member_count` units, laid out by the game layout
-// for `formation_type`, centered on `row_center` and facing `direction`. It exits the program
-// when the layout fails.
-void scenario_add_squad(const UnitType *unit_type, int member_count, int team, V2 row_center,
-                        V2 direction, int formation_type);
-// `scenario_is_free_spot` tells whether a unit of `radius` and `terrain_class` can start at
-// `point`: the map cell must be passable for the class, and the unit must keep a small gap from
-// all units placed so far.
-bool scenario_is_free_spot(V2 point, float radius, int terrain_class);
-// `scenario_set_order` sets the first order of a squad, given on the first tick unless the
-// scenario also sets a delay in `scenario_order_seconds`.
-void scenario_set_order(int squad_index, V2 destination);
-// `scenario_set_second_order` sets an order that replaces the current one at `seconds`.
-void scenario_set_second_order(int squad_index, float seconds, V2 destination);
-// `scenario_clear` removes all units, squads, and scenario orders.
-void scenario_clear(void);
+// `scen::isFreeSpot` tells whether a unit of `radius` and `terrain_class` can start at `point`:
+// on a cell passable for its class, a small gap from all units placed so far.
+bool isFreeSpot(V2 point, float radius, int terrain_class);
 
-// `training_set_up_orders` places random squads and orders for the neural network training
+// `scen::setOrder` sets the first order of a squad, given on the first tick unless the
+// scenario also sets a delay in `order_sec`.
+void setOrder(int index, V2 destination);
+
+// `scen::setSecondOrder` sets an order that replaces the current one at `sec`.
+void setSecondOrder(int index, float sec, V2 destination);
+
+// `scen::clear` removes all units, squads, and scenario orders.
+void clear();
+
+}
+
+namespace train {
+
+// `train::setUpOrders` places random squads and orders for the neural network training
 // run of `seed`. It draws the run again, up to a limit, until at least one squad has an order.
-void training_set_up_orders(unsigned seed);
+void setUpOrders(const scen::Variant &variant, unsigned seed);
+
+}
 
 // Rollout file (`--rollout`) for training the neural network. For each unit that the network
 // drives, it holds one record per network decision, with the network inputs and outputs, the
-// decision of the hand-made driving as labels, and the reward since the decision before it.
-// `rollout_open_file` creates the file and returns false when it cannot.
-// `rollout_record_tick` and `rollout_end_run` write nothing while no file is open.
-bool rollout_open_file(const char *path);
-void rollout_close_file(void);
-void rollout_begin_run(int run_index);
-void rollout_record_tick(void);
-void rollout_end_run(void);
+// decision of the hand-made driving as labels, and the reward since the previous decision.
+namespace rollout {
 
-// `metrics_measure` updates the measurements of all units and squads after a tick, for the
+// `rollout::recordTick` and `rollout::endRun` write to the open rollout file `p_File`, and do
+// nothing when it is `nullptr`.
+void beginRun(int run_index);
+void recordTick(FILE *p_File);
+void endRun(FILE *p_File);
+
+}
+
+namespace sim {
+
+// Default tick length: the frame length in the mod logs, 5.3 to 5.8 ms.
+constexpr float gameFrameSec = 0.0056f;
+// A unit keeps avoiding for this many ticks after it meets a blocker or slides along terrain.
+constexpr int avoidTicks = 5;
+
+// Mode names that the command line and the output use.
+extern const char *const modeName[static_cast<int>(AvoidMode::COUNT)];
+
+// `sim::loadMap` loads the grid of the map `p_Name` into the game grid and selects its clearance
+// fields (sim.cpp). It exits the program when the map file is missing or has the wrong size.
+void loadMap(const char *p_Name);
+
+// `sim::isInsideMap` tells whether `point` lies at least `margin` inside each map edge.
+inline bool isInsideMap(V2 point, float margin) {
+    float high = gc::mapSideM - margin;
+    bool is_above_low = point.x >= margin && point.y >= margin;
+    return is_above_low && point.x <= high && point.y <= high;
+}
+
+}
+
+namespace metrics {
+
+// `metrics::measure` updates the measurements of all units and squads after a tick, for the
 // result table.
-void metrics_measure(void);
+void measure();
 
-// `metrics_print_result_header` prints the column names of the result table.
-void metrics_print_result_header(void);
+// `metrics::printResultHeader` prints the column names of the result table.
+void printResultHeader();
 
-extern FILE *sim_trace_file;        // file of the replay trace, or NULL for none
+// Replay trace: `metrics::beginTraceRun` starts the run object, `metrics::writeTraceFrame` adds
+// one frame of unit positions, and `metrics::reportSquads` closes the run object.
+void beginTraceRun(FILE *p_TraceFile, int scenario_index);
+void writeTraceFrame(FILE *p_TraceFile, bool is_first);
 
-// Replay trace and result table. `metrics_begin_trace_run` starts the trace object of a run, and
-// `metrics_write_trace_frame` adds the unit positions of one frame. `metrics_report_squad` prints
-// the result row of a squad and, while `sim_trace_file` is open, adds the squad to the trace; a
-// squad without an order gets no result row. After the last frame, `metrics_write_trace_grid`
-// adds the terrain cells of the box that holds all unit positions of the run, with a margin. The
-// caller writes the JSON brackets between these parts (`run_scenario()` in sim.c).
-void metrics_begin_trace_run(int scenario_index);
-void metrics_write_trace_frame(bool is_first);
-void metrics_report_squad(int scenario_index, int squad_index);
-void metrics_write_trace_grid(void);
+// `metrics::reportSquads` prints the result row of each squad with an order. While `p_TraceFile`
+// is open, it adds the squads and the terrain cells around the run to the trace.
+void reportSquads(FILE *p_TraceFile, int scenario_index);
 
-#endif
+}

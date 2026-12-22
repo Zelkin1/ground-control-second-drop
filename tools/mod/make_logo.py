@@ -54,6 +54,7 @@ def draw_text_mask():
     Result: It returns the mask at image size, and the text's top row and the row below its
       bottom, as `(first_row, end_row)`, for the fill gradient.
     """
+
     # Draw the text, supersampled, into a mask that just fits it.
     font = ImageFont.truetype(FONT_PATH, TEXT_HEIGHT * SUPERSAMPLING)
     font.set_variation_by_name(FONT_STYLE)
@@ -72,8 +73,8 @@ def draw_text_mask():
     text_left = (large_mask.width - text_mask.width) // 2
     text_top = (large_mask.height - text_mask.height) // 2
     large_mask.paste(text_mask, (text_left, text_top))
-    text_rows = (text_top // SUPERSAMPLING, (text_top + text_mask.height) // SUPERSAMPLING)
-    return large_mask.resize((IMAGE_WIDTH, IMAGE_HEIGHT), Image.LANCZOS), text_rows
+    rows = (text_top // SUPERSAMPLING, (text_top + text_mask.height) // SUPERSAMPLING)
+    return large_mask.resize((IMAGE_WIDTH, IMAGE_HEIGHT), Image.LANCZOS), rows
 
 
 def mix_colors(first, second, share):
@@ -94,34 +95,35 @@ def find_fill_color(text_share):
     return mix_colors(LOWER_TOP_COLOR, LOWER_BOTTOM_COLOR, lower_share)
 
 
-def draw_metal_fill(text_rows):
+def draw_metal_fill(rows):
     """`draw_metal_fill` returns an opaque image whose rows have the fill color at their height.
 
-    `text_rows` gives the text's top row and the row below its bottom. Rows above and below the
+    `rows` gives the text's top row and the row below its bottom. Rows above and below the
     text take the colors at its top and bottom.
     """
     fill = Image.new("RGBA", (IMAGE_WIDTH, IMAGE_HEIGHT))
-    first_row, end_row = text_rows
-    text_row_count = max(1, end_row - first_row)
+    first_row, end_row = rows
+    count = max(1, end_row - first_row)
     for row in range(IMAGE_HEIGHT):
-        text_share = min(1, max(0, (row - first_row) / text_row_count))
+        text_share = min(1, max(0, (row - first_row) / count))
         color = find_fill_color(text_share) + (OPAQUE_ALPHA,)
         for column in range(IMAGE_WIDTH):
             fill.putpixel((column, row), color)
     return fill
 
 
-def make_color_layer(color, alpha_mask):
-    """`make_color_layer` returns an image of one `color`, with `alpha_mask` as its alpha."""
+def make_color_layer(color, mask):
+    """`make_color_layer` returns an image of one `color`, with `mask` as its alpha."""
     layer = Image.new("RGBA", (IMAGE_WIDTH, IMAGE_HEIGHT), color + (0,))
-    layer.putalpha(alpha_mask)
+    layer.putalpha(mask)
     return layer
 
 
 def draw_logo():
     """`draw_logo` returns the logo image: the glow, the outline, then the metal fill on top."""
+
     # The outline is the text grown by the maximum filter, and the glow is the outline blurred.
-    text_mask, text_rows = draw_text_mask()
+    text_mask, rows = draw_text_mask()
     outline_mask = text_mask.filter(ImageFilter.MaxFilter(OUTLINE_FILTER_SIZE))
     glow_mask = outline_mask.filter(ImageFilter.GaussianBlur(GLOW_BLUR_RADIUS))
     glow_mask = glow_mask.point(lambda value: round(value * GLOW_OPACITY))
@@ -130,7 +132,7 @@ def draw_logo():
     logo = Image.new("RGBA", (IMAGE_WIDTH, IMAGE_HEIGHT), (0, 0, 0, 0))
     logo.alpha_composite(make_color_layer(GLOW_COLOR, glow_mask))
     logo.alpha_composite(make_color_layer(OUTLINE_COLOR, outline_mask))
-    fill = draw_metal_fill(text_rows)
+    fill = draw_metal_fill(rows)
     fill.putalpha(text_mask)
     logo.alpha_composite(fill)
 
@@ -146,6 +148,7 @@ def write_tga(image, path):
     The file has 8 alpha bits and stores its rows from the bottom up, the same form as the game
     menu images (MNGM_STARTMENU_*.TGA). Each pixel is stored as blue, green, red, alpha.
     """
+
     # Header fields: no image ID and no color map, image type, color map start, length and
     # depth, x and y origin, width, height, bits per pixel, and the image descriptor.
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, TGA_TRUE_COLOR, 0, 0, 0, 0, 0, image.width,

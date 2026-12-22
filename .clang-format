@@ -1,6 +1,9 @@
 BasedOnStyle: LLVM
 IndentWidth: 4
 ColumnLimit: 99
+BinPackParameters: OnePerLine
+AllowAllParametersOfDeclarationOnNextLine: false
+PenaltyReturnTypeOnItsOwnLine: 1000
 MaxEmptyLinesToKeep: 2
 AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never
@@ -11,3 +14,4 @@ SortIncludes: Never
 ReflowComments: Always
 SpacesBeforeTrailingComments: 8
 SkipMacroDefinitionBody: true
+FixNamespaceComments: false

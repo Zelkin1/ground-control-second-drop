@@ -1,4 +1,4 @@
-"""This script runs Doxygen on the C sources of the simulator and writes the HTML documentation
+"""This script runs Doxygen on the C++ sources of the simulator and writes the HTML documentation
 to build/doxygen/html (start page: index.html).
 
 It reads simulator/Doxyfile and adds two settings that depend on this machine:

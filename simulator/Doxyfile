@@ -1,4 +1,4 @@
-# This file configures Doxygen for the C sources of the simulator. Doxygen uses its defaults for
+# This file configures Doxygen for the C++ sources of the simulator. Doxygen uses its defaults for
 # every setting that this file does not set. Run it with
 # `python -I tools/simulator/run_doxygen.py` from the project root: the script adds the input
 # filter and the path of Graphviz. The input filter turns the plain comments into Doxygen
@@ -10,16 +10,16 @@ OUTPUT_DIRECTORY       = build/doxygen
 INPUT                  = mod/pathfinding simulator/src
 RECURSIVE              = YES
 # The bridge and the group order layout run only in the game mod.
-EXCLUDE                = mod/pathfinding/bridge.c mod/pathfinding/groups/group_order.c
-FILE_PATTERNS          = *.c *.h
-OPTIMIZE_OUTPUT_FOR_C  = YES
+EXCLUDE                = mod/pathfinding/bridge.cpp mod/pathfinding/groups/group_order.cpp
+FILE_PATTERNS          = *.cpp *.h
 JAVADOC_AUTOBRIEF      = YES
 MARKDOWN_SUPPORT       = YES
 
-# Document every function and type, also the static ones of each .c file, and link each one to
-# its source and to its callers and callees.
+# Document every function and type, also the private ones in the anonymous namespace of each
+# .cpp file, and link each one to its source and to its callers and callees.
 EXTRACT_ALL            = YES
 EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = YES
 SOURCE_BROWSER         = YES
 REFERENCED_BY_RELATION = YES
 REFERENCES_RELATION    = YES

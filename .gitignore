@@ -2,10 +2,14 @@ build/
 __pycache__/
 releases/
 game_textures/
+.vscode/
+.clangd
 
-# Local files of the working sessions: the hand-over notes and the preview configuration.
+# Local files of the working sessions: the hand-over notes, the preview configuration, and the
+# code copies kept to revert a pass over many files.
 HANDOVER.md
 .claude/
+backups/
 
 # Third-party tools: llvm-mingw, Ghidra, JDK, Doxygen, Graphviz, PyGhidra (see Environment in NOTES.md).
 tools/toolchain/

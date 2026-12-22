@@ -1,90 +1,60 @@
-#ifndef PATH_SEARCH_H
-#define PATH_SEARCH_H
-
-#include <stdbool.h>
-#include <stdint.h>
-
-// The game path search (`gc_start_search()`, `gc_update_search()`, and `gc_get_path()` in
-// game.h) plans squad routes, and this header declares a C copy of it. The C search matches the
-// game search step by step.
+// This header declares a copy of the game path search (`gc::startSearch`, `gc::updateSearch`, and
+// `gc::getSearchPath` in gc_path_search.h), which plans squad routes. The copy (path_search.cpp)
+// matches the game search step by step. Only builds outside mod/ compile it.
 //
 // The search is an A* search over corner points of the terrain grid. It casts a ray from a node
 // toward the target and, when the ray hits a blocked cell, traces the obstacle outline to the
 // left and right to find corners to go around. All coordinates are in meters.
+#pragma once
 
-#include "game.h"
+#include <span>
+#include <vector>
 
-// One point of the search tree. Open nodes are also linked in a list sorted by
-// `estimated_length`.
-typedef struct {
-    int previous_index;            // open node before this one in the list, or `NO_SEARCH_NODE`
-    int next_index;                // open node after this one in the list, or `NO_SEARCH_NODE`
-    float path_length;             // length of the path from the root node to this node
-    float estimated_length;        // `path_length` plus the weighted straight distance to target
-    int parent_index;              // node that this node was reached from, or `NO_SEARCH_NODE`
-    float x;
-    float y;
-} PathSearchNode;
+#include "gc_path_search.h"
+#include "vector.h"
 
-// Growable array of points, stored as x and y pairs.
-typedef struct {
-    float *points;
-    int count;           // number of points, not floats
-    int capacity;        // number of points that fit in `points`
-} PathSearchPoints;
+namespace route {
 
-// State of one search. It keeps its buffers between searches; `route_free_path_search()` frees
-// them.
-typedef struct {
-    PathSearchNode *nodes;        // every node added since the search started
-    int node_count;
-    int node_capacity;
-    int open_head_index;              // best open node, or `NO_SEARCH_NODE` for an empty list
-    float target_x;                   // point the search goes to; the start for a
-    float target_y;                   // backward search
-    int terrain_class;                // highest cell value that the unit can cross
-    float corner_gap;                 // x and y offset of a corner point from the cell corner
-    float tolerance_squared;          // square of the end distance to the target
-    PathSearchPoints expanded;        // ray end points already added; rays to them are skipped
-    PathSearchPoints scratch;         // corners traced for the current node, to stop loops
-    bool is_found;                    // the last update reached the target
-    bool is_backward;
-    bool is_searching;          // the last update ran out of budget
-    int expansion_count;        // expanded nodes since the search started
-} PathSearch;
+// Node of the search tree; open nodes (not expanded yet) form a list by rising `estimatedLength`.
+struct PathSearchNode_ {
+    V2 position;                  // in meters
+    int nextIndex;                // open node after this one in the list, or -1
+    int parentIndex;              // node that this node was reached from, or -1
+    int previousIndex;            // open node before this one in the list, or -1
+    float pathLength;             // length of the path from the root node to this node
+    float estimatedLength;        // `pathLength` plus the weighted straight distance to target
+};
 
-#define NO_SEARCH_NODE (-1)
+// State of one search. A new search in the same instance reuses the memory of the vectors.
+struct PathSearch_ {
+    V2 target;                     // point the search goes to; the start for a backward search
+    bool isBackward;               // whether the search runs from the destination to the start
+    int openHeadIndex;             // best open node, or -1 for an empty list
+    int terrainClass;              // highest cell value that the unit can cross
+    int expansionCount;            // expanded nodes since the search started
+    float cornerGap;               // x and y offset of a corner point from the cell corner
+    float toleranceSquared;        // squared distance to the target at which the search ends
+    std::vector<V2> tracedPoints;              // corners of the current expansion, to stop loops
+    std::vector<V2> expandedPoints;            // ray ends added as nodes, skipped by later rays
+    std::vector<PathSearchNode_> nodes;        // every node added since the search started
+};
 
-// `route_init_path_search` sets up an empty search without buffers. Call it once before the first
-// search.
-void route_init_path_search(PathSearch *search);
+// `route::startSearch` starts a path search from `from` to `to`, two points inside the map; call
+// `route::updateSearch` next. The path runs from the start also when the search runs backward.
+void startSearch(PathSearch_ &Search,
+                 bool isForward,
+                 V2 from,
+                 V2 to,
+                 int terrainClass,        // highest crossable cell value; aircraft go straight
+                 float gap,               // path offset from blocked cell corners
+                 float tolerance);        // the search ends within this distance of the target
 
-// `route_free_path_search` frees the buffers of a search and leaves it empty, ready for reuse.
-void route_free_path_search(PathSearch *search);
+// `route::updateSearch` expands up to `expansionBudget` more nodes (at least 1), of 500 in total.
+// After `RUNNING`, call it again; that call can fail if the previous one reached the target.
+gc::SearchStatus updateSearch(PathSearch_ &Search, int expansionBudget);
 
-// `route_start_path_search` starts a search for a path from (`from_x`, `from_y`) to (`to_x`,
-// `to_y`). A backward search (`is_forward` false) builds its tree from the destination toward the
-// start; the path points still run from the start to the destination.
-// - `terrain_class`: highest cell value the unit can cross; with `GC_AIRCRAFT_TERRAIN_CLASS`,
-//   the path goes straight to the target.
-// - `corner_gap`: distance from a blocked cell corner at which the path turns around it.
-// - `tolerance`: the search ends at a point within this distance of the target.
-// Call `route_update_path_search()` to run the search.
-void route_start_path_search(PathSearch *search, bool is_forward, float from_x, float from_y,
-                             float to_x, float to_y, int terrain_class, float corner_gap,
-                             float tolerance);
+// `route::getSearchPoints` writes the found path without its start to `points`, as x, y pairs,
+// and returns the count of pairs. A longer path is cut to the points nearest the start.
+int getSearchPoints(const PathSearch_ &Search, std::span<float> points);
 
-// `route_update_path_search` runs at most `expansion_budget` more node expansions. It returns
-// `GC_SEARCH_FOUND`, `GC_SEARCH_FAILED`, or `GC_SEARCH_RUNNING`; in the last case, call it
-// again to continue. A search fails when no open node is left (also when
-// `route_start_path_search()` ran out of memory), after 500 expansions in total, or when it runs
-// out of memory.
-int route_update_path_search(PathSearch *search, int expansion_budget);
-
-// `route_get_path_search_points` writes the path to `points`, as x and y pairs, after
-// `route_update_path_search()` returned `GC_SEARCH_FOUND`. It returns the number of points. The
-// points run from the start toward the destination, without the start itself. A longer path
-// is cut to the `max_points` points nearest the start.
-int route_get_path_search_points(const PathSearch *search, float *points, int max_points);
-
-#endif
+}

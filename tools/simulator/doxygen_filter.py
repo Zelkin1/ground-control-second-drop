@@ -1,4 +1,4 @@
-"""This script turns the plain C comments of the simulator into Doxygen comments while Doxygen
+"""This script turns the plain comments of the simulator into Doxygen comments while Doxygen
 reads a source file, without changing the file. Doxygen runs it as its input filter
 (`INPUT_FILTER`): it passes the path of one source file, and the script prints the filtered text.
 
@@ -11,9 +11,9 @@ Rules:
 - A comment that starts at column 0 and ends on the line right before code documents that code:
   `/*` becomes `/**`. The separator lines of a framed comment (a line of dashes) lose their
   dashes.
-- In a .c file, the comment above a public (not `static`) definition gets `@details`. The header
-  comment explains how to use that function, and its first sentence must stay the brief. The .c
-  comment adds how the function works.
+- In a .cpp file, the comment above a public definition (`ns::name`, outside the anonymous
+  namespace) gets `@details`. The header comment explains how to use that function, and its
+  first sentence must stay the brief. The .cpp comment adds how the function works.
 - A comment that follows code on the same line documents that struct field, constant or enum
   value: `/*` becomes `/**<`.
 - All other comments stay plain, and Doxygen skips them: step comments inside functions, comments
@@ -46,9 +46,9 @@ def find_comment_end(lines, start_index, start_column):
     end_column = lines[start_index].find("*/", start_column + 2)
     if end_column >= 0:
         return start_index
-    for line_index in range(start_index + 1, len(lines)):
-        if "*/" in lines[line_index]:
-            return line_index
+    for index in range(start_index + 1, len(lines)):
+        if "*/" in lines[index]:
+            return index
     return len(lines) - 1
 
 
@@ -68,7 +68,7 @@ def filter_lines(lines, is_source_file):
     """`filter_lines` returns `lines` with their comments changed by the rules at the top of this
     file.
 
-    Inputs: `is_source_file` is True for a .c file and False for a header.
+    Inputs: `is_source_file` is True for a .cpp file and False for a header.
     """
     output = list(lines)
     has_file_comment = False
@@ -94,7 +94,7 @@ def filter_lines(lines, is_source_file):
         is_file_comment = not has_file_comment and is_at_column_zero
         is_above_code = is_at_column_zero and is_code_line(next_line)
         if is_file_comment or is_above_code:
-            is_public_definition = is_source_file and not next_line.startswith("static")
+            is_public_definition = is_source_file and "::" in next_line.split("(")[0]
             opener = "/** @details" if is_above_code and is_public_definition else "/**"
             if is_file_comment:
                 opener = "/**"
@@ -103,8 +103,8 @@ def filter_lines(lines, is_source_file):
                 output[inner_index] = drop_separator(lines[inner_index])
             if is_file_comment:
                 closing = output[end_index]
-                close_column = closing.rfind("*/")
-                output[end_index] = closing[:close_column] + " @file " + closing[close_column:]
+                column = closing.rfind("*/")
+                output[end_index] = closing[:column] + " @file " + closing[column:]
             has_file_comment = True
         line_index = end_index + 1
     return output
@@ -112,5 +112,5 @@ def filter_lines(lines, is_source_file):
 
 source_path = Path(sys.argv[1])
 source = source_path.read_text(encoding="utf-8")
-filtered = filter_lines(source.split("\n"), source_path.suffix == ".c")
+filtered = filter_lines(source.split("\n"), source_path.suffix == ".cpp")
 sys.stdout.write("\n".join(filtered))

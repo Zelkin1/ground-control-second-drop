@@ -1,40 +1,41 @@
 # core
 
-The core area holds the services that the `gcsd_core.dll` features share besides the hooks: the writes over gc.exe code, the core heap, the HUD text and badges, the frame profiler, the screen scale for screen-space vertices, and the settings table types.
+The core area holds the services that the `gcsd_core.dll` features share besides the hooks: the writes over gc.exe code, the core heap, the HUD text and badges, the frame profiler, the screen scale for screen-space vertices, and the settings table types. `debug_checks.cpp` holds the handlers of the runtime checks in the debug core, `gcsd_core_debug.dll`, which write each failed check to `gcsd.log`. It compiles to nothing in `gcsd_core.dll`.
 
 ## Public headers
 
 | Header | Content |
 |---|---|
-| `core.h` | `core_get_heap` returns the private heap for all core allocations, and `core_write_game_code` copies bytes over gc.exe code |
+| `core.h` | `core::getHeap` returns the private heap for all core allocations. `core::installPatches` writes a table of code patches over gc.exe code after it checks the original bytes, and `core::removePatches` writes the original bytes back. |
 | `overlay.h` | HUD text and badge text, drawn over the frame in the game's bitmap font at the next 2D item draw, and the frame rate counter |
-| `game_textures.h` | `game_textures_get` returns a game texture that it keeps until the game deletes all textures, and `game_textures_install_hooks` keeps the game's texture array in name order when a texture is destroyed |
-| `frame_dc.h` | GDI access to the render buffer of the frame that the game is about to show |
-| `profiler.h` | the frame profiler that the `profiler` setting turns on: the timed sections, the clock, and the update at each shown frame |
+| `game_textures.h` | `game_tex::getOrLoad` returns a game texture that it stores, and loads it again after the game deletes all textures, and `game_tex::installHooks` keeps the game's texture array in name order when a texture is destroyed |
+| `directx_vtables.h` | the vtable slots of the DirectX 7 methods that the hooks replace or read, `directx::getVtable`, which returns the vtable of a COM object, and the full level of a `D3DCOLOR` channel |
+| `profiler.h` | the frame profiler that the `profiler` setting turns on: the timed sections and the update at each shown frame |
 | `screen_scale.h` | the factors that convert game screen coordinates to screen pixels, and the device vtable patch that stretches screen-space vertices |
-| `settings.h` | `ModConfig`, the `Setting` row format, and the functions for the settings table and the settings file. `mod/main/settings.c` and `mod/main/config.c` define them. |
+| `settings.h` | `settings::ModConfig_`, the `settings::Setting_` row format, and the functions for the settings table and the settings file. `mod/main/settings.cpp` and `mod/main/config.cpp` define them. |
 
 ## Allowed includes
 
 `base`, `game` (`mod/dependencies.txt`).
 
-## Name prefixes
+## Namespaces
 
-- `core_`: `core.h`, `heap.c`, `code_patch.c`
-- `game_textures_`: `game_textures.h`
-- `overlay_`: `overlay.h`, `frame_dc.h`
-- `profiler_`: `profiler.h`
-- `screen_scale_`: `screen_scale.h`
-- `settings_`: `settings.h`
+- `core::`: `core.h`, `heap.cpp`, `code_patch.cpp`
+- `directx::`: `directx_vtables.h`
+- `game_tex::`: `game_textures.h`
+- `overlay::`: `overlay.h`
+- `prof::`: `profiler.h`
+- `scale::`: `screen_scale.h`
+- `settings::`: `settings.h`
 
 ## Set-up and teardown
 
 | Set-up | Teardown |
 |---|---|
-| `overlay_install_hook` hooks the 2D item draw | the loader removes the hook |
-| `game_textures_install_hooks` hooks the texture destructor and the deletion of all textures | the loader removes the hooks |
-| `profiler_update_frame` hooks the present and scene methods while the profiler is on | `profiler_stop` removes these vtable hooks |
-| `screen_scale_patch_device` patches the device vtable | `screen_scale_unpatch_device` |
+| `overlay::installHook` hooks the 2D item draw | the loader removes the hook |
+| `game_tex::installHooks` hooks the texture destructor and the deletion of all textures | the loader removes the hooks |
+| `prof::updateFrame` hooks the present and scene methods while the profiler is on | `prof::stop` removes these vtable hooks |
+| `scale::patchDevice` patches the device vtable | `scale::unpatchDevice` |
 
 ## Threads
 

@@ -12,7 +12,7 @@ To get back the whole folder of a feature, run `git checkout v1.4 -- archive/<fo
 
 The "Use it again" steps in each README describe the code of release 1.4. These parts of the code changed after that release:
 
-- Each setting is one row of the settings table in `mod/main/settings.c`. Add a row there, and a field in `ModConfig` (`mod/core/settings.h`), in place of the old setting lists in `config.c` and `mod_options.c`.
+- Each setting is one row of the settings table in `mod/main/settings.c`. Add a row there, and a field in `ModConfig_` (`mod/core/settings.h`), in place of the old setting lists in `config.c` and `mod_options.c`.
 - `mod/core/mod.h` was split: each folder has its own header, such as `mod/graphics/graphics.h` and `mod/interface/interface.h`. Declare new functions in the header of their folder.
 - Game addresses and stolen byte counts are in the `mod/game/gc_*.h` headers. Move the addresses of an archived file there.
 - The frame profiler is `mod/core/profiler.c` (it was `profile_debug.c`), and its functions start with `profiler_`.
@@ -38,7 +38,7 @@ The "Use it again" steps in each README describe the code of release 1.4. These 
 - `archive/sky_clouds/cloud_texture.c` and `cloud_texture.h`: the cloud texture, built at each map load.
 - `archive/sky_clouds/sky_color.c` and `sky_color.h`: the hook of the texture bind, which finds the sky color.
 
-The cloud files use functions of `mod/graphics/grass/grass_ground.h` and `grass_draw.h`. Those functions are still in the mod.
+The cloud files use functions of `mod/graphics/grass/grass_ground.h` and `mod/graphics/scene_view.h`. Those functions are still in the mod, in the `grass::` and `scene::` namespaces, except two parts that only the clouds used: `grass_find_cloud_level_range` and the `cloud_speed` field of the ground tables. Copy them back from `mod/graphics/grass/grass_ground.c` at the tag `v1.5`.
 
 ### Ambient occlusion
 
@@ -52,7 +52,7 @@ To use it again, copy `ambient_occlusion.c` to `mod/graphics/`, move its address
 - `install_ambient_occlusion_hooks(host->loader_install_hook, &mod_config)` in `start_core`;
 - `note_occlusion_map_loaded()` in `note_map_loaded_in_core`;
 - `note_occlusion_frame(is_mission)` in the frame function;
-- `stop_ambient_occlusion()` in `stop_core`.
+- `stop_ambient_occlusion()` in `stopCore`.
 
 ### Grass blade mix
 
@@ -93,5 +93,5 @@ The tag `archive-trees` holds the whole mod with the trees, one commit before re
 To use them again, follow these steps:
 
 1. Run `git checkout archive-trees -- mod/graphics/trees mod/gameplay/tree_removal.c mod/gameplay/procedural_trees.c mod/game/gc_props.h`.
-2. Run `git diff v1.5 archive-trees -- mod` to see the other lines that the archive removed. They include the TREES rows of the settings table, the `ModConfig` fields, the profiler sections, the calls in `mod/main/core.c` and `mod/graphics/grass/grass.c`, and helper functions in `grass_ground.c`, `scene_view.c`, `fog_of_war.c`, and `mod/pathfinding/maps.c`.
+2. Run `git diff v1.5 archive-trees -- mod` to see the other lines that the archive removed. They include the TREES rows of the settings table, the `ModConfig_` fields, the profiler sections, the calls in `mod/main/core.c` and `mod/graphics/grass/grass.c`, and helper functions in `grass_ground.c`, `scene_view.c`, `fog_of_war.c`, and `mod/pathfinding/maps.c`.
 3. Add these lines again by hand. The code around them can change after release 1.5, and the old lines could then no longer fit.

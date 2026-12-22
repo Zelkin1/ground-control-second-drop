@@ -8,18 +8,18 @@ The mod reads these switches from `gcsd_settings.ini` too, but they change nothi
 
 | Switch | Default | What it does | Code |
 |---|---|---|---|
-| `--neuralpathing` | false | A small neural network drives the units in place of the hand-made pathfinding. It needs a weights file (`--neuralweights`). A unit stops at its final position as in the base game. | neural_driving.c |
-| `--neuralparallel` | true | With neural pathing, the route searches of one tick run at the same time on several processor cores. | squad.c, path_search.c |
-| `--fullsearch` | true | Each path search finishes within one tick. | squad.c |
-| `--parkedpush` | true | The units of a squad without an order are pushed out of overlaps, as the game does. | physics.c |
-| `--squadfriends` | true | The base game avoidance counts only the units of one squad as friends, as the game does. | movement.c |
-| `--gamelayout` | true | The final positions of an order are laid out without the parked units, as the game does. | squad.c |
+| `--neuralpathing` | false | A small neural network drives the units in place of the hand-made pathfinding. It needs a weights file (`--neuralweights`). A unit stops at its final position as in the base game. | neural_driving.cpp |
+| `--neuralparallel` | true | With neural pathing, the route searches of one tick run at the same time on several processor cores. | squad.cpp, path_search.cpp |
+| `--fullsearch` | true | Each path search finishes within one tick. | squad.cpp |
+| `--parkedpush` | true | The units of a squad without an order are pushed out of overlaps, as the game does. | physics.cpp |
+| `--squadfriends` | true | The base game avoidance counts only the units of one squad as friends, as the game does. | movement.cpp |
+| `--gamelayout` | true | The final positions of an order are laid out without the parked units, as the game does. | squad.cpp |
 
 ## Simulator part of the shared switches
 
 | Switch | In the simulator | Simulator code |
 |---|---|---|
-| `--squadboarding` | The `boarding` scenario tests it. | boarding.c |
-| `--formationboarding` | In the `boarding` scenario, both marine squads get an order to board an APC at the start. | boarding.c, squad.c, movement.c, scenarios.c |
-| `--setupthreads` | The simulator runs the route smoothing of several squads on several processor cores. | squad.c |
+| `--squadboarding` | The `boarding` scenario tests it. | boarding.cpp |
+| `--formationboarding` | In the `boarding` scenario, both marine squads get an order to board an APC at the start. | boarding.cpp, squad.cpp, movement.cpp, scenarios.cpp |
+| `--setupthreads` | The simulator runs the route smoothing of several squads on several processor cores. | squad.cpp |
 | `--crush` | The simulator kills no units: only the avoidance and route parts of the switch act there. | — |

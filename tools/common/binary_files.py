@@ -66,28 +66,29 @@ def read_pe_layout(file_bytes):
     Edge case: It raises `AssertionError`, with the offset of the NT headers in hex, when the NT
       headers do not start with the PE signature.
     """
+
     # Find the NT headers and check their signature.
     nt_header_offset = read_u32(file_bytes, NT_HEADER_POINTER_OFFSET)
-    signature_end = nt_header_offset + len(PE_SIGNATURE)
-    assert file_bytes[nt_header_offset:signature_end] == PE_SIGNATURE, hex(nt_header_offset)
+    end = nt_header_offset + len(PE_SIGNATURE)
+    assert file_bytes[nt_header_offset:end] == PE_SIGNATURE, hex(nt_header_offset)
 
     # Find the optional header and the section table that follows it.
-    section_count = read_u16(file_bytes, nt_header_offset + SECTION_COUNT_OFFSET)
-    optional_header_size = read_u16(file_bytes, nt_header_offset + OPTIONAL_HEADER_SIZE_OFFSET)
+    count = read_u16(file_bytes, nt_header_offset + SECTION_COUNT_OFFSET)
+    size = read_u16(file_bytes, nt_header_offset + OPTIONAL_HEADER_SIZE_OFFSET)
     optional_header_offset = nt_header_offset + OPTIONAL_HEADER_OFFSET
-    section_table_offset = optional_header_offset + optional_header_size
+    section_table_offset = optional_header_offset + size
 
     # Read the section headers.
-    section_headers = []
-    for section_index in range(section_count):
-        header_offset = section_table_offset + SECTION_HEADER_SIZE * section_index
-        section_header = struct.unpack_from(SECTION_HEADER_FORMAT, file_bytes, header_offset)
-        section_headers.append(section_header)
+    headers = []
+    for index in range(count):
+        header_offset = section_table_offset + SECTION_HEADER_SIZE * index
+        header = struct.unpack_from(SECTION_HEADER_FORMAT, file_bytes, header_offset)
+        headers.append(header)
     return PeLayout(
         nt_header_offset=nt_header_offset,
-        section_count=section_count,
+        section_count=count,
         optional_header_offset=optional_header_offset,
-        optional_header_size=optional_header_size,
+        optional_header_size=size,
         section_table_offset=section_table_offset,
-        section_headers=section_headers,
+        section_headers=headers,
     )

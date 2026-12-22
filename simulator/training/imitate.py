@@ -14,7 +14,7 @@ Usage: python -I simulator/training/imitate.py SEEDS ROUNDS [HIDDEN_COUNT]
   e.g. python -I simulator/training/imitate.py 300 3
 Round 0 runs SEEDS training orders, and each later round `SEEDS // 2` new ones. The script
 uses the last `VALIDATION_SHARE` of each round's seeds only to measure the error. HIDDEN_COUNT
-other than the size in `mod/pathfinding/neural/neural.h` works only with ROUNDS 0, since the
+other than the size in `mod/pathfinding/neural/neural_net.cpp` works only with ROUNDS 0, since the
 simulator cannot load such weights.
 Output: build/training/imitation_mod/: `policy_rN.pt` and `policy_rN.bin` after round N, and
 `imitation.pt` / `imitation.bin`, the last-round weights with the sampling noise for the first
@@ -43,23 +43,22 @@ END_FLAGS = nm.ROLLOUT_TERMINAL | nm.ROLLOUT_TRUNCATED  # records without a deci
 
 
 def collect_round(round_index, first_seed, seed_count, weights_path):
-    """`collect_round` runs the training orders of one round and returns the decisions of its
-    training seeds and of its validation seeds, each as (inputs, labels). Round 0 lets the mod
-    drive; later rounds let the network of `weights_path` drive."""
-    rollout_folder = OUTPUT_FOLDER / f"rollouts_r{round_index}"
-    rollout_folder.mkdir(parents=True, exist_ok=True)
+    """`collect_round` returns the (inputs, labels) decisions of the training and validation
+    seeds of one round: the mod drives round 0, the network of `weights_path` later rounds."""
+    folder = OUTPUT_FOLDER / f"rollouts_r{round_index}"
+    folder.mkdir(parents=True, exist_ok=True)
     teacher = "drive" if round_index == 0 else "label"
-    paths = [rollout_folder / f"run_{index}.bin" for index in range(seed_count)]
-    argument_lists = [
+    paths = [folder / f"run_{index}.bin" for index in range(seed_count)]
+    lists = [
         ["training", "--seed", str(first_seed + index), "--avoid", "coord",
          "--neuralpathing", "true", "--neuralweights", str(weights_path),
          "--neuralteacher", teacher, "--maxseconds", str(RUN_MAX_SECONDS),
          "--rollout", str(path)]
         for index, path in enumerate(paths)
     ]
-    nm.run_simulations(argument_lists)
+    nm.run_simulations(lists)
 
-    # The last record of a trajectory holds no decision (rollout.c). The filter on `END_FLAGS`
+    # The last record of a trajectory holds no decision (rollout.cpp). The filter on `END_FLAGS`
     # leaves it out of the training data.
     validation_count = max(1, int(seed_count * VALIDATION_SHARE))
     split_index = seed_count - validation_count
@@ -73,7 +72,7 @@ def collect_round(round_index, first_seed, seed_count, weights_path):
 
 def predict_shares(policy, inputs):
     """`predict_shares` returns the target speed share and the turn share that `policy` gives for
-    `inputs`. It maps the raw network outputs with `tanh` in the same way as the C code."""
+    `inputs`. It maps the raw network outputs with `tanh` in the same way as the C++ code."""
     outputs = policy(inputs)
     speed_share = (1 + torch.tanh(outputs[:, 0])) / 2
     turn_share = torch.tanh(outputs[:, 1])
@@ -102,9 +101,9 @@ def train_policy(policy, optimizer, inputs, labels, device):
     for _ in range(EPOCH_COUNT):
         order = np.random.permutation(len(inputs))
         for start in range(0, len(order), MINIBATCH_SIZE):
-            batch_indexes = order[start:start + MINIBATCH_SIZE]
-            batch_inputs = torch.from_numpy(inputs[batch_indexes]).to(device)
-            batch_labels = torch.from_numpy(labels[batch_indexes]).to(device)
+            indexes = order[start:start + MINIBATCH_SIZE]
+            batch_inputs = torch.from_numpy(inputs[indexes]).to(device)
+            batch_labels = torch.from_numpy(labels[indexes]).to(device)
             loss = ((predict_shares(policy, batch_inputs) - batch_labels) ** 2).mean()
             optimizer.zero_grad()
             loss.backward()
@@ -123,8 +122,8 @@ def main():
 
     # In round 0, the mod drives, and the simulator needs the start weights only to turn neural
     # pathing on. They use the simulator's network sizes; it could not load other sizes.
-    weights_path = OUTPUT_FOLDER / "start.bin"
-    nm.save_weights(nm.PolicyNet(), weights_path)
+    path = OUTPUT_FOLDER / "start.bin"
+    nm.save_weights(nm.PolicyNet(), path)
     train_parts = []
     validation_parts = []
     first_seed = 1
@@ -133,7 +132,7 @@ def main():
         round_start_seconds = time.time()
         round_seed_count = seed_count if round_index == 0 else seed_count // 2
         train_part, validation_part = collect_round(round_index, first_seed, round_seed_count,
-                                                    weights_path)
+                                                    path)
         first_seed += round_seed_count
         train_parts.append(train_part)
         validation_parts.append(validation_part)
@@ -145,15 +144,15 @@ def main():
         # The validation error of each round shows how well the network copies the mod in the
         # states of that round.
         torch.save(policy.state_dict(), OUTPUT_FOLDER / f"policy_r{round_index}.pt")
-        weights_path = OUTPUT_FOLDER / f"policy_r{round_index}.bin"
-        nm.save_weights(policy, weights_path)
+        path = OUTPUT_FOLDER / f"policy_r{round_index}.bin"
+        nm.save_weights(policy, path)
         train_error, _ = measure_error(policy, inputs, labels, device)
         line = (f"round {round_index}: hidden {hidden_count}, decisions {len(inputs)}, "
                 f"train error {train_error:.5f}")
         for part_index, (part_inputs, part_labels) in enumerate(validation_parts):
-            error, share_errors = measure_error(policy, part_inputs, part_labels, device)
+            error, errors = measure_error(policy, part_inputs, part_labels, device)
             line += (f", validation r{part_index} {error:.5f} "
-                     f"(speed {share_errors[0]:.3f}, turn {share_errors[1]:.3f})")
+                     f"(speed {errors[0]:.3f}, turn {errors[1]:.3f})")
         run_seconds = collect_end_seconds - round_start_seconds
         training_seconds = time.time() - collect_end_seconds
         line += f", runs {run_seconds:.0f} s, training {training_seconds:.0f} s"

@@ -86,7 +86,7 @@ function allowMissing(formatValue) {
 
 // `TABLE_ROWS` holds the rows of the comparison table. Each row has its label, the trace key of
 // the squad number, a function that shows the number, and a function that tells whether the
-// table marks the number as bad, in the contact color. `report_squad` in simulator/src/metrics.c
+// table marks the number as bad, in the contact color. `reportSquad` in simulator/src/metrics.cpp
 // writes these keys and more, and the table leaves out the others. A negative number means that
 // there is no value, so `arrive` is -1 when the squad never arrived. The trace can leave out
 // `top_speed`.

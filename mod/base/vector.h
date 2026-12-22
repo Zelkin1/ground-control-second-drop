@@ -1,89 +1,106 @@
-// This header defines the 2D vector type `V2` and inline helpers for vector arithmetic, for
-// directions, and for conversions between map vectors and the frame of a facing direction. The
-// directions assume x to the right and y up.
-#ifndef VECTOR_H
-#define VECTOR_H
+// This header defines the 2D vector type `V2` with its arithmetic functions, and inline helpers
+// for directions and for conversions between map vectors and the reference frame of a facing
+// direction. The directions assume x to the right and y up.
+#pragma once
 
-#include <math.h>
+#include <cmath>
 
-#define PI 3.14159265f
-
-// Point or vector in map coordinates, in meters.
-typedef struct {
+// 2D point or vector, such as a map position in meters.
+struct V2 {
     float x;
     float y;
-} V2;
+};
 
-// `v2` builds a vector from its two components.
-static inline V2 v2(float x, float y) {
-    return (V2){
-        .x = x,
-        .y = y,
+inline bool operator==(V2 a, V2 b) {
+    return a.x == b.x && a.y == b.y;
+}
+
+
+// These functions do vector arithmetic. `vecMult` scales a vector by a number. `vecCross` is the
+// 2D cross product: positive when `b` points to the left of `a`, with x to the right and y up.
+inline V2 vecAdd(V2 a, V2 b) {
+    return {
+        .x = a.x + b.x,
+        .y = a.y + b.y,
     };
 }
 
 
-// These helpers do vector arithmetic. `det2` is the 2D cross product: positive when `b` points to
-// the left of `a`, with x to the right and y up.
-static inline V2 add(V2 a, V2 b) {
-    return v2(a.x + b.x, a.y + b.y);
+inline V2 vecSub(V2 a, V2 b) {
+    return {
+        .x = a.x - b.x,
+        .y = a.y - b.y,
+    };
 }
-static inline V2 sub(V2 a, V2 b) {
-    return v2(a.x - b.x, a.y - b.y);
+
+
+inline V2 vecMult(V2 a, float factor) {
+    return {
+        .x = a.x * factor,
+        .y = a.y * factor,
+    };
 }
-static inline V2 mul(V2 a, float factor) {
-    return v2(a.x * factor, a.y * factor);
-}
-static inline float dot(V2 a, V2 b) {
+
+
+inline float vecDot(V2 a, V2 b) {
     return a.x * b.x + a.y * b.y;
 }
-static inline float det2(V2 a, V2 b) {
+
+
+inline float vecCross(V2 a, V2 b) {
     return a.x * b.y - a.y * b.x;
 }
-static inline float length_squared(V2 a) {
-    return dot(a, a);
-}
-static inline float len(V2 a) {
-    return sqrtf(length_squared(a));
-}
 
 
-// `get_right` returns the direction 90 degrees clockwise from `forward`. With x to the right and
-// y up, it points to the right of a unit facing along `forward`.
-static inline V2 get_right(V2 forward) {
-    return v2(forward.y, -forward.x);
+inline float vecLenSquared(V2 a) {
+    return vecDot(a, a);
 }
 
 
-// `get_direction` returns `vector` scaled to length 1, or `fallback` when `vector` is too short
-// for a stable direction.
-static inline V2 get_direction(V2 vector, float min_length_squared, V2 fallback) {
-    if (length_squared(vector) > min_length_squared)
-        return mul(vector, 1 / len(vector));
-    return fallback;
+inline float vecLen(V2 a) {
+    return std::sqrt(vecLenSquared(a));
 }
 
 
-// `get_frame_offset` converts a map vector into the frame of `forward`: x is the part to the
-// right, y the part ahead. `forward` must have length 1. `get_map_offset` converts back.
-static inline V2 get_frame_offset(V2 vector, V2 forward) {
-    V2 right = get_right(forward);
-    return v2(dot(vector, right), dot(vector, forward));
+// `vecTurnRight` returns the direction 90 degrees clockwise from `forward`, with x to the right
+// and y up: it points to the right as seen when facing along `forward`.
+inline V2 vecTurnRight(V2 forward) {
+    return {
+        .x = forward.y,
+        .y = -forward.x,
+    };
 }
 
 
-static inline V2 get_map_offset(V2 offset, V2 forward) {
-    V2 sideways = mul(get_right(forward), offset.x);
-    V2 along = mul(forward, offset.y);
-    return add(sideways, along);
+// `vecNormalize` returns `vector` scaled to length 1, or `fallback` when the squared length of
+// `vector` is at most `minLength2`, too short for a stable direction.
+inline V2 vecNormalize(V2 vector, float minLength2, V2 fallback) {
+    float length2 = vecLenSquared(vector);
+    if (length2 <= minLength2)
+        return fallback;
+
+    V2 direction = vecMult(vector, 1.0f / std::sqrt(length2));
+    return direction;
 }
 
 
-// `clamp_float` limits `value` to the range from `low` to `high`.
-static inline float clamp_float(float value, float low, float high) {
-    if (value < low)
-        return low;
-    return value > high ? high : value;
+// `vecToFacingFrame` converts a map vector into the reference frame of `forward`: x is the part to
+// the right, y the part ahead. `forward` must have length 1. `vecToMap` converts back.
+inline V2 vecToFacingFrame(V2 vector, V2 forward) {
+    V2 right = vecTurnRight(forward);
+    float rightPart = vecDot(vector, right);
+    float aheadPart = vecDot(vector, forward);
+
+    return {
+        .x = rightPart,
+        .y = aheadPart,
+    };
 }
 
-#endif
+
+inline V2 vecToMap(V2 offset, V2 forward) {
+    V2 sideways = vecMult(vecTurnRight(forward), offset.x);
+    V2 along = vecMult(forward, offset.y);
+    V2 mapOffset = vecAdd(sideways, along);
+    return mapOffset;
+}

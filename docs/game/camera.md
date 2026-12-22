@@ -6,6 +6,7 @@ This file covers the camera of the in-game interface: its fields, its free and t
 
 | Offset | Meaning |
 |---|---|
+| `+0x620` | fog color (`D3DCOLOR`). The fog table fill (renderer slot 21, 0x433530) sets the Direct3D fog color from it; later draws, such as slot 31, can change the device fog color again |
 | `+0x644` | camera height above the ground; also the zoom (interface `+0x808`). The camera update (0x4c09d0) raises a height below 3 m to 3 m |
 | `+0x648` | tracking distance along the ground (interface `+0x80c`, set by the zoom pick); the camera update raises a value below 5 m to 5 m. The tracking update also reads it for the tilt: atan2(`+0x644`, `+0x648`) |
 | `+0x64c` | id of the tracked entity, stored by the tracking start (0x4c0dc0) |
@@ -24,7 +25,7 @@ This file covers the camera of the in-game interface: its fields, its free and t
 
 * The camera update (**0x4c09d0**, thiscall: camera; first bytes `mov eax, fs:[0]`) runs each frame. Its only caller (0x4afc00) passes the interface camera.
 * The free update (**0x4c1380**) sets the target height to the ground height (0x4e5e60) + `+0x644`, adds the scroll move and eases the shown angles and the camera point.
-* The tracking update (**0x4c0fd0**) puts the camera point `+0x644` above the tracked point and the eye `+0x6e4` farther along (sin yaw, cos yaw), and looks back at the unit. So the eye is √(`+0x644`² + `+0x648`²) from the unit once `+0x6e4` has eased: about 5.6, 22, 71, 141 and 216 m at the five zoom levels. It turns the yaw toward the unit heading and the tilt to atan2(`+0x644`, `+0x648`). The tracking camera (0x4c20c0) reads the shown position of the tracked client entity (`+0x44`).
+* The tracking update (**0x4c0fd0**) puts the camera point `+0x644` above the tracked point and the camera `+0x6e4` farther along (sin yaw, cos yaw), and looks back at the unit. So the camera is √(`+0x644`² + `+0x648`²) from the unit once `+0x6e4` has eased: about 5.6, 22, 71, 141 and 216 m at the five zoom levels. It turns the yaw toward the unit heading and the tilt to atan2(`+0x644`, `+0x648`). The tracking camera (0x4c20c0) reads the shown position of the tracked client entity (`+0x44`).
 * The free mode (**0x4aee50**, thiscall: interface) sets the mode to 1 and clears the tracked entity id at interface `+0x810` (600 = none). A tracking camera gets its tracking angles copied into the free ones (free mode start 0x4c0c70), so the view does not jump.
 * The target setter (**0x4c0d00**, thiscall: camera, x, height, y, byte smooth, byte add height) sets the target and leaves the angles and the zoom. With smooth 0 it also moves the camera point to the target at once; with add height 1 it adds `+0x644` to the height, as the tracking start (0x4c0dc0) does. The game calls the free mode and this setter with the same flags when the player clicks an object in a side panel list.
 * The follow function (**0x4aee10**, thiscall: interface, entity id, flag) starts the tracking of an entity; the double click on a squad (0x4b6de0) passes the flag 0, which moves the view at once. What a nonzero flag does: TODO: confirm.

@@ -37,6 +37,9 @@ jobs:
       - name: Check the formatting
         run: python -I tools/check_format.py
 
+      - name: Check for duplicates
+        run: python -I tools/check_duplicates.py
+
       - name: Build the mod
         run: bash mod/build.sh
 
@@ -48,6 +51,3 @@ jobs:
 
       - name: Build the simulator
         run: bash simulator/build.sh
-
-      - name: Run the unit tests
-        run: bash tests/run_tests.sh

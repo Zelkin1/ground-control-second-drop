@@ -3,8 +3,8 @@ proximal policy optimization (PPO), from scratch or from saved weights.
 
 In each iteration, the script writes the current weights, runs the simulator on new training
 orders with `--neuralpathing true --neuralsample true`, and reads the rollouts back. With these
-switches, the mod's C code drives every squad member, with sampling noise. The simulator
-computes the rewards (rollout.c). Generalized advantage estimation (GAE) turns them into
+switches, the mod's C++ code drives every squad member, with sampling noise. The simulator
+computes the rewards (rollout.cpp). Generalized advantage estimation (GAE) turns them into
 advantages with the value network, and a few epochs of clipped policy updates follow.
 
 Usage: python -I simulator/training/train_ppo.py ITERATIONS [START_POLICY.pt]
@@ -47,34 +47,34 @@ OUTPUT_FOLDER = nm.TRAINING_FOLDER / "ppo"
 def collect_rollouts(iteration_index, weights_path):
     """`collect_rollouts` runs the simulator on the training orders of one iteration with the
     weights file `weights_path` and returns the records of all runs."""
-    rollout_folder = OUTPUT_FOLDER / "rollouts"
-    rollout_folder.mkdir(parents=True, exist_ok=True)
+    folder = OUTPUT_FOLDER / "rollouts"
+    folder.mkdir(parents=True, exist_ok=True)
     first_seed = 1 + iteration_index * SEEDS_PER_ITERATION
-    paths = [rollout_folder / f"run_{index}.bin" for index in range(SEEDS_PER_ITERATION)]
-    argument_lists = [
+    paths = [folder / f"run_{index}.bin" for index in range(SEEDS_PER_ITERATION)]
+    lists = [
         ["training", "--seed", str(first_seed + index), "--avoid", "coord",
          "--neuralpathing", "true", "--neuralweights", str(weights_path), "--neuralsample", "true",
          "--maxseconds", str(RUN_MAX_SECONDS), "--rollout", str(path)]
         for index, path in enumerate(paths)
     ]
-    nm.run_simulations(argument_lists)
+    nm.run_simulations(lists)
     return nm.read_rollouts([path for path in paths if path.exists()])
 
 
 def estimate_advantages(rewards, values, next_values, is_terminal, is_end):
     """`estimate_advantages` returns the GAE advantages and returns of decisions in trajectory
-    order, where `is_end` marks the last decision of each trajectory. The next-state value
-    counts for a truncated decision but not for a terminal one."""
+    order (`is_end` marks trajectory ends); terminal decisions drop the next-state value."""
+
     # `deltas` are the one-step errors of the value estimates. Each advantage is their
     # discounted sum up to the trajectory end, computed backward.
     deltas = rewards + DISCOUNT * next_values * (~is_terminal) - values
     advantages = np.zeros_like(deltas)
     running_advantage = 0.0
-    for decision_index in range(len(deltas) - 1, -1, -1):
-        if is_end[decision_index]:
+    for index in range(len(deltas) - 1, -1, -1):
+        if is_end[index]:
             running_advantage = 0.0
-        running_advantage = deltas[decision_index] + DISCOUNT * GAE_SMOOTHING * running_advantage
-        advantages[decision_index] = running_advantage
+        running_advantage = deltas[index] + DISCOUNT * GAE_SMOOTHING * running_advantage
+        advantages[index] = running_advantage
     return advantages, advantages + values
 
 
@@ -98,9 +98,8 @@ def compute_log_probabilities(policy, inputs, outputs):
 
 
 def update_networks(policy, value_net, optimizers, batch, is_policy_trained):
-    """`update_networks` runs the epochs of one iteration on `batch` and returns the mean
-    divergence from the old policy, the share of clipped samples and the value error of the last
-    epoch."""
+    """`update_networks` runs the epochs of one iteration on `batch` and returns, for the final
+    epoch, the mean divergence from the old policy, the clipped share, and the value error."""
     policy_optimizer, value_optimizer = optimizers
     sample_count = len(batch["inputs"])
     kl_divergence = 0.0
@@ -155,11 +154,12 @@ def update_networks(policy, value_net, optimizers, batch, is_policy_trained):
 def make_batch(records, policy, value_net, device):
     """`make_batch` turns the records of one iteration into the training batch on `device`, and
     returns it with the mean return per trajectory and the share of trajectories that parked."""
+
     # Each decision gets its advantage from the value estimates of its state and of the next one.
     trajectories = nm.split_trajectories(records)
-    decision_indexes = trajectories["decision_index"]
-    inputs = records["inputs"][decision_indexes].astype(np.float32)
-    outputs = records["outputs"][decision_indexes].astype(np.float32)
+    indexes = trajectories["decision_index"]
+    inputs = records["inputs"][indexes].astype(np.float32)
+    outputs = records["outputs"][indexes].astype(np.float32)
     next_inputs = records["inputs"][trajectories["next_index"]].astype(np.float32)
     is_terminal = trajectories["is_terminal"]
     is_end = is_terminal | trajectories["is_truncated"]
@@ -182,15 +182,15 @@ def make_batch(records, policy, value_net, device):
                                                                    batch["outputs"])
 
     # Every trajectory ends at a terminal or truncated record.
-    trajectory_count = max(1, int(is_end.sum()))
-    mean_return = float(trajectories["reward"].sum()) / trajectory_count
-    parked_share = float(is_terminal.sum()) / trajectory_count
+    count = max(1, int(is_end.sum()))
+    mean_return = float(trajectories["reward"].sum()) / count
+    parked_share = float(is_terminal.sum()) / count
     return batch, mean_return, parked_share
 
 
 def main():
     """`main` runs the PPO iterations and saves the networks and a log line after each one."""
-    iteration_count = int(sys.argv[1])
+    count = int(sys.argv[1])
     device = "cuda" if torch.cuda.is_available() else "cpu"
     OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
     policy = nm.PolicyNet().to(device)
@@ -202,32 +202,32 @@ def main():
                   torch.optim.Adam(value_net.parameters(), lr=VALUE_LEARNING_RATE))
     log_path = OUTPUT_FOLDER / "log.txt"
 
-    for iteration_index in range(iteration_count):
+    for index in range(count):
         # Collect rollouts with the current weights, then learn from them.
         iteration_start_seconds = time.time()
-        weights_path = OUTPUT_FOLDER / f"policy_{iteration_index}.bin"
-        nm.save_weights(policy, weights_path)
-        records = collect_rollouts(iteration_index, weights_path)
+        path = OUTPUT_FOLDER / f"policy_{index}.bin"
+        nm.save_weights(policy, path)
+        records = collect_rollouts(index, path)
         collect_end_seconds = time.time()
         batch, mean_return, parked_share = make_batch(records, policy, value_net, device)
-        is_policy_trained = iteration_index >= VALUE_WARMUP_ITERATIONS
+        is_policy_trained = index >= VALUE_WARMUP_ITERATIONS
         kl_divergence, clip_share, value_error = update_networks(policy, value_net, optimizers,
                                                                  batch, is_policy_trained)
-        torch.save(policy.state_dict(), OUTPUT_FOLDER / f"policy_{iteration_index}.pt")
-        torch.save(value_net.state_dict(), OUTPUT_FOLDER / f"value_{iteration_index}.pt")
+        torch.save(policy.state_dict(), OUTPUT_FOLDER / f"policy_{index}.pt")
+        torch.save(value_net.state_dict(), OUTPUT_FOLDER / f"value_{index}.pt")
 
         # Report the iteration on the console and in the log file.
         noise = torch.exp(policy.log_noise_scales).detach().cpu().numpy()
         run_seconds = collect_end_seconds - iteration_start_seconds
         update_seconds = time.time() - collect_end_seconds
-        line = (f"iteration {iteration_index}: decisions {len(batch['inputs'])}, "
+        line = (f"iteration {index}: decisions {len(batch['inputs'])}, "
                 f"return {mean_return:.3f}, parked {parked_share:.3f}, kl {kl_divergence:.4f}, "
                 f"clipped {clip_share:.3f}, value error {value_error:.4f}, "
                 f"noise {noise[0]:.3f} {noise[1]:.3f}, "
                 f"runs {run_seconds:.1f} s, update {update_seconds:.1f} s")
         print(line, flush=True)
-        with open(log_path, "a") as log_file:
-            log_file.write(line + "\n")
+        with open(log_path, "a") as file:
+            file.write(line + "\n")
 
 
 if __name__ == "__main__":

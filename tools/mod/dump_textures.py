@@ -63,15 +63,15 @@ FOLDER_CATEGORIES = [
 ]
 
 
-def list_textures(data_folder):
+def list_textures(folder):
     """`list_textures` returns `(archive, archive_name, path, size, offset)` for each texture in
-    the .sdf archives of `data_folder`.
+    the .sdf archives of `folder`.
 
     `archive_name` is the archive file name without its extension, and `path` uses `/` between
     folders.
     """
     textures = []
-    for archive_path in sorted(data_folder.glob("*.sdf")):
+    for archive_path in sorted(folder.glob("*.sdf")):
         archive = Archive(archive_path)
         for entry_path, size, offset in archive.list_entries():
             path = entry_path.replace("\\", "/")
@@ -94,26 +94,27 @@ def find_terrain_sets(textures):
     return {prefix for prefix, count in counts.items() if count >= MIN_TERRAIN_SET_SIZE}
 
 
-def find_category(path, terrain_sets):
+def find_category(path, sets):
     """`find_category` returns the category folder for the texture at `path`, ending with `/`.
 
-    It tries the folder rules first, then the archive root, the terrain sets in `terrain_sets`,
+    It tries the folder rules first, then the archive root, the terrain sets in `sets`,
     and the name rules. The other textures go to `buildings_props_other/`.
     """
+
     # Folder rules
     folder, _, name = path.rpartition("/")
-    folder_key = (folder + "/").lower()
+    key = (folder + "/").lower()
     for source_folder, category_folder in FOLDER_CATEGORIES:
-        if folder_key.startswith(source_folder):
-            return category_folder + folder_key[len(source_folder):]
+        if key.startswith(source_folder):
+            return category_folder + key[len(source_folder):]
 
     # Files at the archive root: the splash images belong to the launcher.
-    if folder_key == "/":
+    if key == "/":
         return "interface/launcher/" if name.upper().startswith("SPLASH") else "other/"
 
     # Terrain sets, then name rules
     terrain_match = TERRAIN_PATTERN.match(name)
-    if terrain_match and terrain_match.group(1).upper() in terrain_sets:
+    if terrain_match and terrain_match.group(1).upper() in sets:
         return f"terrain/{terrain_match.group(1).lower()}/"
     for category, pattern in NAME_CATEGORIES:
         if pattern.search(name.upper()):
@@ -147,25 +148,26 @@ def main():
     """`main` extracts the textures of the data folder (first argument) into the output folder
     (second argument), and prints the texture count of each top category folder.
     """
+
     # The terrain sets come from the names in all archives, before any texture is sorted.
-    data_folder = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DATA_FOLDER
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DATA_FOLDER
     output_folder = Path(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_OUTPUT_FOLDER
-    textures = list_textures(data_folder)
-    terrain_sets = find_terrain_sets(textures)
+    textures = list_textures(folder)
+    sets = find_terrain_sets(textures)
 
     # Write each texture and count the results
     results = collections.Counter()
-    category_counts = collections.Counter()
+    counts = collections.Counter()
     for archive, archive_name, path, size, offset in textures:
-        category = find_category(path, terrain_sets)
+        category = find_category(path, sets)
         data = archive.read_entry_data(size, offset)
         name = path.rpartition("/")[2]
         result = write_texture(output_folder, category, name, archive_name, data)
         results[result] += 1
-        category_counts[category.split("/")[0]] += 1
+        counts[category.split("/")[0]] += 1
 
     # Summary
-    for category, count in sorted(category_counts.items()):
+    for category, count in sorted(counts.items()):
         print(f"{count:6d} {category}")
     written_count = results["written"] + results["renamed"]
     print(f"{written_count} files written to {output_folder}, {results['renamed']} of them "

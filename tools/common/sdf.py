@@ -67,27 +67,28 @@ def decrypt(data, version):
       length that the game reads it with; a part of it would give a different key.
     Edge case: The bytes of a trailing partial word stay as they are.
     """
+
     # For a version in `KEY_SALT_BY_VERSION`, the key starts as the bitwise NOT of the length,
     # XORed with the version's salt. For other versions, it starts as the version number.
-    block_length = len(data)
+    length = len(data)
     if version in KEY_SALT_BY_VERSION:
-        key = (~block_length & WORD_MASK) ^ KEY_SALT_BY_VERSION[version]
+        key = (~length & WORD_MASK) ^ KEY_SALT_BY_VERSION[version]
     else:
         key = version
 
     # XOR each whole word with the key. Then rotate the key right by its low 5 bits, and XOR it
     # with the byte count from the start of that word to the end of the block.
     decrypted = bytearray(data)
-    remaining_bytes = block_length
-    word_offset = 0
+    remaining_bytes = length
+    offset = 0
     while remaining_bytes >= WORD_SIZE:
-        word = read_u32(decrypted, word_offset)
-        struct.pack_into("<I", decrypted, word_offset, word ^ key)
-        rotation_bits = key & ROTATION_MASK
-        rotated_key = ((key >> rotation_bits) | (key << (WORD_BITS - rotation_bits))) & WORD_MASK
+        word = read_u32(decrypted, offset)
+        struct.pack_into("<I", decrypted, offset, word ^ key)
+        bits = key & ROTATION_MASK
+        rotated_key = ((key >> bits) | (key << (WORD_BITS - bits))) & WORD_MASK
         key = rotated_key ^ remaining_bytes
         remaining_bytes -= WORD_SIZE
-        word_offset += WORD_SIZE
+        offset += WORD_SIZE
     return bytes(decrypted)
 
 
@@ -100,6 +101,7 @@ class Archive:
 
     def __init__(self, path):
         """`__init__` opens the archive at `path`, and reads its version and flags."""
+
         # Read the magic. Unlike the directory, it is not encrypted.
         self.file = open(path, "rb")
         magic = read_u32(self.file.read(WORD_SIZE), 0)
@@ -113,9 +115,9 @@ class Archive:
         has_long_header = self.version > LAST_SHORT_HEADER_VERSION
         self.directory_offset = LONG_HEADER_SIZE if has_long_header else SHORT_HEADER_SIZE
 
-    def read(self, byte_count):
-        """`read` returns the next `byte_count` bytes of the directory, decrypted as one block."""
-        return decrypt(self.file.read(byte_count), self.version)
+    def read(self, count):
+        """`read` returns the next `count` bytes of the directory, decrypted as one block."""
+        return decrypt(self.file.read(count), self.version)
 
     def read_word(self):
         """`read_word` returns the next u32 of the directory, decrypted as a block of its own."""
@@ -126,10 +128,11 @@ class Archive:
 
         Inputs: `prefix` goes in front of every path.
         """
+
         # The root directory is a u32 entry count, then a block like that of a subdirectory.
         self.file.seek(self.directory_offset)
-        entry_count = self.read_word()
-        yield from self._walk(entry_count, prefix)
+        count = self.read_word()
+        yield from self._walk(count, prefix)
 
     def _walk(self, entry_count, prefix):
         """`_walk` yields the files of the block at the file position, then of its subdirectories.
@@ -137,6 +140,7 @@ class Archive:
         Inputs: `entry_count` is the number of entries in the block, and `prefix` is the path of
           the directory. `_walk` puts `prefix` in front of each name.
         """
+
         # Read the u32 block size, then the block.
         block_size = self.read_word()
         block = self.read(block_size)
@@ -145,16 +149,16 @@ class Archive:
         subdirectories = []
         for entry_index in range(entry_count):
             entry_start = read_u32(block, WORD_SIZE * entry_index)
-            entry_fields = struct.unpack_from(ENTRY_FORMAT, block, entry_start)
-            entry_size, entry_offset, entry_flags = entry_fields
+            fields = struct.unpack_from(ENTRY_FORMAT, block, entry_start)
+            entry_size, entry_offset, flags = fields
             name_start = entry_start + ENTRY_NAME_OFFSET
-            name_end = block.index(b"\0", name_start)
-            name = block[name_start:name_end].decode("latin1")
-            entry_path = prefix + name
-            if entry_flags & DIRECTORY_ENTRY_FLAG:
-                subdirectories.append((entry_path + "/", entry_size, entry_offset))
+            end = block.index(b"\0", name_start)
+            name = block[name_start:end].decode("latin1")
+            path = prefix + name
+            if flags & DIRECTORY_ENTRY_FLAG:
+                subdirectories.append((path + "/", entry_size, entry_offset))
             else:
-                yield entry_path, entry_size, entry_offset
+                yield path, entry_size, entry_offset
 
         # Walk each subdirectory. Its u32 block size is at the archive offset that its entry holds.
         for subdirectory_prefix, subdirectory_entry_count, subdirectory_offset in subdirectories:
@@ -166,19 +170,20 @@ class Archive:
 
         Inputs: `size` and `offset` are the values that `list_entries` gives for the file.
         """
+
         # Read the stored bytes. When the archive is encrypted, decrypt them as one block.
         self.file.seek(offset)
-        entry_data = self.file.read(size)
+        data = self.file.read(size)
         if self.flags & ENCRYPTED_FLAG:
-            entry_data = decrypt(entry_data, self.version)
+            data = decrypt(data, self.version)
 
         # Unpack the zlib stream that follows the u32 plain size.
         if self.flags & COMPRESSED_FLAG:
-            plain_size = read_u32(entry_data, 0)
-            entry_data = zlib.decompress(entry_data[WORD_SIZE:])
-            unpacked_size = len(entry_data)
+            plain_size = read_u32(data, 0)
+            data = zlib.decompress(data[WORD_SIZE:])
+            unpacked_size = len(data)
             assert unpacked_size == plain_size, (unpacked_size, plain_size)
-        return entry_data
+        return data
 
 
 def print_listing(archive, entries):
@@ -186,36 +191,37 @@ def print_listing(archive, entries):
 
     Inputs: `entries` is the list of `(path, size, offset)` from `Archive.list_entries`.
     """
-    for entry_path, size, offset in entries:
-        print(f"{size:10d} {offset:#010x} {entry_path}")
+    for path, size, offset in entries:
+        print(f"{size:10d} {offset:#010x} {path}")
     print(f"{len(entries)} files, version {archive.version}, flags {archive.flags:#x}")
 
 
-def extract_files(archive, entries, output_dir, name_pattern):
+def extract_files(archive, entries, output_dir, pattern):
     """`extract_files` writes entries to files in the folders of the archive below `output_dir`.
 
-    Inputs: `entries` is the list from `Archive.list_entries`. When `name_pattern`, a compiled
+    Inputs: `entries` is the list from `Archive.list_entries`. When `pattern`, a compiled
       regex, is not None, `extract_files` writes only the entries with a path that contains a
       match for it.
     """
-    extracted_count = 0
-    for entry_path, size, offset in entries:
-        if name_pattern and not name_pattern.search(entry_path):
+    count = 0
+    for path, size, offset in entries:
+        if pattern and not pattern.search(path):
             continue
-        path_parts = entry_path.replace("\\", "/").split("/")
-        target_path = output_dir.joinpath(*path_parts)
+        parts = path.replace("\\", "/").split("/")
+        target_path = output_dir.joinpath(*parts)
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(archive.read_entry_data(size, offset))
-        extracted_count += 1
-    print(f"extracted {extracted_count} files to {output_dir}")
+        count += 1
+    print(f"extracted {count} files to {output_dir}")
 
 
 def main(argv):
     """`main` runs the command in `argv`, as the module docstring describes."""
+
     # Read the archive directory.
     command = argv[1]
-    archive_path = argv[2]
-    archive = Archive(archive_path)
+    path = argv[2]
+    archive = Archive(path)
     entries = list(archive.list_entries())
 
     # Run the command.
@@ -223,10 +229,10 @@ def main(argv):
         print_listing(archive, entries)
     elif command == "extract":
         output_dir = Path(argv[3])
-        name_pattern = None
+        pattern = None
         if len(argv) > 4:
-            name_pattern = re.compile(argv[4], re.I)
-        extract_files(archive, entries, output_dir, name_pattern)
+            pattern = re.compile(argv[4], re.I)
+        extract_files(archive, entries, output_dir, pattern)
 
 
 if __name__ == "__main__":

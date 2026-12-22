@@ -1,0 +1,295 @@
+# Matches of tools/check_duplicates.py that stay apart. Each `## ` line starts a group and gives
+# the reason; each line below it names one function or constant as `path name`. The check accepts
+# a match when one group holds both definitions.
+
+## Hook installers: each installs its own hooks through `mod::installTypedHook` and logs its own name.
+mod/core/game_textures.cpp game_tex::installHooks
+mod/core/overlay.cpp overlay::installHook
+mod/gameplay/apc_exit.cpp apc::installHooks
+mod/gameplay/crush.cpp crush::installHook
+mod/gameplay/dropship/dropship_call.cpp drop::installCallHooks
+mod/gameplay/dropship/dropship_faction.cpp drop::installFactionFix
+mod/gameplay/dropship/dropship_guard.cpp drop::installGuardHooks
+mod/gameplay/dropship/dropship_heal.cpp drop::installHealHooks
+mod/gameplay/dropship/dropship_reinforce.cpp drop::installReinforceHook
+mod/gameplay/dropship/dropship_server.cpp drop::installServerHooks
+mod/gameplay/dropship/dropship_visual.cpp drop::installVisualHooks
+mod/gameplay/hit_slowdown.cpp slow::installHook
+mod/gameplay/reverse_order.cpp reverse_order::installHook
+mod/gameplay/search_budget.cpp budget::installHook
+mod/graphics/fog/fog_minimap.cpp fog::installMinimapHook
+mod/graphics/fog/fog_models.cpp fog::installPolygonHook
+mod/graphics/fog/fog_of_war.cpp fog::installHooks
+mod/graphics/fonts/hd_fonts.cpp fonts::installHooks
+mod/graphics/grass/game_weeds.cpp grass::installWeedHook
+mod/graphics/grass/grass_shadows.cpp grass::installShadowHook
+mod/graphics/terrain/terrain_renderer.cpp terrain::installRenderer
+mod/interface/camera/group_focus.cpp focus::installHook
+mod/interface/camera/middle_rotate.cpp middle_rotate::installHook
+mod/interface/menu/mod_options.cpp installMenuHooks
+mod/interface/menu/mod_options.cpp options::installHooks
+mod/interface/menu/resolution.cpp res::installHook
+mod/interface/menu/title_screen.cpp title::installHooks
+mod/interface/ui/ground_click.cpp click::installHook
+mod/loader/hooks.cpp loader::installGameHooks
+mod/pathfinding/bridge.cpp bridge::installHoverTickHook
+mod/sound/music_loop.cpp music::installHook
+
+## Game vector readers: each reads the vector of another object field, with another element type.
+mod/game/gc_sessions.h getMemberIds
+mod/game/gc_squads.h getSquadMembers
+
+## Code patch installers and removers: each passes its own patch table to `core::installPatches` or `core::removePatches`.
+mod/graphics/effects/heal_beams.cpp beams::installWidth
+mod/graphics/terrain/terrain_detail.cpp terrain::installDetailRange
+mod/graphics/textures/large_textures.cpp tex::installLarge
+mod/graphics/effects/heal_beams.cpp beams::stopWidth
+mod/graphics/terrain/terrain_detail.cpp terrain::stopDetailRange
+mod/graphics/textures/large_textures.cpp tex::stopLarge
+
+## Loader hooks: each runs a different game function, then passes its own event to the core.
+mod/loader/hooks.cpp hookGroupPositions
+mod/loader/hooks.cpp hookLoadGrid
+mod/loader/hooks.cpp hookSetMove
+mod/loader/hooks.cpp hookSquadDestructor
+mod/loader/hooks.cpp hookSquadUpdate
+mod/loader/hooks.cpp hookUpdateFrame
+
+## DirectX method hooks: each times or changes a different device or surface method.
+mod/core/profiler.cpp hookBeginScene
+mod/core/profiler.cpp hookEndScene
+mod/core/profiler.cpp hookBlt
+mod/core/profiler.cpp hookFlip
+mod/core/screen_scale.cpp hookDrawIndexedPrimitive
+mod/core/screen_scale.cpp hookDrawPrimitive
+
+## Menu movie hooks: the update also slows the frame time, which the draw leaves alone.
+mod/interface/menu/title_screen.cpp hookMovieDraw
+mod/interface/menu/title_screen.cpp hookMovieUpdate
+
+## Game object field accessors: each reads or writes one field type at a byte offset.
+mod/game/game_object.h readDouble
+mod/game/game_object.h readFloat
+mod/game/game_object.h readI16
+mod/game/game_object.h readInt
+mod/game/game_object.h readU16
+mod/game/game_object.h readU32
+mod/game/game_object.h writeFloat
+mod/game/game_object.h writeInt
+mod/game/game_object.h readPointer
+mod/game/game_object.h getFieldAddress
+
+## Game function wrappers: each calls a different gc.exe function or method, or reads a different game global.
+mod/game/gc_application.h readGameClockSec
+mod/game/gc_camera.h setCameraTarget
+mod/game/gc_drawing.h loadTexture
+mod/game/gc_drawing.h queueImage
+mod/game/gc_dropships.h constructServerDropship
+mod/game/gc_sessions.h createEntity
+mod/game/gc_sound.h playStream
+mod/game/gc_drawing.h setWidgetArea
+mod/game/gc_screen.h setRendererSize
+mod/game/gc_drawing.h constructText
+mod/game/gc_drawing.h findMenuFont
+mod/game/gc_drawing.h constructCheckbox
+mod/game/gc_drawing.h constructChoiceRow
+mod/game/gc_drawing.h constructSlider
+mod/game/gc_entities.h constructHealer
+mod/game/gc_interface.h addAnnouncement
+mod/game/gc_interface.h getMinimapHeight
+mod/game/gc_interface.h getMinimapWidth
+mod/game/gc_interface.h getMinimapPositionSlot
+mod/game/gc_interface.h handleNormalModeKeys
+mod/game/gc_path_search.h castRay
+mod/game/gc_interface.h selectSquads
+mod/game/gc_interface.h placeCountdown
+mod/game/gc_entities.h killEntity
+mod/game/gc_sessions.h findServerSquad
+mod/game/gc_sessions.h getFirstMember
+mod/game/gc_sessions.h setSelected
+mod/game/gc_sound.h convertToDirectSoundVolume
+mod/game/gc_squads.h isAlliedTeam
+
+## Point readers: an entity stores its y coordinate apart from x, a client entity stores the height between them, and a game point stores y next to x.
+mod/game/gc_entities.h readEntityPosition
+mod/game/gc_sessions.h readShownPosition
+mod/pathfinding/groups/group_order.cpp readPoint
+
+## Game pointer chains: each follows different game pointers, with a null test at each step.
+mod/game/gc_sessions.h findClientSession
+mod/game/gc_sessions.h findServerSession
+mod/game/gc_sessions.h findIngameInterface
+mod/graphics/scene_view.cpp scene::findDevice
+mod/core/overlay.cpp findTextFont
+
+## Ground markers: a ring turns at the ring edge speed, and an outline keeps angle 0 and scale 1.
+mod/game/gc_markers.cpp gc::buildGroundOutline
+mod/game/gc_markers.cpp gc::buildGroundRing
+
+## Linear searches and loops over different arrays, with different fields and actions.
+mod/gameplay/crush.cpp findCrushUnit
+mod/pathfinding/bridge.cpp findSquadSlot
+mod/pathfinding/bridge.cpp findUnitIndex
+mod/gameplay/dropship/dropship_visual.cpp forgetEngineFade
+mod/gameplay/dropship/dropship_call.cpp clearActiveDropshipButtons
+mod/gameplay/dropship/dropship_call.cpp isLandingChoiceOn
+mod/gameplay/dropship/dropship.h sumCombatTotals
+simulator/src/scenarios.cpp setBoarding
+mod/pathfinding/formation/formation.cpp measureSwapCoordinates
+mod/pathfinding/formation/formation.cpp setStartOffsets
+simulator/src/training_orders.cpp hasOrderedSquad
+mod/main/settings.cpp settings::findIndex
+tools/mod/write_switches_doc.cpp checkUniqueSettingNames
+mod/gameplay/apc_exit.cpp findCarrier
+mod/gameplay/squad_boarding.cpp boardWholeSquad
+mod/pathfinding/bridge.cpp isAnyMemberChasing
+mod/pathfinding/bridge.cpp findBoardedCarrier
+mod/pathfinding/formation/formation.cpp measureMembers
+mod/pathfinding/formation/formation.cpp measureMotion
+
+## Profiler totals: each clears or adds to different fields of the section times.
+mod/core/profiler.cpp clearWindowTotals
+mod/core/profiler.cpp prof::add
+mod/core/profiler.cpp prof::addTotals
+
+## Field copies: each fills a different struct from different game fields or arguments.
+mod/core/overlay.cpp overlay::queueBadgeText
+mod/interface/ui/ui_scale.cpp setScaleSlider
+mod/interface/camera/group_focus.cpp startFollow
+mod/pathfinding/bridge.cpp bridge::noteSquadRefilled
+mod/pathfinding/bridge.cpp bridge::noteSquadUpdate
+
+## Fog of war lookups: each reads its own level map, and returns its own value while the fog is off.
+mod/graphics/fog/fog_of_war.cpp fog::findLightFactor
+mod/graphics/fog/fog_of_war.cpp fog::findSeenFraction
+
+## Fog of war reveals: the drop zones and the landing dropships come from different game lists.
+mod/graphics/fog/fog_of_war.cpp revealDropZones
+mod/graphics/fog/fog_of_war.cpp revealLandingPoints
+
+## Render state setters: two set render states or texture stage states, and two put the saved states of each kind back; each calls other device methods.
+mod/graphics/scene_view.cpp scene::setRenderStates
+mod/graphics/scene_view.cpp scene::setStageStates
+mod/graphics/scene_view.cpp scene::restoreRenderStates
+mod/graphics/scene_view.cpp scene::restoreStageStates
+
+## Device vtable edits: one writes the hooks into a new vtable, the other keeps the methods that the runtime replaced.
+mod/core/screen_scale.cpp scale::patchDevice
+mod/core/screen_scale.cpp scale::keepDeviceHooks
+
+## Vector math: each computes a different point or direction with the same vector functions.
+mod/base/vector.h vecToMap
+mod/graphics/grass/grass_trample.cpp findLevelDirection
+mod/pathfinding/route/smoothing.cpp evaluateBspline
+mod/pathfinding/coordination/stamping.cpp getAreaCenter
+mod/pathfinding/coordination/stamping.cpp getRingOffset
+mod/pathfinding/sim.h getCellCenter
+mod/pathfinding/sim.h getClosestCellPoint
+simulator/src/training_orders.cpp drawDirection
+
+## Opposite edits: each pair undoes or reverses the edit of the other.
+mod/pathfinding/route/path_search.cpp insertOpen
+mod/pathfinding/route/path_search.cpp closeNode
+mod/interface/menu/resolution.cpp runGameChange
+mod/interface/menu/resolution.cpp res::stop
+mod/pathfinding/maps.cpp lowerMapClearance
+mod/pathfinding/maps.cpp raiseMapClearance
+mod/gameplay/dropship/dropship_server.cpp drop::storeBlockedDiscs
+mod/gameplay/dropship/dropship_server.cpp drop::restoreBlockedDiscs
+mod/graphics/textures/texture_switch.cpp tex::installSwitch
+mod/graphics/textures/texture_switch.cpp tex::stopSwitch
+
+## Key tests: the force-fire key counts while held, and the retreat key only on a fresh press.
+mod/interface/ui/force_fire_ring.cpp isForceFireKeyDown
+mod/gameplay/dropship/dropship_guard.cpp isRetreatKeyPressed
+
+## Model tree walks: each runs its own edit on a model and its parts, the animation time or the effects.
+mod/gameplay/dropship/dropship_visual.cpp holdModelAnimation
+mod/gameplay/dropship/dropship_visual.cpp detachModelEffects
+
+## Setting parsers: one reads a whole number, the other a number with a fraction, each with its own log format.
+mod/main/config.cpp applyWholeNumber
+mod/main/config.cpp applyFloat
+
+## Trial route checks: one checks a reroute of one squad, the other of both squads of a head-on pair.
+mod/pathfinding/coordination/trial_routes.cpp checkSingleRoute
+mod/pathfinding/coordination/trial_routes.cpp checkPairRoutes
+
+## Parked stamps: one stamps the move-ahead discs at set-up radii, the other at search radii; the names tell the 15 calls apart, where a flag would not.
+mod/pathfinding/coordination/stamping.cpp coord::stampParked
+mod/pathfinding/coordination/stamping.cpp coord::stampParkedForSearch
+
+## Core start and stop lists: each calls the features in its own order.
+mod/main/core.cpp noteMapLoaded
+mod/main/core.cpp stopCore
+
+## Game field writes: the renderer size, and the window mode in the renderer and the video settings.
+mod/interface/ui/ui_scale.cpp setRendererSize
+mod/interface/menu/resolution.cpp markWindowMode
+
+## Place orders for `qsort()`: one sorts by distance ahead first, and calls the other for the order from left to right.
+mod/pathfinding/groups/group_places.cpp compareFrontFirst
+mod/pathfinding/groups/group_places.cpp compareLeftFirst
+
+## Outline trace helpers: one reads a cell, the other builds a corner point.
+mod/pathfinding/route/path_search.cpp makeTraceCorner
+mod/pathfinding/route/path_search.cpp readTraceCell
+
+## Slider callbacks: each fills a slider with its own English and French labels.
+mod/interface/ui/ui_scale.cpp prepareMenuSlider
+mod/interface/ui/ui_scale.cpp prepareMissionSlider
+
+## Slider apply callbacks: each stores and saves its own scale setting.
+mod/interface/ui/ui_scale.cpp applyMenuScale
+mod/interface/ui/ui_scale.cpp applyMissionScale
+
+## Simulator scenario set-ups: each places its own squads, unit types, and orders.
+simulator/src/scenarios.cpp setUpCorridor
+simulator/src/scenarios.cpp setUpHeadOnValleys
+simulator/src/scenarios.cpp setUpHeavies
+simulator/src/scenarios.cpp setUpPlateauHeadOn
+simulator/src/scenarios.cpp setUpRidge
+simulator/src/scenarios.cpp setUpSingleUnits
+simulator/src/scenarios.cpp setUpOvertake
+simulator/src/scenarios.cpp setUpSixSquads
+simulator/src/scenarios.cpp setUpWinding
+
+## Simulator arguments: one reads a whole number, the other a number with a fraction.
+simulator/src/sim.cpp readNumberArgument
+simulator/src/sim.cpp readWholeArgument
+
+## `maxQuads`, `quadVertexCount`: the fog minimap and the grass draw quads in buffers of other sizes, each with its own vertex order.
+mod/graphics/fog/fog_minimap.cpp maxQuads
+mod/graphics/grass/grass_build.h maxQuads
+mod/graphics/fog/fog_minimap.cpp quadVertexCount
+mod/graphics/grass/grass_draw.h quadVertexCount
+
+## `neighborCount`: 8 neighbor cells of a distance field step, the 8 nearest units of the network inputs, and the 4 neighbor cells of a simulator map sweep.
+mod/pathfinding/neural/distance_field.cpp neighborCount
+mod/pathfinding/neural/neural.h neighborCount
+simulator/src/route_finder.cpp neighborCount
+
+## Simulator choices: the scenarios and the training orders pick their own values.
+simulator/src/route_finder.cpp maxSpotAttempts
+simulator/src/training_orders.cpp maxSpotAttempts
+simulator/src/scenarios.cpp followGapM
+simulator/src/training_orders.cpp followGapM
+
+## C library replacements: `malloc` and `calloc` both allocate from the core heap, and only `calloc` zeroes the block.
+mod/core/heap.cpp malloc
+mod/core/heap.cpp calloc
+
+## `cellSideM`: a grass cell is 2 m wide, and a cell of the game's path grid 6.25 m.
+mod/game/gc_path_search.h cellSideM
+mod/graphics/grass/grass_cache.h cellSideM
+
+## `mapSideCells`, `tileSideCells`: the trample grid counts cells of 0.5 m and tiles of 16 such cells, the game its map cells and terrain tiles.
+mod/game/gc_drawing.h mapSideCells
+mod/graphics/grass/grass_trample.cpp mapSideCells
+mod/game/gc_drawing.h tileSideCells
+mod/graphics/grass/grass_trample.cpp tileSideCells
+
+## Hash salts: any nonzero value would do, and the same bits in two places are a chance match.
+mod/base/rng.h fallbackState
+mod/graphics/grass/grass_wind.cpp gustPhaseSalt
+mod/graphics/grass/grass_wind.cpp gustBlobSalt

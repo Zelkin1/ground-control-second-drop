@@ -1,61 +1,106 @@
-#ifndef GAMEPLAY_H
-#define GAMEPLAY_H
-
-// Gameplay changes (mod/gameplay/). Each install function logs the hooks that fail. The hooks
-// are installed with the feature off too, and each one reads its setting at each call. A setting
-// changed in the options then needs no game restart. `apc_exit_install_hooks`,
-// `search_budget_install_hook`, and `dropship_install_faction_fix` have no setting.
-
-#include <stdbool.h>
+// This header exposes the gameplay changes in mod/gameplay/ to the rest of the mod. Each install
+// function logs the hooks that fail. The hooks are installed with the feature off too, and each
+// one reads its setting at each call, so that a setting changed in the options needs no game
+// restart. `apc::installHooks`, `budget::installHook`, and `drop::installFactionFix` have no
+// setting.
+#pragma once
 
 #include "core_api.h"
 #include "settings.h"
 
-void reverse_order_install_hook(InstallHookFunction install_hook, const ModConfig *config);
-void crush_install_hook(InstallHookFunction install_hook);
-void hit_slowdown_install_hook(InstallHookFunction install_hook, const ModConfig *config);
-void search_budget_install_hook(InstallHookFunction install_hook);
-// `apc_exit_install_hooks` makes infantry leave a Command APC toward its move destination or
-// attack target: first 45 degrees to one side of that direction, then 45 degrees to the other
-// side, with the two back diagonals as fallbacks.
-void apc_exit_install_hooks(InstallHookFunction install_hook);
-// `crush_note_frame` runs each frame. It runs the run-over kills while `is_active` and the
-// `crush` switch is on, and clears their unit lists otherwise.
-void crush_note_frame(bool is_active);
-// `squad_boarding_note_frame` runs once per frame. While `is_active` (a mission runs and the mod
-// is on) and `squadboarding` is on, it boards the rest of each squad that has a member in a
-// carrier.
-void squad_boarding_note_frame(bool is_active);
+// Backward moves (reverse_order.cpp).
+namespace reverse_order {
 
-void dropship_install_call_hooks(InstallHookFunction install_hook, const ModConfig *config);
-// `dropship_is_call_on` returns whether the `dropship_reinforce` setting is on: the dropship call,
-// the reinforcement and heal near called dropships, and their range rings. It returns false
-// before `dropship_install_call_hooks` runs.
-bool dropship_is_call_on(void);
-// `dropship_install_faction_fix` gives the Order model to the base game script dropships that
-// name the Crayven force but land Order units.
-void dropship_install_faction_fix(InstallHookFunction install_hook);
-// `dropship_queue_call_badge` queues the number of calls left as a badge on the dropship button,
-// when the button was shown in this frame. The badge appears in the next frame.
-void dropship_queue_call_badge(void);
-// `dropship_install_heal_hook` installs the hooks that stop the Command APC heal, and let healed
-// aircraft lose their hurt smoke on the clients, while `dropship_is_call_on`. The heal around
-// called dropships runs in the dropship server hooks; `dropship_install_call_hooks` installs
-// them.
-void dropship_install_heal_hook(InstallHookFunction install_hook);
-// `dropship_reset_calls` gives the mission its full number of dropship calls: one call for every
-// two dropship buttons, rounded up. The core calls it at each map load, including the load of a
-// saved game.
-void dropship_reset_calls(void);
-// `dropship_keep_blocked_discs` keeps a copy of the blocked-disc records outside the core. A core
-// reload unloads the records with the core; without them, a dropship called before the reload
-// would leave its ground blocked once destroyed. `stop_core` calls it; it keeps nothing before the
-// first map load.
-void dropship_keep_blocked_discs(void);
-// `dropship_restore_blocked_discs` puts the copy from `dropship_keep_blocked_discs`, if any, back
-// into the records, and frees it. It must run after `bridge_note_map_loaded`; otherwise,
-// `maps_select_map_clearance` would clear the restored records. A copy from a core with another
-// record layout is dropped.
-void dropship_restore_blocked_discs(void);
+// `reverse_order::installHook` hooks the move order and the move queue, and stores the address
+// of `Config`, so that squads ordered while the `reverse_key` key is held drive backward.
+void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
 
-#endif
+}
+
+// Run-over kills (crush.cpp).
+namespace crush {
+
+// `crush::installHook` hooks the unit physics step. The hook records the enemy foot units that
+// touch a moving ground vehicle, and `crush::noteFrame` kills them.
+void installHook(api::InstallHookFunction installGameHook);
+
+// `crush::noteFrame`, called once per frame, kills the units run over while `isActive` (mission
+// running, mod on, `crush` switch on); otherwise, it clears the unit lists that the hook tests.
+void noteFrame(bool isActive);
+
+}
+
+// Hit slowdown (hit_slowdown.cpp).
+namespace slow {
+
+// `slow::installHook` hooks the speed effects of each unit, and stores the address of `Config`.
+// While `disablehitslow` is on, damage does not slow units.
+void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+
+}
+
+// Squad route search budget (search_budget.cpp).
+namespace budget {
+
+// `budget::installHook` hooks the path search update, so that the game's squad route
+// search runs `maxSearchExpansions` node expansions per frame instead of 60.
+void installHook(api::InstallHookFunction installGameHook);
+
+}
+
+// APC exit side (apc_exit.cpp).
+namespace apc {
+
+// `apc::installHooks` makes infantry leave a Command APC toward its move or attack target: 45
+// degrees to one side, then the other, then the two back diagonals.
+void installHooks(api::InstallHookFunction installGameHook);
+
+}
+
+// Squad boarding (squad_boarding.cpp).
+namespace boarding {
+
+// `boarding::noteFrame` boards the rest of each squad with a member in a carrier, once per
+// frame while `isActive` (mission running, mod on, `squadboarding` on). With `isActiveTestOn`
+// (`boardingactivetest`), units that the game marks inactive are not boarded.
+void noteFrame(bool isActive, bool isActiveTestOn);
+
+}
+
+// Called dropships and the dropship faction fix (dropship/).
+namespace drop {
+
+// `drop::installCallHooks` installs the dropship call, reinforcement, heal, and guard order hooks,
+// and stores the address of `Config`. A failed required hook stops the install.
+void installCallHooks(api::InstallHookFunction installGameHook,
+                      const settings::ModConfig_ &Config);
+
+// `drop::isCallOn` returns whether `dropship_reinforce` is on (the call, the reinforcement and
+// heal, and their range rings). Valid once `drop::installCallHooks` has run.
+bool isCallOn();
+
+// `drop::installFactionFix` gives the Order model to the dropships of base game mission scripts
+// that name the Crayven force but land Order units.
+void installFactionFix(api::InstallHookFunction installGameHook);
+
+// `drop::queueCallBadge` queues the number of calls left as a badge on the dropship button,
+// when the button was shown in the current frame. The badge appears in the next frame.
+void queueCallBadge();
+
+// `drop::installHealHooks` stops the Command APC heal while `drop::isCallOn`, and removes the
+// smoke of healed aircraft. `drop::installCallHooks` installs the dropship heal.
+void installHealHooks(api::InstallHookFunction installGameHook);
+
+// `drop::noteMapLoaded` resets the count of calls made, so that a new map starts with all its
+// calls.
+void noteMapLoaded();
+
+// `drop::storeBlockedDiscs`, called by `stopCore`, copies the blocked-disc records out of the core
+// while a map is loaded, so that a dropship called before a core reload unblocks its disc later.
+void storeBlockedDiscs();
+
+// `drop::restoreBlockedDiscs` moves the copy made by `drop::storeBlockedDiscs` into the records,
+// after `bridge::noteMapLoaded`, which clears them; a copy of another record layout is dropped.
+void restoreBlockedDiscs();
+
+}

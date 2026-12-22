@@ -1,175 +1,185 @@
-// The settings table in settings.c lists each line that gcsd_settings.ini can hold: its name,
-// value type, default, value range, and the place and labels of its control on the "second drop"
-// tab of the game options. The settings file reader (config.c), the options tab (mod_options.c),
-// and the generator of docs/SWITCHES.md (tools/mod/write_switches_doc.c) all read this table.
-#ifndef SETTINGS_H
-#define SETTINGS_H
+// This header exposes the mod settings to the rest of the mod: the `ModConfig_` values, the
+// settings table of settings.cpp, and the functions that read and write gcsd_settings.ini
+// (config.cpp). Each table row gives the name, value type, default, and value range of a setting,
+// and the page and labels of its control in the game options. The options pages
+// (mod_options.cpp) and the generator of docs/SWITCHES.md
+// (tools/mod/write_switches_doc.cpp) also read the table.
+#pragma once
 
-#include <stdbool.h>
-#include <stddef.h>
+#include <cstdint>
 
-#include "core_api.h"
+namespace settings {
 
-// Value ranges of the grass, dropship downwash, and music settings, in gcsd_settings.ini and on
-// the sliders of the options tab.
-#define GRASS_DENSITY_MIN_PERCENT 0
-#define GRASS_DENSITY_MAX_PERCENT 200
-#define GRASS_DISTANCE_MIN_METERS 100
-#define GRASS_DISTANCE_MAX_METERS 1500
-#define GRASS_SIZE_MIN_PERCENT 50
-#define GRASS_SIZE_MAX_PERCENT 200
-#define GRASS_BRIGHTNESS_MIN_PERCENT 50
-#define GRASS_BRIGHTNESS_MAX_PERCENT 200
-#define GRASS_WIND_MIN_PERCENT 0
-#define GRASS_WIND_MAX_PERCENT 200
-#define GRASS_GUST_SHEEN_MIN_PERCENT 0
-#define GRASS_GUST_SHEEN_MAX_PERCENT 300
-#define GRASS_SPARSITY_MIN_PERCENT 0
-#define GRASS_SPARSITY_MAX_PERCENT 100
-#define GRASS_EDGE_SOFTNESS_MIN_PERCENT 0
-#define GRASS_EDGE_SOFTNESS_MAX_PERCENT 100
-#define DROPSHIP_DOWNWASH_MIN_PERCENT 0
-#define DROPSHIP_DOWNWASH_MAX_PERCENT 200
-#define GRASS_MIP_BIAS_MIN -1.0f        // in mipmap levels; positive values blur the tufts
-#define GRASS_MIP_BIAS_MAX 3.0f
-#define MUSIC_LOOP_PAUSE_MAX_SECONDS 60
+// Value ranges of the grass, dropship downwash, and music pause settings.
+constexpr int grassDistanceMinM = 100;
+constexpr int grassDistanceMaxM = 1500;
+constexpr int grassWindMinPercent = 0;
+constexpr int grassWindMaxPercent = 200;
+constexpr int grassSizeMinPercent = 50;
+constexpr int grassSizeMaxPercent = 200;
+constexpr int grassDensityMinPercent = 0;
+constexpr int grassDensityMaxPercent = 200;
+constexpr int grassSparsityMinPercent = 0;
+constexpr int grassSparsityMaxPercent = 100;
+constexpr int grassGustSheenMinPercent = 0;
+constexpr int grassGustSheenMaxPercent = 300;
+constexpr int grassBrightnessMinPercent = 50;
+constexpr int grassBrightnessMaxPercent = 200;
+constexpr int grassEdgeSoftnessMinPercent = 0;
+constexpr int grassEdgeSoftnessMaxPercent = 100;
+constexpr int dropshipDownwashMinPercent = 0;
+constexpr int dropshipDownwashMaxPercent = 200;
+constexpr int musicLoopPauseMaxSec = 60;
+// Grass mipmap bias range, in mipmap levels; positive values blur the tufts.
+constexpr float grassMipBiasMin = -1.0f;
+constexpr float grassMipBiasMax = 3.0f;
+// Largest `rowCount`, for arrays sized at compile time; settings.cpp checks it.
+constexpr int maxRows = 128;
 
-// Upper bound on `SETTING_COUNT`, for arrays with one entry per table row. `SETTING_COUNT` is not
-// a compile-time constant, and settings.c checks this bound at compile time.
-#define MAX_SETTINGS 128
+// Mod settings, which `settings::load` sets from the table defaults and gcsd_settings.ini.
+struct ModConfig_ {
+    // Input and camera
+    int reverseKeyCode = {};              // virtual key (alt, ctrl or shift) for backward moves
+    bool isCameraZoomRangeOn = {};        // zoom heights limited to 15 to 130 m
+    // Screen and interface
+    bool isBorderlessOn = {};        // full screen at the desktop size, in a borderless window
+    float interfaceScaleFactor = {};        // at least 1; 0: the interface is not scaled
+    float menuScaleFactor = {};             // for menus; at least 1; 0: `interfaceScaleFactor`
+    int savedResolutionWidth = {};          // screen size of the "resolution" line; 0: none
+    int savedResolutionHeight = {};
+    // Grass
+    bool isGrassOn = {};                    // grass blades on the ground near the camera
+    int grassDensityPercent = {};           // tuft count, in percent of the default count
+    int grassDistanceM = {};                // flat distance from the camera where the grass ends
+    int grassSizePercent = {};              // tuft height, in percent of the default height
+    int grassBrightnessPercent = {};        // tuft brightness, in percent of the default
+    int grassWindPercent = {};             // wind strength on the tufts, in percent of the default
+    int grassGustSheenPercent = {};        // tuft brightening in gusts on seen ground, in percent
+    int grassGustSheenFogPercent = {};        // the same on ground that the fog of war hides
+    int grassSparsityPercent = {};            // percent of bare ground, in patches about 15 m wide
+    bool isGrassTrampleOn = {};          // vehicles and hovercraft bend the grass they drive over
+    bool isGrassSoftEdgesOn = {};        // tuft outlines blend into the scene, not a hard cut
+    int grassEdgeSoftnessPercent = {};        // strength of the soft tuft edges; 0: same as a
+                                              // hard cut
+    bool isGrassTrilinearOn = {};             // tuft texture filtered between mipmap levels
+    float grassMipBias = {};        // mipmap level bias of the tufts, under trilinear filtering
+    // Fog of war and terrain
+    bool isFogOfWarOn = {};                  // ground hidden until the player's units have seen it
+    bool isExploredGroundGray = {};          // hidden explored ground darkened; off: shown as seen
+    bool isUnexploredGroundGray = {};        // unexplored ground shown as hidden, not black
+    bool isTerrainRendererOn = {};           // terrain drawn by the mod, one draw per tile texture
+    bool areGameWeedsHidden = {};            // weed props of the mission maps left out at map load
+    // Gameplay and dropships
+    bool isHitSlowdownDisabled = {};             // damage does not slow units
+    bool areCalledDropshipsOn = {};              // dropship call, and reinforcement and heal near
+                                                 // called dropships
+    bool isDropshipCallExploredOnly = {};        // dropships called only onto explored ground
+    int dropshipDownwashPercent = {};            // outward push on the grass around landing and
+                                                 // departing dropships; 0: none
+    // Music and sound
+    bool isMusicLoopOn = {};           // loading music played on in missions (music_loop.cpp)
+    int musicLoopPauseSec = {};        // silence before the looped music restarts; 0: none
+    float aiVoiceVolume = {};          // 0 to 1, for the computer's voice announcements
+    // Logs and checks
+    bool isLogOn = {};               // false: `mod::writeLog` writes nothing; no table row sets it
+    bool isProfilerOn = {};          // frame time log (profiler.cpp)
+    bool isBuildCheckOn = {};        // no hooks for other gc.exe builds; the loader reads its line
+                                     // of gcsd_settings.ini itself (exe_check.cpp)
+    bool isDebugModeOn = {};         // core with runtime checks loaded; read by the loader too
+};
 
-// Settings read from gcsd_settings.ini. Each load of the core starts from the values in core.c;
-// `settings_apply_setting_defaults` then applies the table defaults, and `settings_read_file`
-// overwrites the settings that the file sets.
-typedef struct {
-    int reverse_key;                   // virtual key (alt, ctrl or shift) for backward moves
-    bool is_log_on;                    // false: `mod_write_log` writes nothing
-    int saved_resolution_width;        // 0: no modern size saved
-    int saved_resolution_height;
-    bool is_borderless_on;               // full screen at the desktop size, in a borderless window
-    bool is_grass_on;                    // grass blades on the ground near the camera
-    int grass_density_percent;           // tuft count, as a share of the default count
-    int grass_distance_meters;           // flat distance from the camera where the grass ends
-    int grass_size_percent;              // tuft height, as a share of the default height
-    int grass_brightness_percent;        // tuft brightness, as a share of the default brightness
-    int grass_wind_percent;              // wind strength on the tufts, as a share of the default
-    int grass_gust_sheen_percent;        // tuft brightening in gusts on seen ground, as a share
-    int grass_gust_sheen_fog_percent;        // the same on ground that the fog of war hides
-    int grass_sparsity_percent;        // share of the ground left bare, in patches about 15 m wide
-    bool is_grass_trample_on;          // vehicles and hovercraft bend the grass they drive over
-    bool is_grass_soft_edges_on;        // tuft outlines blend into the scene instead of a hard cut
-    int grass_edge_softness_percent;        // strength of the soft tuft edges; 0: same as a hard
-                                            // cut
-    bool is_grass_trilinear_on;             // tuft texture filtered between mipmap levels
-    float grass_mip_bias;              // mipmap level bias of the tufts, under trilinear filtering
-    bool is_fog_of_war_on;             // ground hidden until the player's units have seen it
-    bool is_fog_of_war_gray_on;        // explored ground out of sight darkened; off: shown as seen
-    bool is_fog_of_war_gray_only_on;        // unexplored ground shown as unseen ground, not black
-    bool is_fog_of_war_fade_on;         // model light changes under the fog of war fade over 0.5 s
-    bool is_terrain_renderer_on;        // terrain drawn by the mod, one draw per tile texture
-    bool is_game_weeds_hidden;          // weed props of the mission maps left out at map load
-    float ui_scale_factor;              // at least 1; 0: the interface keeps its size in pixels
-    float menu_scale_factor;            // for menus; at least 1; 0: `ui_scale_factor`
-    bool is_music_loop_on;              // loading music kept playing in the mission (music_loop.c)
-    bool is_hit_slowdown_disabled;        // units that take damage keep their speed
-    int music_loop_pause_seconds;         // silence before the kept music starts again; 0: none
-    bool is_dropship_reinforce_on;        // dropship call, and reinforcement and heal near called
-                                          // dropships
-    bool is_dropship_call_explored_on;        // dropships called only onto explored ground
-    int dropship_downwash_percent;            // outward push on the grass around landing and
-                                              // departing dropships; 0: none
-    bool is_camera_zoom_range_on;             // zoom heights limited to 15 to 130 m
-    float ai_voice_volume;                    // 0 to 1, for the computer's voice announcements
-    bool is_profiler_on;                      // frame time log (profiler.c)
-    bool is_exe_check_on;        // no hooks for other gc.exe builds; the loader reads this
-                                 // line from the file itself (exe_check.c)
-} ModConfig;
-
-// Value type of a setting. It sets how `settings_apply` reads the value, and which control
-// the options tab shows.
-typedef enum {
-    SETTING_HEADING,           // section title on the options tab, without a value
-    SETTING_ON_OFF,            // "true" or "false"; a check box
-    SETTING_CHOICE,            // one of `choices`; a choice row
-    SETTING_WHOLE,             // whole number from `min_value` to `max_value`; a slider
-    SETTING_FLOAT,             // number from `min_value` to `max_value`; a slider
-    SETTING_SCALE,             // interface scale factor of at least 1, or "off"
-    SETTING_RESOLUTION,        // saved screen size such as "1920x1080", or "off"
-} SettingKind;
+// Value type of a setting, for `settings::applyValue` and the control on the options page.
+enum class SettingValueKind {
+    HEADING,           // section title on the options page, without a value
+    ON_OFF,            // "true" or "false"; a check box
+    CHOICE,            // one of `choices`; a choice row
+    WHOLE,             // whole number from `minValue` to `maxValue`; a slider
+    FLOAT,             // number from `minValue` to `maxValue`; a slider
+    SCALE,             // interface scale factor of at least 1, or "off"
+    RESOLUTION,        // saved screen size such as "1920x1080", or "off"
+};
 
 // Options page that shows the control of a setting.
-typedef enum {
-    SETTING_ON_MOD_PAGE,          // the "second drop" page
-    SETTING_ON_VIDEO_PAGE,        // the Video page, below the screen sizes (resolution.c)
-    SETTING_OFF_PAGE,             // no control; set only by a line of gcsd_settings.ini
-} SettingPage;
+enum class OptionsPage {
+    MOD,          // the "second drop" page
+    VIDEO,        // the Video page, below the screen sizes (resolution.cpp)
+    OFF,          // no control; set only by a line of gcsd_settings.ini
+};
 
-// Time when a value changed on the options tab takes effect. A value read from gcsd_settings.ini
-// takes effect when the core loads. Movement settings wait for the next map load: a change during
-// a formation could meet state set up under the old value (TODO: confirm whether a change at once
-// is safe). The settings of the other gameplay, sound and dropship features also wait for the
-// next map load. These features install their hooks at each core load and read the setting at
-// each call. TODO: confirm why they do not apply at Accept.
-typedef enum {
-    APPLY_AT_MISSION_START,        // at the next map load (`mod_options_apply_mission_start`)
-    APPLY_AT_ACCEPT,               // when the player clicks Accept
-} ApplyTime;
+// Moment when a value changed on the options page takes effect (mod/main/README.md).
+enum class ApplyTime {
+    MISSION_START,        // at the next map load (`options::applyPendingValues`)
+    ACCEPT,               // when the player clicks Accept
+};
 
-// One value of a `SETTING_CHOICE` setting.
-typedef struct {
+// One value of a `SettingValueKind::CHOICE` setting.
+struct SettingChoice_ {
     const char *value;        // text of the value in gcsd_settings.ini
-    const char *english_label;
-    const char *french_label;
-    int number;        // number stored in the `ModConfig` field, such as a key
-} SettingChoice;
+    const char *englishLabel;
+    const char *frenchLabel;
+    int number;        // number stored in the `ModConfig_` field, such as a key
+};
 
-// One row of the settings table. Fields that a row does not need stay 0 or NULL.
-typedef struct {
-    SettingKind kind;
-    SettingPage page;
-    const char *name;                 // name in gcsd_settings.ini; NULL for a heading
-    size_t field_offset;              // `ModConfig` field that the setting sets
-    bool *switch_flag;                // on/off switch of the formation following (pathfinding.h)
-                                      // that the setting sets instead of a `ModConfig` field
-    const char *default_value;        // applied at each core load; NULL keeps the current value
-    float min_value;                  // range of `SETTING_WHOLE` and `SETTING_FLOAT` values
-    float max_value;
-    const SettingChoice *choices;        // values of a `SETTING_CHOICE` setting
-    int choice_count;
-    ApplyTime apply_time;
-    const char *english_label;        // control label on the options tab, per game language
-    const char *french_label;
-    const char *unit;               // text after the slider number, such as " %"
-    const char *doc_section;        // section of docs/SWITCHES.md; NULL leaves the setting out
-    const char *help;               // "What it does" text of docs/SWITCHES.md, in Markdown
-    const char *code_files;         // "Code" text of docs/SWITCHES.md
-} Setting;
+// One row of the settings table. Fields that a row does not need are 0 or `nullptr`.
+struct Setting_ {
+    SettingValueKind kind = SettingValueKind::HEADING;
+    OptionsPage page = OptionsPage::MOD;
+    const char *name = nullptr;        // name in gcsd_settings.ini; `nullptr` for a heading
+    int fieldOffset = 0;               // byte offset of the `ModConfig_` field that the row sets
+    bool *switchSlot = nullptr;        // pathfinding switch set instead of a `ModConfig_` field
+    // Value text applied at each core load; with `nullptr`, the current value is not changed.
+    const char *defaultValue = nullptr;
+    float minValue =
+        0;        // range of `SettingValueKind::WHOLE` and `SettingValueKind::FLOAT` values
+    float maxValue = 0;
+    const SettingChoice_ *choices =
+        nullptr;        // values of a `SettingValueKind::CHOICE` setting
+    int choiceCount = 0;
+    ApplyTime applyTime = ApplyTime::MISSION_START;
+    // Control label on the options page, per game language.
+    const char *englishLabel = nullptr;
+    const char *frenchLabel = nullptr;
+    const char *unitText = nullptr;        // text after the slider number, such as " %"
+    // Section of docs/SWITCHES.md; `nullptr` leaves the setting out.
+    const char *docSection = nullptr;
+    const char *help = nullptr;             // "What it does" text of docs/SWITCHES.md, in Markdown
+    const char *codeFiles = nullptr;        // "Code" text of docs/SWITCHES.md
+};
 
-// The settings table, in the order of the options tab controls. Heading rows start its sections.
-extern const Setting SETTINGS[];
-extern const int SETTING_COUNT;
+// The settings table, in the order of the controls on the options page, with section headings.
+extern const Setting_ rows[];
+extern const int rowCount;
 
-// `settings_find_setting_index` returns the table index of the setting `name`, or -1 for an
+// `settings::getField` returns the address of the `ModConfig_` field that the table row `Row` sets
+// in `Config`. The row gives the field by its `offsetof` byte offset.
+inline void *getField(const Setting_ &Row, ModConfig_ &Config) {
+    auto configBytes = reinterpret_cast<std::uint8_t *>(&Config);
+    void *field = &configBytes[Row.fieldOffset];
+    return field;
+}
+
+// `settings::findIndex` returns the table index of the setting `name`, or -1 for an
 // unknown name.
-int settings_find_setting_index(const char *name);
-// `settings_find_setting_default_number` returns the default of the setting `name` as a number, or
+int findIndex(const char *name);
+
+// `settings::findDefaultNumber` returns the default of the setting `name` as a number, or
 // 0 for an unknown name. The setting must have a default.
-float settings_find_setting_default_number(const char *name);
-// `settings_apply_setting_defaults` applies each table default to `config` or its switch, without
-// log lines. The core calls it at each load, before `settings_read_file`.
-void settings_apply_setting_defaults(ModConfig *config);
+float findDefaultNumber(const char *name);
 
-// `settings_read_file` applies each "name = value" line of gcsd_settings.ini to `config`, logs the
-// lines that it cannot use, and passes the others to `mod_options_note_option_value`. While
-// gcsd_settings.ini is missing, `config` keeps its values.
-void settings_read_file(ModConfig *config);
-// `settings_apply` applies one setting, `name` set to `value`, to `config` or a switch, by
-// the kind of its table row. Returns false, after a log line, for an unknown name or a value that
-// the setting cannot use; the setting then keeps its value.
-bool settings_apply(const char *name, const char *value, ModConfig *config);
-// `settings_save_config_line` writes "`name` = `value`" into gcsd_settings.ini in place of every
-// line that sets `name`, or at the end, and keeps every other line. A missing file is created.
-// Returns false, with the file unchanged, when the file cannot be written or replaced.
-bool settings_save_config_line(const char *name, const char *value);
+// `settings::load` applies each table default to `Config` or a switch, without log lines, then
+// each "name = value" line of gcsd_settings.ini, and passes the lines it uses to the options page.
+void load(ModConfig_ &Config);
 
-#endif
+// `settings::applyValue` sets the table row `Row` to `value` in `Config` or a switch. It logs and
+// returns false for an unusable value; only a scale or resolution setting is then turned off.
+[[nodiscard]] bool applyValue(const Setting_ &Row, const char *value, ModConfig_ &Config);
+
+// `settings::saveLine` writes "`name` = `value`" into gcsd_settings.ini over each line that sets
+// `name`, or at the end. On a failed write, it logs and returns false, with the file unchanged.
+[[nodiscard]] bool saveLine(const char *name, const char *value);
+
+// `settings::saveNumberLine` saves `value` with two decimals as the line of `name`, through
+// `settings::saveLine`, and returns its result.
+[[nodiscard]] bool saveNumberLine(const char *name, float value);
+
+}

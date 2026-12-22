@@ -110,13 +110,13 @@ class Dump:
             file_offset = data_offset
             for range_index in range(range_count):
                 descriptor_offset = first_descriptor_offset + MEMORY_DESCRIPTOR_SIZE * range_index
-                range_address, size = self.unpack(MEMORY64_DESCRIPTOR_FORMAT, descriptor_offset)
-                self.ranges.append((range_address, size, file_offset))
+                address, size = self.unpack(MEMORY64_DESCRIPTOR_FORMAT, descriptor_offset)
+                self.ranges.append((address, size, file_offset))
                 file_offset += size
 
         # Read the ranges of smaller dumps, each with its own file offset.
-        memory_list_offsets = self.list_entry_offsets(MEMORY_LIST_STREAM, MEMORY_DESCRIPTOR_SIZE)
-        for descriptor_offset in memory_list_offsets:
+        offsets = self.list_entry_offsets(MEMORY_LIST_STREAM, MEMORY_DESCRIPTOR_SIZE)
+        for descriptor_offset in offsets:
             memory_range = self.unpack(MEMORY_DESCRIPTOR_FORMAT, descriptor_offset)
             self.ranges.append(memory_range)
 
@@ -124,26 +124,26 @@ class Dump:
         """`unpack` returns the values that `struct_format` reads at `offset` in the file."""
         return struct.unpack_from(struct_format, self.dump_bytes, offset)
 
-    def list_entry_offsets(self, stream_type, entry_size):
+    def list_entry_offsets(self, stream_type, size):
         """`list_entry_offsets` returns the file offsets of a list stream's entries.
 
-        Inputs: `stream_type` is the type of a thread, module or memory list, and `entry_size` is
+        Inputs: `stream_type` is the type of a thread, module or memory list, and `size` is
           the size of its entries.
         Edge case: It returns [] when the dump has no stream of that type.
         """
         if stream_type not in self.streams:
             return []
-        _, stream_offset = self.streams[stream_type]
-        entry_count = read_u32(self.dump_bytes, stream_offset)
-        first_entry_offset = stream_offset + LIST_COUNT_SIZE
-        entries_end = first_entry_offset + entry_size * entry_count
-        return list(range(first_entry_offset, entries_end, entry_size))
+        _, offset = self.streams[stream_type]
+        count = read_u32(self.dump_bytes, offset)
+        first_entry_offset = offset + LIST_COUNT_SIZE
+        end = first_entry_offset + size * count
+        return list(range(first_entry_offset, end, size))
 
-    def read_string(self, string_offset):
-        """`read_string` returns the text of the `MINIDUMP_STRING` at `string_offset`."""
-        text_byte_count = read_u32(self.dump_bytes, string_offset)
-        text_start = string_offset + STRING_LENGTH_SIZE
-        text_bytes = self.dump_bytes[text_start : text_start + text_byte_count]
+    def read_string(self, offset):
+        """`read_string` returns the text of the `MINIDUMP_STRING` at `offset`."""
+        count = read_u32(self.dump_bytes, offset)
+        start = offset + STRING_LENGTH_SIZE
+        text_bytes = self.dump_bytes[start : start + count]
         return text_bytes.decode("utf-16-le", "replace")
 
     def list_modules(self):
@@ -151,24 +151,24 @@ class Dump:
 
         Edge case: It returns [] when the dump has no module list.
         """
-        module_entries = []
+        entries = []
         for entry_offset in self.list_entry_offsets(MODULE_LIST_STREAM, MODULE_ENTRY_SIZE):
-            entry_fields = self.unpack(MODULE_ENTRY_FORMAT, entry_offset)
-            base_address, size, _, timestamp, name_offset = entry_fields
-            module_entries.append((base_address, size, timestamp, self.read_string(name_offset)))
-        return module_entries
+            fields = self.unpack(MODULE_ENTRY_FORMAT, entry_offset)
+            base_address, size, _, timestamp, name_offset = fields
+            entries.append((base_address, size, timestamp, self.read_string(name_offset)))
+        return entries
 
-    def read(self, virtual_address, byte_count):
-        """`read` returns `byte_count` bytes of memory at `virtual_address`.
+    def read(self, virtual_address, count):
+        """`read` returns `count` bytes of memory at `virtual_address`.
 
         Edge case: It returns None when no single captured range holds all of those bytes.
         """
-        request_end = virtual_address + byte_count
-        for range_address, size, file_offset in self.ranges:
+        request_end = virtual_address + count
+        for range_address, size, offset in self.ranges:
             range_end = range_address + size
             if range_address <= virtual_address and request_end <= range_end:
-                start = file_offset + virtual_address - range_address
-                return self.dump_bytes[start : start + byte_count]
+                start = offset + virtual_address - range_address
+                return self.dump_bytes[start : start + count]
         return None
 
     def read_exception(self):
@@ -184,17 +184,17 @@ class Dump:
 
         # Read the exception's thread id, code and address.
         thread_id = read_u32(self.dump_bytes, stream_offset)
-        exception_code = read_u32(self.dump_bytes, stream_offset + EXCEPTION_CODE_OFFSET)
-        exception_address = read_u64(self.dump_bytes, stream_offset + EXCEPTION_ADDRESS_OFFSET)
+        code = read_u32(self.dump_bytes, stream_offset + EXCEPTION_CODE_OFFSET)
+        address = read_u64(self.dump_bytes, stream_offset + EXCEPTION_ADDRESS_OFFSET)
 
         # Read the exception parameters and the context location.
-        parameter_count = read_u32(self.dump_bytes, stream_offset + PARAMETER_COUNT_OFFSET)
+        count = read_u32(self.dump_bytes, stream_offset + PARAMETER_COUNT_OFFSET)
         parameters_offset = stream_offset + EXCEPTION_PARAMETERS_OFFSET
         all_parameters = self.unpack(PARAMETERS_FORMAT, parameters_offset)
-        parameters = all_parameters[:parameter_count]
+        parameters = all_parameters[:count]
         context_location_offset = stream_offset + EXCEPTION_CONTEXT_OFFSET
-        context_location = self.unpack(LOCATION_FORMAT, context_location_offset)
-        return (thread_id, exception_code, exception_address, parameters, *context_location)
+        location = self.unpack(LOCATION_FORMAT, context_location_offset)
+        return (thread_id, code, address, parameters, *location)
 
     def list_threads(self):
         """`list_threads` returns a dict from each thread id to the stack and context of that
@@ -204,24 +204,24 @@ class Dump:
           context file offset)`. The dict is empty when the dump has no thread list.
         """
         threads_by_id = {}
-        for entry_offset in self.list_entry_offsets(THREAD_LIST_STREAM, THREAD_ENTRY_SIZE):
-            thread_id = read_u32(self.dump_bytes, entry_offset)
-            stack = self.unpack(MEMORY_DESCRIPTOR_FORMAT, entry_offset + THREAD_STACK_OFFSET)
-            context = self.unpack(LOCATION_FORMAT, entry_offset + THREAD_CONTEXT_OFFSET)
+        for offset in self.list_entry_offsets(THREAD_LIST_STREAM, THREAD_ENTRY_SIZE):
+            thread_id = read_u32(self.dump_bytes, offset)
+            stack = self.unpack(MEMORY_DESCRIPTOR_FORMAT, offset + THREAD_STACK_OFFSET)
+            context = self.unpack(LOCATION_FORMAT, offset + THREAD_CONTEXT_OFFSET)
             threads_by_id[thread_id] = stack + context
         return threads_by_id
 
 
-def find_owner_module(modules, virtual_address):
+def find_owner_module(modules, address):
     """`find_owner_module` returns "file.dll+0x<offset>" for the module that holds an address.
 
     Inputs: `modules` is the list from `Dump.list_modules`.
-    Edge case: It returns None when no module holds `virtual_address`.
+    Edge case: It returns None when no module holds `address`.
     """
-    for base_address, size, _, module_path in modules:
-        if base_address <= virtual_address < base_address + size:
-            file_name = module_path.split("\\")[-1]
-            return f"{file_name}+{virtual_address - base_address:#x}"
+    for base_address, size, _, path in modules:
+        if base_address <= address < base_address + size:
+            name = path.split("\\")[-1]
+            return f"{name}+{address - base_address:#x}"
     return None
 
 
@@ -232,13 +232,13 @@ def print_strings(dump, pattern_text):
     strings of each range come first, then its UTF-16 strings.
     """
     pattern = re.compile(pattern_text.encode())
-    for range_address, size, file_offset in dump.ranges:
-        range_bytes = dump.dump_bytes[file_offset : file_offset + size]
+    for address, size, offset in dump.ranges:
+        range_bytes = dump.dump_bytes[offset : offset + size]
         for string_pattern, encoding, label in STRING_KINDS:
             for match in string_pattern.finditer(range_bytes):
                 text = match.group().decode(encoding)
                 if pattern.search(text.encode()):
-                    print(f"{range_address + match.start():08x} {label}{text}")
+                    print(f"{address + match.start():08x} {label}{text}")
 
 
 def print_stack_scan(dump, modules, thread):
@@ -248,19 +248,20 @@ def print_stack_scan(dump, modules, thread):
     chain. `print_stack_scan` prints at most `MAX_STACK_CANDIDATES` of them.
     Inputs: `thread` is a value from `Dump.list_threads`.
     """
+
     # Read the captured bytes of the stack.
-    stack_address, stack_size, stack_offset, _, _ = thread
-    stack_bytes = dump.dump_bytes[stack_offset : stack_offset + stack_size]
+    address, size, stack_offset, _, _ = thread
+    stack_bytes = dump.dump_bytes[stack_offset : stack_offset + size]
 
     # Print the words that point into a module.
-    print(f"stack {stack_address:#x}+{stack_size:#x}; return-address candidates:")
-    shown_count = 0
+    print(f"stack {address:#x}+{size:#x}; return-address candidates:")
+    count = 0
     for word_offset in range(0, len(stack_bytes) - POINTER_SIZE + 1, POINTER_SIZE):
         value = read_u32(stack_bytes, word_offset)
         location = find_owner_module(modules, value)
-        if location and shown_count < MAX_STACK_CANDIDATES:
-            print(f"  [{stack_address + word_offset:08x}] {value:08x} {location}")
-            shown_count += 1
+        if location and count < MAX_STACK_CANDIDATES:
+            print(f"  [{address + word_offset:08x}] {value:08x} {location}")
+            count += 1
 
 
 def print_summary(dump, modules):
@@ -268,20 +269,21 @@ def print_summary(dump, modules):
 
     The stack scan is of the thread that raised the exception.
     """
+
     # Print the streams and the modules.
     print(f"streams: {sorted(dump.streams)}  memory ranges: {len(dump.ranges)}")
     print("modules:")
-    for base_address, size, timestamp, module_path in modules:
-        print(f"  {base_address:08x} {size:8x} {timestamp:08x} {module_path}")
+    for base_address, size, timestamp, path in modules:
+        print(f"  {base_address:08x} {size:8x} {timestamp:08x} {path}")
 
     # Print the exception, and scan the stack of the thread that raised it.
     exception = dump.read_exception()
     if exception:
-        thread_id, exception_code, exception_address, parameters, _, _ = exception
-        owner_module = find_owner_module(modules, exception_address)
-        parameter_texts = [hex(parameter) for parameter in parameters]
-        exception_text = f"exception {exception_code:#010x} at {exception_address:#x}"
-        print(exception_text, f"({owner_module}) thread {thread_id} params {parameter_texts}")
+        thread_id, code, address, parameters, _, _ = exception
+        module = find_owner_module(modules, address)
+        texts = [hex(parameter) for parameter in parameters]
+        text = f"exception {code:#010x} at {address:#x}"
+        print(text, f"({module}) thread {thread_id} params {texts}")
         thread = dump.list_threads().get(thread_id)
         if thread:
             print_stack_scan(dump, modules, thread)
@@ -289,6 +291,7 @@ def print_summary(dump, modules):
 
 def main():
     """`main` runs the mode given on the command line, as the module docstring describes."""
+
     # Read the dump and its modules.
     dump = Dump(sys.argv[1])
     modules = dump.list_modules()
@@ -298,9 +301,9 @@ def main():
     if mode == "strings":
         print_strings(dump, sys.argv[3])
     elif mode == "read":
-        virtual_address = int(sys.argv[3], 16)
-        byte_count = int(sys.argv[4])
-        memory_bytes = dump.read(virtual_address, byte_count)
+        address = int(sys.argv[3], 16)
+        count = int(sys.argv[4])
+        memory_bytes = dump.read(address, count)
         if memory_bytes:
             print(memory_bytes.hex(" "))
         else:

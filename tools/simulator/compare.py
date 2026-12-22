@@ -39,28 +39,29 @@ def parse_setup(text):
     """
     label, _, rest = text.partition(SETUP_SEPARATOR)
     parts = [part for part in rest.split(",") if part]
-    sim_exe = None
+    exe = None
     if parts and parts[0].endswith(".exe"):
-        sim_exe = parts.pop(0)
-    return label, sim_exe, parts
+        exe = parts.pop(0)
+    return label, exe, parts
 
 
-def print_setup(label, seed_results):
+def print_setup(label, results):
     """`print_setup` prints the totals of each mode and the sums of each scenario for one setup,
-    from its runs `seed_results`, one per seed."""
+    from its runs `results`, one per seed."""
+
     # Average every squad, and add it to the totals of its mode and the sums of its scenario.
     totals_by_mode = {}
     scenario_sums = defaultdict(lambda: defaultdict(float))
-    for squad_key in seed_results[0]:
-        means, _ = average.add_squad_averages(seed_results, totals_by_mode, squad_key)
-        sums = scenario_sums[(squad_key.scenario, squad_key.mode)]
+    for key in results[0]:
+        means, _ = average.add_squad_averages(results, totals_by_mode, key)
+        sums = scenario_sums[(key.scenario, key.mode)]
         for column in SCENARIO_COLUMNS:
             value = means[average.COLUMNS.index(column)]
             sums[column] += max(0.0, value)
 
     # Print the label, the totals line of each mode, and the sums of each scenario and mode.
     print(f"== {label}")
-    for line in average.format_totals_lines(seed_results, totals_by_mode):
+    for line in average.format_totals_lines(results, totals_by_mode):
         print(line)
     for (scenario, mode), sums in scenario_sums.items():
         sum_texts = "  ".join(f"{column} {sums[column]:7.2f}" for column in SCENARIO_COLUMNS)
@@ -69,6 +70,7 @@ def print_setup(label, seed_results):
 
 def main():
     """`main` runs every seed of every setup in one pool and prints each setup."""
+
     # Read the seed count, the setups and the arguments for every setup.
     seed_count = int(sys.argv[1])
     arguments = sys.argv[2:]
@@ -79,27 +81,25 @@ def main():
         arguments = arguments[:marker_index]
     setups = [parse_setup(text) for text in arguments]
 
-    # Submit every run of every setup to one pool of threads, and collect the results in setup
-    # order. Each thread only waits for its `sim.exe` process. Threads are as fast as a pool of
-    # processes here (4 setups x 100 seeds on 16 cores: 56-57 s for both, against 59 s with one
-    # `average.py` run per setup).
+    # One thread pool runs every run of every setup, collected in setup order; each thread only
+    # waits for its `sim.exe`, as fast as a process pool (56-57 s for 4 setups x 100 seeds).
     worker_count = os.cpu_count() or average.FALLBACK_WORKER_COUNT
     seeds = range(1, seed_count + 1)
     with ThreadPoolExecutor(worker_count) as pool:
         futures_by_setup = []
-        for _label, sim_exe, setup_arguments in setups:
+        for _label, exe, setup_arguments in setups:
             sim_arguments = setup_arguments + common_arguments
             futures = []
             for seed in seeds:
-                futures.append(pool.submit(average.run_seed, seed, sim_arguments, sim_exe))
+                futures.append(pool.submit(average.run_seed, seed, sim_arguments, exe))
             futures_by_setup.append(futures)
         results_by_setup = []
         for futures in futures_by_setup:
             results_by_setup.append([future.result() for future in futures])
 
     # Print each setup.
-    for (label, _sim_exe, _arguments), seed_results in zip(setups, results_by_setup):
-        print_setup(label, seed_results)
+    for (label, _sim_exe, _arguments), results in zip(setups, results_by_setup):
+        print_setup(label, results)
 
 
 if __name__ == "__main__":

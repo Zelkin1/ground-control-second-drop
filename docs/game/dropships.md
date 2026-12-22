@@ -66,7 +66,7 @@ A drop order names a dropship of the player and a drop zone of the mission. The 
 ## Script dropships
 
 * The script action `Dropship` (parser 0x519100, case 8: force name, position x and z, rotation; performer 0x51a110, case 8) turns the force name into a faction with `Types::ForceTypeForName` (0x427b90) and calls the server dropship constructor with the team −1. The client then loads the model of that faction.
-* Base game data error: some actions name `CRAYVEN` for dropships that land only Order (`wc_`) units, so the game shows the Crayven model. Found in MISSION8 ("DROP BASE CLEANERS", twice), MISSION14 ("REINFORCE OUTPOST", twice), W_MISSION15 ("SE ATTACK", "ENEMY REINFORCEMENT") and the Dark Conspiracy missions M4 ("dropship wave 3", 3 times) and M9 ("YOU'RE TAKING TOO LONG DROPSHIP"). W_MISSION15_.SCT has 3 more, but the game never loads it.
+* Base game data error: some actions name `CRAYVEN` for dropships that land only Order (`wc_`) units, so the game shows the Crayven model. Found in MISSION8 ("DROP BASE CLEANERS", twice), MISSION14 ("REINFORCE OUTPOST", twice), W_MISSION15 ("SE ATTACK", "ENEMY REINFORCEMENT") and the Dark Conspiracy missions M4 ("dropship wave 3", 3 times) and M9 ("YOU'RE TAKING TOO LONG DROPSHIP"). W_MISSION15_.SCT has 3 more, but the game never loads it: it loads the script named `<mission>.sct` (format string at 0x6817ec). The list comes from a scan of every `<mission>.SCT` in Missions.sdf and in the Dark Conspiracy archive DARKCONS0.sdf.
 
 ## Dropship building
 

@@ -1,135 +1,125 @@
-#ifndef MOTION_PREDICTION_H
-#define MOTION_PREDICTION_H
-
-// Motion prediction for squad coordination (moving_ahead.c). Each moving squad formation is
-// predicted as a capsule that slides along its route, at its yield speed cap until its yield
-// ends, then at its top speed. Distances are in meters, and times are in seconds from now.
-
-#include <stdbool.h>
+// This header exposes the motion prediction (motion_prediction.cpp) to squad coordination
+// (moving_ahead.cpp, trial_routes.cpp). Each moving squad formation is predicted as a capsule that
+// slides along its route, at its yield speed cap until its yield ends, then at its top speed.
+// Distances are in meters, and times are in seconds from the current tick. In the wait prediction
+// of an overtake, the faster squad that passes on the side is the yielding squad, and the slower
+// squad is the passing squad.
+#pragma once
 
 #include "sim.h"
 
-#define STEP_SECONDS 0.25f                   // time step of motion predictions
-#define MAX_PREDICTION_SECONDS 120.0f        // prediction horizon
-#define PREDICTION_STEP_COUNT ((int)(MAX_PREDICTION_SECONDS / STEP_SECONDS))
-#define GAP_METERS 2.0f                      // gap kept between capsules
+namespace coord {
 
-// The capsules of the second squad in a meeting are lengthened at both ends by its travel in
-// this time.
-#define TIME_MARGIN_SECONDS 0.5f
+constexpr float capsuleGapM = 2.0f;               // gap kept between capsules
+constexpr float predictionStepSec = 0.25f;        // time step of motion predictions
+constexpr float maxPredictionSec = 120.0f;        // prediction horizon
+constexpr int predictionStepCount = static_cast<int>(maxPredictionSec / predictionStepSec);
+// Travel time added at both capsule ends of the second squad of a meeting.
+constexpr float timeMarginSec = 0.5f;
 
-// A route with the route distance of each point. The pointers point into a squad route or a
-// trial route, without a copy.
-typedef struct {
+// A view of a squad route or a trial route, without a copy.
+struct Polyline_ {
     const V2 *points;
-    const float *distances;
-    int count;
-} Polyline;
+    const float *dist;        // route distance of each point from the route start
+    int pointCount;           // number of points
+};
 
-// Predicted motion of a squad formation along a route: at `hold_speed` for `hold_seconds`, then
-// at `speed`. Route distances are those of `route`.
-typedef struct {
-    float hold_speed;          // yield speed cap, or `speed` for a squad not yielding
-    float hold_seconds;        // time left until the yield ends
-    Polyline route;
-    float rear_start;                  // route distance of the rear edge now
-    float front_start;                 // route distance of the front edge now
-    float remaining_meters;            // travel left until the formation stops
-    float half_width;                  // capsule radius: half the formation width
-    float speed;                       // top speed of the slowest member
-    float lead_meters;                 // safety length added at both capsule ends
-    const Squad *parking_squad;        // squad that parks at the end of the motion
-} PredictedMotion;
+// Predicted motion of a squad formation along a route: `holdSpeed` for `holdSec`, then `speed`.
+struct PredictedMotion_ {
+    float speed;                   // top speed of the slowest member, with a floor
+    float endMarginM;              // safety length added at both capsule ends
+    float holdSec;                 // time left until the yield ends
+    float holdSpeed;               // yield speed cap, or `speed` for a squad not yielding
+    float halfWidthM;              // capsule radius: half the formation width
+    float rearStartM;              // route distance of the rear edge at the start of the motion
+    float frontStartM;             // route distance of the front edge at the start of the motion
+    float remainingTravelM;        // travel left until the formation stops
+    // The route, a squad route or a trial route, viewed without a copy (`coord::getMotionRoute`).
+    int routePointCount;        // number of route points
+    const V2 *routePoints;
+    const float *routeDist;                 // route distance of each route point
+    const sim::Squad_ *parkingSquad;        // squad that parks at the end of the motion
+};
 
 // A segment with a radius: the area within `radius` of the segment.
-typedef struct {
+struct Capsule_ {
     V2 start;
     V2 end;
     float radius;
-} Capsule;
+};
 
-// A `WaitPrediction` describes what happens when the yielding squad drives on, and waits
-// whenever its next step would meet the passing squad. In an overtake, the faster squad that
-// passes on the side is the yielding squad here, and the slower squad is the passing squad.
-typedef struct {
-    float wait_seconds;                     // total waiting time
-    float first_wait_seconds;               // time when the first wait starts
-    float last_wait_seconds;                // time when the last wait step starts
-    float first_wait_travel;                // travel before the first wait
-    float first_wait_length_seconds;        // length of the first unbroken wait
-    bool is_met_while_waiting;              // the passing squad reaches the waiting squad
-    bool is_head_on;                        // at the first wait, the fronts drive head-on
-    bool is_crossing;                       // at the first wait, the routes cross
-    float lateral_meters;                   // passing front offset to the right, at that time
-    float ahead_meters;                     // passing front offset forward (> 0: ahead), same time
-    bool is_blocked_by_parking;             // the passing squad parks in the way
-    float blocked_seconds;                  // time when that block is reached
-} WaitPrediction;
+// Waits of a yielding squad that stops whenever its next step would meet the passing squad.
+struct WaitPrediction_ {
+    float totalSec;                  // total waiting time
+    float firstMeetSec;              // end time of the first step that meets the passing squad
+    float finalMeetSec;              // end time of the final step that meets it
+    float firstStopTravelM;          // travel before the first wait
+    float firstStopLengthSec;        // length of the first unbroken wait
+    bool isMetWhileWaiting;          // the passing squad reaches the waiting squad
+    bool isBlockedByParking;         // the passing squad parks in the way
+    float blockedSec;                // time when the yielding squad reaches the parked one
+    // Meeting at the first wait, seen from the yielding front:
+    bool isCrossing;        // the front directions differ by 45 to 135 degrees
+    bool isHeadOn;          // the front directions differ by more than 135 degrees
+    float lateralM;         // offset of the passing front to the right
+    float aheadM;           // offset of the passing front forward
+};
 
 // A route found by a trial search, from the front member to the destination.
-typedef struct {
-    V2 points[MAX_WAYPOINTS];
-    float distances[MAX_WAYPOINTS];
-    int count;
-} TrialRoute;
+struct TrialRoute_ {
+    V2 points[sim::maxWaypoints];
+    float dist[sim::maxWaypoints];        // route distance of each point
+    int pointCount;                       // number of points
+};
 
-// `coordination_get_polyline_point` returns the point at route `distance`, clamped to the route
+// `coord::getPolylinePoint` returns the point at route `distance`, clamped to the route
 // ends.
-V2 coordination_get_polyline_point(const Polyline *route, float distance);
+V2 getPolylinePoint(const Polyline_ &Route, float distance);
 
-// `coordination_get_polyline_direction` returns the route direction at route `distance`, or a
+// `coord::getPolylineDirection` returns the route direction at route `distance`, or a
 // zero vector where the route has no length.
-V2 coordination_get_polyline_direction(const Polyline *route, float distance);
+V2 getPolylineDirection(const Polyline_ &Route, float distance);
 
-// `coordination_get_front_direction` returns the route direction at the formation front after
+// `coord::getMotionRoute` returns the route of `Motion` as a polyline.
+Polyline_ getMotionRoute(const PredictedMotion_ &Motion);
+
+// `coord::getFrontDirection` returns the route direction at the formation front after
 // `travel` meters, or a zero vector where the route has no length.
-V2 coordination_get_front_direction(const PredictedMotion *motion, float travel);
+V2 getFrontDirection(const PredictedMotion_ &Motion, float travel);
 
-// `coordination_get_travel_after` returns how far the formation drives in `seconds`. The result
-// keeps growing past the route end.
-float coordination_get_travel_after(const PredictedMotion *motion, float seconds);
+// `coord::getTravelAfter` returns how far the formation drives in `sec`, not limited to the
+// route end.
+float getTravelAfter(const PredictedMotion_ &Motion, float sec);
 
-// `coordination_predict_capsule` writes to `capsule` the area that the formation covers after
-// `seconds` of driving. It returns false, with `capsule` unchanged, when the formation has
-// reached its route end by then.
-bool coordination_predict_capsule(const PredictedMotion *motion, float seconds, Capsule *capsule);
+// `coord::predictCapsule` returns the area that the formation covers after `sec`, or nothing when
+// it has reached its route end by then.
+[[nodiscard]] std::optional<Capsule_> predictCapsule(const PredictedMotion_ &Motion, float sec);
 
-// `coordination_measure_point_segment_distance` returns the distance from `point` to the
-// segment from `a` to `b`.
-float coordination_measure_point_segment_distance(V2 point, V2 a, V2 b);
+// `coord::findMeetWindow` returns the first time that both formations, driving on, meet before
+// a route end, or nothing, and stores the final meeting time in a non-null `finalMeetSecSlot`.
+[[nodiscard]] std::optional<float> findMeetWindow(const PredictedMotion_ &First,
+                                                  const PredictedMotion_ &Second,
+                                                  float *finalMeetSecSlot);
 
-// `coordination_do_capsules_meet` returns true when the capsules come closer than `GAP_METERS`.
-bool coordination_do_capsules_meet(const Capsule *first, const Capsule *second);
+// `coord::doMotionsMeet` returns true when both formations, driving on without waiting,
+// would meet within `maxPredictionSec` and before either one reaches its route end.
+bool doMotionsMeet(const PredictedMotion_ &First, const PredictedMotion_ &Second);
 
-// `coordination_do_motions_meet` returns true when both formations, driving on without waiting,
-// would meet within `MAX_PREDICTION_SECONDS` and before either one reaches its route end.
-bool coordination_do_motions_meet(const PredictedMotion *first, const PredictedMotion *second);
+// `coord::predictSquadMotion` predicts `Squad` driving on at its yield speed cap until the yield
+// ends, then at its slowest member's top speed; `timeMarginSec` lengthens its capsules.
+PredictedMotion_ predictSquadMotion(const sim::Squad_ &Squad);
 
-// `coordination_get_squad_polyline` returns the current route of `squad` as a polyline that
-// points into the squad.
-Polyline coordination_get_squad_polyline(const Squad *squad);
+// `coord::predictMotionWithoutMargin` works like `coord::predictSquadMotion` without the time
+// margin, for the first squad of a meeting, so that only the second squad carries the margin.
+PredictedMotion_ predictMotionWithoutMargin(const sim::Squad_ &Squad);
 
-// `coordination_get_trial_polyline` returns `route` as a polyline that points into it.
-Polyline coordination_get_trial_polyline(const TrialRoute *route);
-
-// `coordination_predict_squad_motion` predicts that `squad` drives on along its route at its
-// yield speed cap until its yield ends, then at the top speed of its slowest member. Its capsules
-// are lengthened at both ends by the travel in `TIME_MARGIN_SECONDS`.
-PredictedMotion coordination_predict_squad_motion(const Squad *squad);
-
-// `coordination_predict_motion_without_margin` works like `coordination_predict_squad_motion`,
-// without the time margin, for the first squad of a meeting. Only the second squad motion
-// carries the margin; otherwise, the margin would count twice.
-PredictedMotion coordination_predict_motion_without_margin(const Squad *squad);
-
-// `coordination_predict_route_motion` predicts the motion of `squad` along a trial route, without
+// `coord::predictRouteMotion` predicts the motion of `Squad` along a trial route, without
 // the time margin. The trial route start is treated as the current anchor position.
-PredictedMotion coordination_predict_route_motion(const Squad *squad, const TrialRoute *route);
+PredictedMotion_ predictRouteMotion(const sim::Squad_ &Squad, const TrialRoute_ &Route);
 
-// `coordination_predict_wait` steps the yielding formation forward, and makes it wait whenever
-// its next step would meet the passing formation. It stops at the yielding route end, at
-// `MAX_PREDICTION_SECONDS`, or where the passing squad parks in the way.
-WaitPrediction coordination_predict_wait(const PredictedMotion *yielding_squad_motion,
-                                         const PredictedMotion *passing_squad_motion);
+// `coord::predictWait` steps the yielding formation, which waits when its next step meets the
+// passing one, up to its route end, `maxPredictionSec`, or a passing squad parked in the way.
+WaitPrediction_ predictWait(const PredictedMotion_ &YieldingSquadMotion,
+                            const PredictedMotion_ &PassingSquadMotion);
 
-#endif
+}

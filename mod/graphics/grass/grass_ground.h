@@ -1,137 +1,89 @@
-#ifndef GRASS_GROUND_H
-#define GRASS_GROUND_H
+#pragma once
 
-// The ground sampling for the grass draw and the cloud layer: it reads the game's terrain
-// tables, averages the colors of the tile textures, and finds the color, grass density, light,
-// height, and slope of the ground at a map position, and whether buildings cover it. It also
-// reads the cloud levels and the environment light. The table formats are in
-// docs/game/drawing.md, "Terrain".
-// Map positions are in meters, with `x` toward the east edge and `y` toward the north edge.
+// The ground sampling for the grass draw: it reads the game's terrain tables, averages the
+// colors of the tile textures, and finds the color, grass density, light, height, and slope of
+// the ground at a map position, and whether buildings or cliffs block it. The table formats are
+// in docs/game/drawing.md, "Terrain".
+// Map positions (`x`, `y`) are in meters, with `x` growing toward the east map edge and `y`
+// toward the north edge.
 
-#include <stdbool.h>
-#include <stdint.h>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <tuple>
 
-// One block of a tile texture. A block spans 1/32 of the texture width and height.
-typedef struct {
+namespace grass {
+
+constexpr int colorChannels = 3;        // red, green, blue
+
+// Mean color and road fraction of a block of a tile texture, 1/32 of its width and height.
+struct GroundSample_ {
     float red;        // average block color, 0 to 1
     float green;
     float blue;
-    float road_share;        // road part of the block, 0 to 1; 0 outside road tiles
-} GroundSample;
+    float roadFraction;        // road part of the block, 0 to 1; 0 outside road tiles
+};
 
-// The game's terrain tables of the loaded map, the cloud values that light the terrain, and the
-// playfield square of the mission. Except for `terrain_grid`, the pointers point into game
-// memory, and the game owns the tables.
-typedef struct {
-    const void *terrain;             // terrain object (settings `+0x850`)
-    const uint8_t *tile_grid;        // 128x128 bytes, row by row: tile index and texture turn
-    const uint8_t *heightmap;        // 512x512 cells of 4 bytes: height, then lightmap RGB
-    const uint8_t *cloud_map;        // 128x128 cloud levels, row by row (terrain `+0xc`)
-    int cloud_offset;                // cloud map scroll along map x, in 1/256 map cells
-    float cloud_speed;               // cloud drift rate, in 12.5/256 map cells per second
-    bool is_cloud_on;                // clouds option on (settings `+0x7e4`) and a cloud map
-    float cloudless_level;           // cloud level while the clouds are off (0x6116ec), 0 to 1
-    // 128x128 entries of 4 bytes (RGB, unused), column by column
-    const uint8_t *added_light;
-    int tile_count;        // number of tile names, and of tile textures
-    // copy of the path search grid from the map load (mod-owned)
-    const uint8_t *terrain_grid;
-    float playfield_min_x;        // playfield square corner with the lowest x and y
-    float playfield_min_y;
-    float playfield_side;        // playfield square side in meters; 0 when no session is read
+// Terrain tables, cloud and bump settings, and playfield square of the loaded map.
+struct GroundTables_ {
+    const void *terrain;              // terrain object (settings `+0x850`)
+    const uint8_t *tileGrid;          // 128x128 bytes, row by row: tile index and texture turn
+    const uint8_t *heightmap;         // 512x512 cells of 4 bytes: height, then lightmap RGB
+    const uint8_t *cloudMap;          // 128x128 cloud levels, row by row (terrain `+0xc`)
+    int cloudOffset;                  // cloud shift along the x axis, in 1/256 cells
+    bool isCloudOn;                   // clouds option on (settings `+0x7e4`) and a cloud map set
+    float cloudlessFraction;          // cloud level while the clouds are off (0x6116ec), 0 to 1
+    const uint8_t *addedLight;        // 128x128 entries of 4 bytes (RGB, unused), column by column
+    int tileCount;                    // number of tile names, and of tile textures
+    // copy of the path search grid, taken at the first scene draw after the map load (mod-owned)
+    const uint8_t *terrainGrid;
+    float playfieldMinX;        // playfield corner with the lowest x and y coordinates
+    float playfieldMinY;
+    float playfieldSideM;        // playfield side in meters; 0 without a client session
     // color table of the terrain draw (settings `+0x5c0`)
-    const uint8_t *world_color_table;
-    bool is_bump_on;        // bump mapping on (settings `+0x7dd`) with a bump texture
-} GroundTables;
+    const uint8_t *worldColorTable;
+    bool isBumpOn;        // bump mapping on (settings `+0x7dd`) with a bump texture
+    // From the most recent tile sampling:
+    float bumpLevel;        // mean level of the map's bump texture, 0 to 1; 1 when unreadable
+    int version;            // number of samplings and grid copies, which clear the ground cache
+};
 
-// `grass_clamp_unit` limits `value` to the range from 0 to 1.
-static inline float grass_clamp_unit(float value) {
-    if (value < 0)
-        return 0;
-    return value > 1 ? 1 : value;
+// `grass::readGroundTables` returns the tables, after averaging the tile textures of a new map, or
+// nothing without a map, terrain table, or tile. Call it while no build job reads the samples.
+[[nodiscard]] std::optional<GroundTables_> readGroundTables();
+
+// `grass::noteGroundMapLoaded` makes the next ground sampling and grid copy run again, even for
+// a terrain object at the old address. The bump texture is `<map>BUMPMAP.TGA` beside `mapPath`.
+void noteGroundMapLoaded(const char *mapPath);
+
+// `grass::prepareTerrainGridCopy` copies the live terrain grid once per map load, before any
+// dropship call blocks it. Call it each scene draw while no build job runs, also with grass off.
+void prepareTerrainGridCopy();
+
+// `grass::findGroundSample` returns the block of the tile texture under the position, with the
+// texture turned as drawn, or `nullptr` outside the tile grid or on an unreadable tile texture.
+const GroundSample_ *findGroundSample(const GroundTables_ &Ground, float x, float y);
+
+// `grass::findLitGrassDensity` returns the grass density (0 to 1) of `Sample` tinted by `light`
+// (RGB, no added light or clouds; black gives 0), lowered by the road fraction to 0 on full road.
+float findLitGrassDensity(const GroundSample_ &Sample,
+                          std::span<const float, colorChannels> light);
+
+// `grass::interpolateGroundLight` returns the ground light (0 to 1 per channel) from the 4 nearest
+// cells: lightmap, times clouds with `isCloudUsed`, plus added light times `addedLightFraction`.
+std::array<float, colorChannels> interpolateGroundLight(const GroundTables_ &Ground,
+                                                        float x,
+                                                        float y,
+                                                        float addedLightFraction,
+                                                        bool isCloudUsed);
+
+// `grass::findGroundHeight` returns the ground height in meters and its steepest rise per meter,
+// from the two triangles of each map cell, like the game's ground height function (0x4e5e60).
+std::tuple<float, float> findGroundHeight(const GroundTables_ &Ground, float x, float y);
+
+// `grass::isBlockedGround` returns true where the copy of the terrain grid blocks every ground
+// unit, but false outside the playfield and on its outermost cells. (`x`, `y`) lies on the map.
+bool isBlockedGround(const GroundTables_ &Ground, float x, float y);
+
 }
-
-
-// `grass_smooth_step` rises smoothly from 0 at `edge_start` to 1 at `edge_end`, and stays at
-// those values outside the range. The two edges must differ.
-static inline float grass_smooth_step(float edge_start, float edge_end, float value) {
-    float position = grass_clamp_unit((value - edge_start) / (edge_end - edge_start));
-    return position * position * (3 - 2 * position);
-}
-
-
-// `grass_read_ground_tables` fills `ground` from the game settings and the client session. It
-// returns false when no map is loaded or a terrain table is missing.
-bool grass_read_ground_tables(GroundTables *ground);
-
-// `grass_prepare_ground_samples` averages the tile textures when the map changed since the last
-// call, or after `grass_note_ground_map_loaded`.
-void grass_prepare_ground_samples(const GroundTables *ground);
-
-// `grass_note_ground_map_loaded` makes the next `grass_prepare_ground_samples` call sample the
-// tiles again, and the next `grass_prepare_terrain_grid_copy` call copy the terrain grid again.
-// Without it, a new map with its terrain object at the old address would keep the old samples.
-// `map_name` is the map file path; the bump texture `<map>BUMPMAP.TGA` lies next to it.
-void grass_note_ground_map_loaded(const char *map_name);
-
-// `grass_read_bump_texture_level` returns the mean level of the map bump texture, from 0 to 1, as
-// of the last tile sampling. It returns 1 when the texture could not be read.
-float grass_read_bump_texture_level(void);
-
-// `grass_prepare_terrain_grid_copy` copies the live terrain grid once after each map load, and
-// `grass_read_ground_tables` points the ground tables at the copy. Call it at each scene draw,
-// also while the grass is off; otherwise, the copy could hold the blocked ground of a dropship
-// called before the grass is turned on.
-void grass_prepare_terrain_grid_copy(void);
-
-// `grass_read_ground_version` returns a number that grows each time the tile samples or the
-// terrain grid copy change. The grass block cache compares it with the version of its cached
-// values; a different version marks them as old.
-unsigned grass_read_ground_version(void);
-
-// `grass_find_ground_sample` returns the tile texture block under the position, or NULL outside
-// the tile grid or on a tile with an unreadable texture. It follows the texture turn.
-const GroundSample *grass_find_ground_sample(const GroundTables *ground, float x, float y);
-
-// `grass_find_lit_ground_density` returns the grass density, from 0 (none) to 1 (full), on the
-// ground color of `sample` lit by `light` (red, green, and blue, from
-// `grass_find_steady_ground_light`). Only the light color changes the result, not its
-// brightness; a black light gives 0.
-float grass_find_lit_ground_density(const GroundSample *sample, const float light[3]);
-
-// `grass_find_ground_light` writes the red, green, and blue light of the ground at the position,
-// from 0 to 1. Like the terrain draw, it lights each heightmap cell with the cloud level times the
-// lightmap, plus the added light times `added_light_share`, and interpolates between the 4
-// nearest cells. A share of 1 gives the light of the terrain draw.
-void grass_find_ground_light(const GroundTables *ground, float x, float y, float added_light_share,
-                             float light[3]);
-
-// `grass_find_steady_ground_light` writes the lightmap light of `grass_find_ground_light`,
-// without the added light and the cloud level. Weapon fire and explosions change the added light
-// from frame to frame. The cloud level scales the 3 channels alike and does not change the light
-// color.
-void grass_find_steady_ground_light(const GroundTables *ground, float x, float y, float light[3]);
-
-// `grass_find_ground_height` returns the ground height in meters at the position, and writes in
-// `slope` the ground slope there (height change per meter). It splits each heightmap cell into
-// the same two triangles as the game's ground height function (0x4e5e60).
-float grass_find_ground_height(const GroundTables *ground, float x, float y, float *slope);
-
-// `grass_is_blocked_ground` returns true when the position lies inside the playfield, on a cell
-// that blocks every ground unit in the terrain grid of the map load: the ground under a building,
-// or a cliff. Outside the playfield, where every cell blocks, it returns false.
-bool grass_is_blocked_ground(const GroundTables *ground, float x, float y);
-
-// The next functions read the cloud map.
-
-// `grass_find_cloud_level` returns the cloud level, from 0 to 1, that the terrain draw multiplies
-// with the lightmap of the heightmap cell (`cell_x`, `cell_y`), with the cloud map scrolled by
-// `cloud_offset`. While the clouds option is off, it returns `cloudless_level`.
-float grass_find_cloud_level(const GroundTables *ground, int cell_x, int cell_y);
-
-// `grass_find_cloud_level_range` writes the lowest and the highest level of the whole cloud map,
-// from 0 to 1. It reads `cloud_map`, and the pointer must be set.
-void grass_find_cloud_level_range(const GroundTables *ground, float *lowest_level,
-                                  float *highest_level);
-
-#endif

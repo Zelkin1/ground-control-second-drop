@@ -1,13 +1,13 @@
 """Shared parts of the neural pathing training: the network, its weights file, the rollout
 files of the simulator, and the parallel simulator runs.
 
-The policy network must compute exactly what `mod/pathfinding/neural/neural_net.c` computes: two
+The policy network must compute exactly what `mod/pathfinding/neural/neural_net.cpp` computes: two
 hidden layers of `tanh` neurons and a linear output layer. Its two outputs `u` give the target
 speed of a squad member as `(1 + tanh(u[0])) / 2` of its top speed, and its target direction as
 the heading turned clockwise by `pi * tanh(u[1])`. The value network exists only here; it
 estimates the return of the policy from the same inputs.
 
-Rollout file: one record per decision of a squad member, written by `simulator/src/rollout.c`
+Rollout file: one record per decision of a squad member, written by `simulator/src/rollout.cpp`
 (see `RECORD_DTYPE`). A trajectory starts at a record with `ROLLOUT_FIRST` and ends at a record
 with `ROLLOUT_TERMINAL` or `ROLLOUT_TRUNCATED`, which holds no decision. The reward of a record
 belongs to the decision of the record before it.
@@ -26,8 +26,9 @@ PROJECT_FOLDER = Path(__file__).resolve().parents[2]  # This script is in `simul
 SIM_EXE = PROJECT_FOLDER / "build" / "sim.exe"
 TRAINING_FOLDER = PROJECT_FOLDER / "build" / "training"  # Rollouts and weights; not in Git.
 
-# Sizes of the network; they must match `mod/pathfinding/neural/neural.h`: own, goal, squad with
-# the place in its formation, terrain, nearest units, nearest other squads.
+# Sizes of the network, which must match `mod/pathfinding/neural/neural.h` (the hidden size:
+# neural_net.cpp): own, goal, squad with the place in its formation, terrain, nearest units,
+# nearest other squads.
 INPUT_COUNT = 7 + 12 + 9 + (16 + 1) + 8 * 9 + 4 * 19
 HIDDEN_COUNT = 192
 OUTPUT_COUNT = 2
@@ -98,7 +99,7 @@ class ValueNet(nn.Module):
 
 def save_weights(policy, path):
     """`save_weights` writes the weights of `policy` into the weights file `path`, in the layout
-    of `NeuralWeights` in neural_net.c: each weight matrix row by row, one row per neuron."""
+    of `NeuralWeights` in neural_net.cpp: each weight matrix row by row, one row per neuron."""
     arrays = [
         policy.hidden1.weight, policy.hidden1.bias,
         policy.hidden2.weight, policy.hidden2.bias,
@@ -115,32 +116,31 @@ def save_weights(policy, path):
 
 
 def read_rollouts(paths):
-    """`read_rollouts` reads the records of the rollout files `paths` into one record array. The
-    unit keys of each file get an offset. Otherwise, equal keys of two files would be read as one
-    unit."""
-    record_arrays = []
-    key_offset = 0
+    """`read_rollouts` reads the records of the rollout files `paths` into one record array, with
+    an offset on the unit keys of each file, so that equal keys of two files stay two units."""
+    arrays = []
+    offset = 0
     for path in paths:
         records = np.fromfile(path, dtype=RECORD_DTYPE)
         if len(records) == 0:
             continue
-        records["unit_key"] += key_offset
-        key_offset = int(records["unit_key"].max()) + 1
-        record_arrays.append(records)
-    if not record_arrays:
+        records["unit_key"] += offset
+        offset = int(records["unit_key"].max()) + 1
+        arrays.append(records)
+    if not arrays:
         return np.zeros(0, dtype=RECORD_DTYPE)
-    return np.concatenate(record_arrays)
+    return np.concatenate(arrays)
 
 
 def split_trajectories(records):
     """`split_trajectories` sorts `records` into trajectories and returns, for each decision, its
-    record index, its reward, whether its trajectory ends after it, and the record index of the
-    state after it.
+    record index, reward, whether its trajectory ends, and the record index of the next state.
 
     Result: a dict of NumPy arrays over the decisions, in trajectory order: `decision_index`,
     `reward`, `is_terminal` (the unit stopped driving after this decision), `is_truncated` (the
     run ended after it), `next_index`. Decisions without a record after them are left out.
     """
+
     # A stable sort by unit key keeps the time order of the records of each unit.
     order = np.argsort(records["unit_key"], kind="stable")
     keys = records["unit_key"][order]
@@ -155,10 +155,10 @@ def split_trajectories(records):
     next_flags[:-1] = flags[1:]
     is_next_first = (next_flags & ROLLOUT_FIRST) != 0
     is_decision = ~is_end & is_same_unit_next & ~is_next_first
-    decision_positions = np.nonzero(is_decision)[0]
-    next_positions = decision_positions + 1
+    positions = np.nonzero(is_decision)[0]
+    next_positions = positions + 1
     return {
-        "decision_index": order[decision_positions],
+        "decision_index": order[positions],
         "reward": records["reward"][order[next_positions]],
         "is_terminal": (flags[next_positions] & ROLLOUT_TERMINAL) != 0,
         "is_truncated": (flags[next_positions] & ROLLOUT_TRUNCATED) != 0,
@@ -166,10 +166,9 @@ def split_trajectories(records):
     }
 
 
-def run_simulations(argument_lists, worker_count=None):
-    """`run_simulations` runs `build/sim.exe` once for each argument list of `argument_lists`, at
-    below-normal priority, as many at a time as the computer has cores, and returns the exit codes
-    in the same order. The output of the runs is dropped."""
+def run_simulations(lists, worker_count=None):
+    """`run_simulations` runs `build/sim.exe` once per argument list of `lists`, one per core at
+    below-normal priority, drops their output, and returns their exit codes in order."""
     worker_count = worker_count or os.cpu_count() or FALLBACK_WORKER_COUNT
 
     def run_one(arguments):
@@ -179,4 +178,4 @@ def run_simulations(argument_lists, worker_count=None):
                               creationflags=LOW_PRIORITY_FLAGS).returncode
 
     with ThreadPoolExecutor(worker_count) as pool:
-        return list(pool.map(run_one, argument_lists))
+        return list(pool.map(run_one, lists))

@@ -5,7 +5,7 @@
 // This script plays one run of the trace on the map, draws the strip under the time slider, and
 // fills the side panel. The strip shows the units that touch another unit and the units that get
 // a new speed or direction from the ORCA avoidance. The trace is the JSON that
-// `build/sim.exe --trace` writes (simulator/src/sim.c and simulator/src/metrics.c).
+// `build/sim.exe --trace` writes (simulator/src/sim.cpp and simulator/src/metrics.cpp).
 //
 // Terms:
 // - Formation following is the movement of the "coord" runs. In it, the anchor of each squad is a

@@ -29,14 +29,14 @@ REPORT_COLUMNS = ["arrive", "top", "sep", "sepmax", "stops", "slow_s", "onspot",
 MEAN_COLUMNS = {"top", "sep"}  # These columns are means over the squads; the others are sums.
 
 
-def summarize(seed_results):
+def summarize(results):
     """`summarize` returns the report values of one setup and the count of runs that never arrived.
     Each value is the sum or mean, over the squads, of the per-squad averages over the seeds."""
-    squad_keys = list(seed_results[0].keys())
+    squad_keys = list(results[0].keys())
     totals = {column: 0.0 for column in REPORT_COLUMNS}
     never_arrived_total = 0
-    for squad_key in squad_keys:
-        means, never_arrived_count = average.average_squad(seed_results, squad_key)
+    for key in squad_keys:
+        means, never_arrived_count = average.average_squad(results, key)
         never_arrived_total += never_arrived_count
         for column in REPORT_COLUMNS:
             value = means[average.COLUMNS.index(column)]
@@ -50,6 +50,7 @@ def summarize(seed_results):
 
 def main():
     """`main` runs the seeds of every setup and prints one report line per setup."""
+
     # Build the mod setup and one neural setup per weights file, each with the common arguments.
     arguments = sys.argv[1:]
     common = []
@@ -59,9 +60,9 @@ def main():
         arguments = arguments[:marker_index]
     seed_count = int(arguments[0])
     setups = [("mod", ["--avoid", "coord", *common])]
-    for weights_path in arguments[1:]:
-        neural = ["--neuralpathing", "true", "--neuralweights", weights_path]
-        setups.append((Path(weights_path).stem, ["--avoid", "coord", *neural, *common]))
+    for path in arguments[1:]:
+        neural = ["--neuralpathing", "true", "--neuralweights", path]
+        setups.append((Path(path).stem, ["--avoid", "coord", *neural, *common]))
 
     # Run every seed of every setup in one pool.
     jobs = [(setup_index, seed) for setup_index in range(len(setups))
@@ -70,8 +71,8 @@ def main():
 
     def run_job(job):
         """`run_job` runs one seed of one setup at below-normal priority."""
-        setup_index, seed = job
-        return average.run_seed(seed, setups[setup_index][1],
+        index, seed = job
+        return average.run_seed(seed, setups[index][1],
                                 creation_flags=nm.LOW_PRIORITY_FLAGS)
 
     with ThreadPoolExecutor(worker_count) as pool:

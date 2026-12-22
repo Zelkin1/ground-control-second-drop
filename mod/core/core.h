@@ -1,20 +1,36 @@
-// This header declares the core services that the mod features use besides the hooks: the core
-// heap and the writes over gc.exe code.
+// This header declares the core services besides the hooks: the private heap of the core,
+// which the loader destroys, and the code patches that the mod features write over gc.exe code.
 
-#ifndef CORE_H
-#define CORE_H
+#pragma once
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#include <cstdint>
+#include <span>
 
-// `core_get_heap` returns the private heap that holds all core allocations, or NULL when the core
-// never allocated. It does not create the heap. The loader destroys this heap after it unloads
-// the core.
-void *core_get_heap(void);
+namespace core {
 
-// `core_write_game_code` copies `byte_count` bytes from `bytes` over the gc.exe code at `address`,
-// and returns false if the code pages could not be made writable.
-bool core_write_game_code(uintptr_t address, const uint8_t *bytes, size_t byte_count);
+// Private heap of the core (heap.cpp).
 
-#endif
+// `core::getHeap` returns the private heap of all core allocations, without creating it, or
+// `nullptr` when the core never allocated. The loader destroys it after it unloads the core.
+void *getHeap();
+
+// Code patches of gc.exe (code_patch.cpp).
+
+// One run of gc.exe code and the mod bytes that `core::installPatches` writes over it.
+struct CodePatch_ {
+    uintptr_t address;               // first byte of the run in gc.exe
+    const uint8_t *gameBytes;        // bytes that the expected game build holds at `address`
+    const uint8_t *modBytes;         // bytes of the same length written over them
+    int byteCount;                   // length of `gameBytes` and of `modBytes`
+};
+
+// `core::installPatches` writes the mod bytes of all `Patches`, or none when an address holds
+// other bytes or a write fails, which it logs after `logPrefix`, ending with `unpatchedNote`.
+[[nodiscard]] bool installPatches(std::span<const CodePatch_> Patches,
+                                  const char *logPrefix,
+                                  const char *unpatchedNote);
+
+// `core::removePatches` writes the game bytes of all `Patches` back, and logs each failed write.
+void removePatches(std::span<const CodePatch_> Patches, const char *logPrefix);
+
+}

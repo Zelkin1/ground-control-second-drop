@@ -1,28 +1,33 @@
-#ifndef GAME_TEXTURES_H
-#define GAME_TEXTURES_H
-
-// The functions of game_textures.c keep game textures for the mod features. They also keep the
+// The functions of game_textures.cpp store game textures for the mod features. They also keep the
 // game's texture array in name order. Without that order, the game's texture lookup would miss
-// loaded textures and load copies of them, until it stops at its limit of 4096 textures.
+// loaded textures and load copies of them, until the game stops with an error at 4096 textures.
+#pragma once
 
 #include "core_api.h"
 
-// Texture that a mod feature keeps between frames. `generation` identifies the period between two
-// deletions of all textures in which `texture` was loaded. A zero-filled `KeptTexture` holds no
-// texture.
-typedef struct {
-    void *texture;
-    int generation;
-} KeptTexture;
+namespace game_tex {
 
-// `game_textures_install_hooks` hooks the game texture destructor and the deletion of all
-// textures. It writes a log line for each hook that fails.
-void game_textures_install_hooks(InstallHookFunction install_hook);
+// Texture that a mod feature stores between frames. A zero-filled `KeptTexture_` holds none.
+struct KeptTexture_ {
+    void *texture;         // game texture, or `nullptr` when none is loaded
+    int generation;        // deletions of all textures before the load of `texture`, plus 1
+};
 
-// `game_textures_get` returns the game texture of the image file `file_name`, or NULL when it
-// cannot be loaded. It returns the texture in `kept` while no deletion of all textures has run
-// since its load, and otherwise loads the texture and stores it in `kept`. Without the deletion
-// hook, it loads the texture at each call.
-void *game_textures_get(KeptTexture *kept, const char *file_name);
+// `game_tex::installHooks` hooks the texture destructor (0x429e50) and the deletion of all
+// textures (0x429940), and logs each hook that fails. Called at each core load.
+void installHooks(api::InstallHookFunction installGameHook);
 
-#endif
+// `game_tex::getOrLoad` returns the game texture of the image file `fileName`, or `nullptr`, and
+// stores it in `KeptTexture` until all textures are deleted, or for one call without the deletion
+// hook.
+void *getOrLoad(KeptTexture_ &KeptTexture, const char *fileName);
+
+// `game_tex::readGeneration` returns the texture generation, 1 plus the count of deletions of all
+// textures, to store with a texture that a mod feature loads itself.
+int readGeneration();
+
+// `game_tex::isGenerationCurrent` returns whether the textures loaded in `generation` are still
+// loaded; always false without the deletion hook.
+bool isGenerationCurrent(int generation);
+
+}

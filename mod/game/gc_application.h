@@ -1,97 +1,186 @@
-#ifndef GC_APPLICATION_H
-#define GC_APPLICATION_H
+#pragma once
 
-// This header holds the gc.exe 1.0.1.1 build timestamp, the addresses of the window, frame,
-// logger, memory and string functions, the settings block offsets, and the layout of the game
-// lists and vectors. Offsets are in bytes from the object start. docs/game/application.md
-// describes them. Each `*_STOLEN_BYTES` value is the length of the whole instructions at the
-// start of a hooked function that the hook moves to its trampoline.
+#include <cstddef>
+#include <span>
 
 #include "game_object.h"
 
-// `GC_EXE_TIMESTAMP` is the `TimeDateStamp` in the PE file header of gc.exe 1.0.1.1, and the GOG
-// and Steam copies have the same value. The addresses in the gc_*.h headers hold only for that
-// build; exe_check.c compares this value with the running gc.exe.
-#define GC_EXE_TIMESTAMP 0x3a19640b
+namespace gc {
 
-// Game functions. The window procedure (0x403280) belongs to the game window, and
-// `CD3duContext::UpdateFrame` (0x4085c4) runs once per shown frame, before the picture goes to
-// the screen. The game logger starts at 0x4e13c0. `operator new` (0x5e89be) and
-// `operator delete` (0x5e89e7) use the heap of the game's C runtime. An object that game code
-// later frees must come from `operator new`; otherwise, the game would free memory of another
-// heap. The game string class has a constructor (0x5e8599), a destructor (0x5e852b), and an
-// assignment (0x5e8668, thiscall: string, text).
-#define WINDOW_PROC_ADDRESS 0x403280
-#define WINDOW_PROC_STOLEN_BYTES 8
-#define UPDATE_FRAME_ADDRESS 0x4085c4
-#define UPDATE_FRAME_STOLEN_BYTES 5
-#define LOGGER_ADDRESS 0x4e13c0
-#define STRING_DESTROY_ADDRESS 0x5e852b
-#define STRING_CONSTRUCT_ADDRESS 0x5e8599
-#define STRING_ASSIGN_ADDRESS 0x5e8668
-#define GAME_NEW_ADDRESS 0x5e89be
-#define GAME_DELETE_ADDRESS 0x5e89e7
+constexpr uint32_t exeTimestamp = 0x3a19640b;
+constexpr uintptr_t windowProcedureAddress = 0x403280;
+constexpr int windowProcedureStolenBytes = 8;
+constexpr uintptr_t updateFrameAddress = 0x4085c4;
+constexpr int updateFrameStolenBytes = 5;
+constexpr uintptr_t loggerAddress = 0x4e13c0;
+constexpr uintptr_t stringDestroyAddress = 0x5e852b;
+constexpr uintptr_t stringConstructAddress = 0x5e8599;
+constexpr uintptr_t stringAssignAddress = 0x5e8668;
+constexpr uintptr_t gameNewAddress = 0x5e89be;
+constexpr uintptr_t gameDeleteAddress = 0x5e89e7;
+constexpr uintptr_t createFileImportAddress = 0x60d124;
+constexpr uintptr_t applicationPointerAddress = 0x6997cc;
+constexpr uintptr_t gameFrameSecAddress = 0x82f5cc;
+constexpr int applicationMovie = 0;
+constexpr int applicationState = 4;
+constexpr int applicationNextState = 8;
+constexpr uintptr_t settingsPointerAddress = 0x6a8094;
+constexpr int settingsPolygonVertices = 0;
+constexpr int settingsPolygonVertexCount = 0x190;
+constexpr gc::Field_<double> settingsGameClockSec{.offset = 0x198};
+constexpr gc::Field_<double> settingsTimeStepSec{.offset = 0x1a0};
+constexpr int settingsFrameSec = 0x1a8;
+constexpr gc::Field_<const uint8_t> settingsWorldColorTable{.offset = 0x5c0};
+constexpr int settingsMenuDeviceIndex = 0x7c4;
+constexpr int settingsMenuSizeIndex = 0x7c8;
+constexpr int settingsMenuIsFullscreen = 0x7cc;
+constexpr int settingsIsBumpOn = 0x7dd;
+constexpr int settingsIsCloudOn = 0x7e4;
+constexpr int settingsTexelOffset = 0x7ec;
+constexpr int settingsMenuIs32Bit = 0x818;
+constexpr int settingsMenuOriginX = 0x82c;
+constexpr int settingsMenuOriginY = 0x830;
+constexpr int settingsTerrain = 0x850;
+constexpr int settingsFirstTexture = 0x868;
+constexpr int settingsSceneModelCount = 0x88c;
+constexpr gc::Field_<void **> settingsSceneModels{.offset = 0x894};
+constexpr int settingsStaticModelCount = 0x8f0;
+constexpr gc::Field_<void **> settingsStaticModels{.offset = 0x8f8};
+constexpr int settingsDeviceTable = 0x98c;
+constexpr int settingsAppliedDeviceIndex = 0xd00;
+constexpr int settingsAppliedWidth = 0xd08;
+constexpr int settingsAppliedIsWindowed = 0xd0c;
+constexpr int settingsAppliedIs32Bit = 0xd0d;
+constexpr int maxPolygonVertices = 100;
+constexpr int deviceEntryBytes = 0x10;
+constexpr int deviceMaxWidth = 0xc;
+constexpr int nodeObject = 0;
+constexpr int nodeNext = 4;
+constexpr int vectorBegin = 0x00;
+constexpr int vectorEnd = 0x0c;
 
-// Game globals: the import table slot of `CreateFileA`, the pointer to the application object,
-// and the float duration of the current game frame. The application object plays the start-up
-// movies.
-#define CREATE_FILE_IMPORT_ADDRESS 0x60d124
-#define APP_POINTER_ADDRESS 0x6997cc
-#define GAME_FRAME_SECONDS_ADDRESS 0x82f5cc
+struct PointNode_ {
+    float x;
+    float y;
+    PointNode_ *next;
+    PointNode_ *previous;
+};
 
-// The global pointer at `SETTINGS_POINTER_ADDRESS` leads to the settings block. The block
-// holds the timing values, the video settings and the draw queues. The game clock and the frame
-// time are doubles in seconds, and the game time step is 0 while the game is paused. The menu
-// origin is the top left corner of the 640x480 menu pages on the layout, as floats. The terrain
-// draw fills the static model list of the frame from the static model quadtree, and it uses the
-// world color table.
-#define SETTINGS_POINTER_ADDRESS 0x6a8094
-#define SETTINGS_GAME_CLOCK 0x198
-#define SETTINGS_TIME_STEP 0x1a0
-#define SETTINGS_FRAME_SECONDS 0x1a8
-#define SETTINGS_WORLD_COLOR_TABLE 0x5c0
-#define SETTINGS_IS_CLOUD_ON 0x7e4        // byte, nonzero with cloud shadows on
-#define SETTINGS_MENU_ORIGIN_X 0x82c
-#define SETTINGS_MENU_ORIGIN_Y 0x830
-#define SETTINGS_TERRAIN 0x850        // terrain object
-#define SETTINGS_STATIC_MODEL_COUNT 0x8f0
-#define SETTINGS_STATIC_MODELS 0x8f8
+struct PointList_ {
+    PointNode_ *head;
+    PointNode_ *iterator;
+    PointNode_ *tail;
+    int count;
+};
 
-// Node of a game linked list: the stored object and the next node.
-#define NODE_OBJECT 0
-#define NODE_NEXT 4
+static_assert(sizeof(PointNode_) == 0x10);
+static_assert(sizeof(PointList_) == 0x10);
 
-// Game vector: a pointer to the first entry of an array, and a pointer just past its last entry.
-#define VECTOR_BEGIN 0x00
-#define VECTOR_END 0x0c
+constexpr int pointListHead = offsetof(PointList_, head);
+constexpr int pointNodeX = offsetof(PointNode_, x);
+constexpr int pointNodeY = offsetof(PointNode_, y);
+constexpr int pointNodeNext = offsetof(PointNode_, next);
 
-// Game string object, built and freed only through the game string functions.
-typedef struct {
+struct GameString_ {
     char *text;
-} GameString;
+};
 
-typedef void *(*GameNewFunction)(unsigned size);
-typedef void(THISCALL *StringConstructFunction)(GameString *string, const char *text);
-typedef void(THISCALL *StringDestroyFunction)(GameString *string);
+struct PolygonVertex_;
+struct Terrain_;
 
+struct GameSettings_ {
+    const PolygonVertex_ *polygonVertices[maxPolygonVertices];
+    int polygonVertexCount;
+    std::byte gap1[0x650];
+    uint8_t isCloudOn;
+    std::byte gap2[0x6b];
+    Terrain_ *terrain;
+};
 
-// `gc_make_game_string` builds a game string that holds a copy of `text`. The caller frees it with
-// `gc_free_game_string`, unless a game function takes it over.
-static inline void gc_make_game_string(GameString *string, const char *text) {
-    ((StringConstructFunction)STRING_CONSTRUCT_ADDRESS)(string, text);
+static_assert(offsetof(GameSettings_, polygonVertices) == settingsPolygonVertices);
+static_assert(offsetof(GameSettings_, polygonVertexCount) == settingsPolygonVertexCount);
+static_assert(offsetof(GameSettings_, isCloudOn) == settingsIsCloudOn);
+static_assert(offsetof(GameSettings_, terrain) == settingsTerrain);
+
+using GameNewFunction = void *(*)(unsigned size);
+using GameDeleteFunction = void (*)(void *object);
+using StringConstructFunction = void(__thiscall *)(GameString_ *String, const char *text);
+using StringDestroyFunction = void(__thiscall *)(GameString_ *String);
+using StringAssignFunction = void(__thiscall *)(GameString_ *String, const char *text);
+
+using UpdateFrameFunction = int(__stdcall *)(void *context, uint32_t flags);
+
+inline void makeGameString(GameString_ &String, const char *text) {
+    reinterpret_cast<StringConstructFunction>(stringConstructAddress)(&String, text);
 }
 
 
-// `gc_free_game_string` frees a string built by `gc_make_game_string`.
-static inline void gc_free_game_string(GameString *string) {
-    ((StringDestroyFunction)STRING_DESTROY_ADDRESS)(string);
+inline void freeGameString(GameString_ &String) {
+    reinterpret_cast<StringDestroyFunction>(stringDestroyAddress)(&String);
 }
 
 
-// `gc_get_game_clock` returns the game clock in seconds.
-static inline double gc_get_game_clock(void) {
-    const void *settings = gc_read_pointer((const void *)SETTINGS_POINTER_ADDRESS, 0);
-    return gc_read_double(settings, SETTINGS_GAME_CLOCK);
+inline GameSettings_ *readSettings() {
+    auto GameSettings = gc::readGlobal<GameSettings_ *>(settingsPointerAddress);
+    return GameSettings;
 }
 
-#endif
+
+inline double readGameClockSec() {
+    double clockSec = *gc::getFieldAddress(readSettings(), settingsGameClockSec);
+    return clockSec;
+}
+
+
+inline void freeMemory(void *object) {
+    reinterpret_cast<GameDeleteFunction>(gameDeleteAddress)(object);
+}
+
+
+inline int copyAndFreePointList(const PointList_ &List, std::span<float> points) {
+    int count = 0;
+    PointNode_ *Node = List.head;
+    while (Node) {
+        PointNode_ *Next = Node->next;
+        if (count < std::ssize(points) / 2) {
+            int xIndex = 2 * count;
+            points[xIndex] = Node->x;
+            points[xIndex + 1] = Node->y;
+            count++;
+        }
+        freeMemory(Node);
+        Node = Next;
+    }
+    return count;
+}
+
+
+inline void *allocateMemory(int size) {
+    void *memory = reinterpret_cast<GameNewFunction>(gameNewAddress)(static_cast<unsigned>(size));
+    return memory;
+}
+
+
+inline void assignGameString(GameString_ &String, const char *text) {
+    reinterpret_cast<StringAssignFunction>(stringAssignAddress)(&String, text);
+}
+
+
+inline void *readApplication() {
+    auto application = gc::readGlobal<void *>(applicationPointerAddress);
+    return application;
+}
+
+
+inline float readFrameSec() {
+    float frameSec = gc::readGlobal<float>(gameFrameSecAddress);
+    return frameSec;
+}
+
+
+inline void **getCreateFileSlot() {
+    auto createFileSlot = reinterpret_cast<void **>(createFileImportAddress);
+    return createFileSlot;
+}
+
+}

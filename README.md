@@ -77,7 +77,7 @@ The project includes two programs that share most of their code:
 
 The simulator calls the pathfinding and formation code from `gc.exe` and recreates the rest of the base game’s movement system. It also runs the mod’s formation movement code, allowing repeated comparisons between the original and modified behavior.
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the source folders, the include rules between them, the start and stop order of the mod, the threads, the time budgets, and the lint checks. Each source folder has a `README.md` with its details. [docs/GLOSSARY.md](docs/GLOSSARY.md) defines the project terms, and [CHANGELOG.md](CHANGELOG.md) lists the changes in each release.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the source folders, the include rules between them, the start and stop order of the mod, the threads, the time budgets, the lint checks, and the runtime checks. Each source folder has a `README.md` with its details. [docs/GLOSSARY.md](docs/GLOSSARY.md) defines the project terms, and [CHANGELOG.md](CHANGELOG.md) lists the changes in each release.
 
 ---
 
@@ -100,7 +100,7 @@ Run all commands below in **Git Bash**, from the project root.
 6. **Extract the toolchain** to `tools/toolchain/llvm-mingw`. The compiler should be at:
 
    ```text
-   tools/toolchain/llvm-mingw/bin/i686-w64-mingw32-clang.exe
+   tools/toolchain/llvm-mingw/bin/i686-w64-mingw32-clang++.exe
    ```
 
 7. **Extract the game maps** for the simulator, replacing `<game folder>` with your installation path:
@@ -121,25 +121,25 @@ Run all commands below in **Git Bash**, from the project root.
 bash mod/build.sh
 ```
 
-The build writes `wsock32.dll` and `gcsd_core.dll` to `build/mod/dist`, and copies the files of `mod/assets` there: the title screen logo in `data/textures/gfx`, and the dialog files of the "second drop" tab in `data/dialogs`. Copy the contents of `build/mod/dist` into your game folder, alongside `gc.exe`.
+The build writes `wsock32.dll`, `gcsd_core.dll`, and the debug core `gcsd_core_debug.dll` to `build/mod/dist`, and copies the files of `mod/assets` there: the title screen logo in `data/textures/gfx`, and the dialog files of the "second drop" tab in `data/dialogs`. Copy the contents of `build/mod/dist` into your game folder, alongside `gc.exe`.
 `python -I tools/mod/make_logo.py` draws the logo again into `mod/assets` (it needs Pillow and the Windows font Bahnschrift).
 
-Each mod setting is one row of the settings table in `mod/main/settings.c`. The build writes [docs/SWITCHES.md](docs/SWITCHES.md) from this table, so change the table, not that file. The loader and the core of one build must be used together: each one refuses the other when their interface versions differ.
+Each mod setting is one row of the settings table in `mod/main/settings.cpp`. The build writes [docs/SWITCHES.md](docs/SWITCHES.md) from this table, so change the table, not that file. The loader and the core of one build must be used together: each one refuses the other when their interface versions differ.
 
-#### ◆ Tests and checks
+#### ◆ Checks
 
 These commands need no game files:
 
 ```bash
-bash tests/run_tests.sh
 python -I tools/list_markers.py
 python -I tools/check_format.py
 python -I tools/check_lint.py
+python -I tools/check_duplicates.py
 ```
 
-`tests/run_tests.sh` builds and runs the unit tests. They check the pathfinding solvers, the motion prediction, the settings parser, the vector and fast math helpers, and the grass random number and noise functions. `tools/list_markers.py` lists the `TODO`, `FIXME`, `STALE` and "temporary" notes by folder. `tools/check_format.py` checks the C files against `.clang-format`, and `--fix` formats them. `tools/check_lint.py` runs the clang-tidy checks listed in `.clang-tidy`; it needs a mod build first. On GitHub, `.github/workflows/build.yml` checks the format, builds the mod, runs the lint check, builds the simulator, and runs the unit tests at each push.
+`tools/list_markers.py` lists the `TODO`, `FIXME` and "temporary" notes by folder. `tools/check_format.py` checks the C++ files against `.clang-format`, and `--fix` formats them. `tools/check_lint.py` runs the clang-tidy checks listed in `.clang-tidy`; it needs a mod build first. `tools/check_duplicates.py` fails on copied functions and constants that `tools/accepted_duplicates.txt` does not accept ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#duplicate-check)). On GitHub, `.github/workflows/build.yml` checks the format and the duplicates, builds the mod, runs the lint check, and builds the simulator at each push.
 
-The build scripts and the test script print their run time; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#budgets) gives the time budgets.
+The build scripts print their run time; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#budgets) gives the time budgets.
 
 This command checks each hook of the mod against your `gc.exe`: the stolen byte count must end at an instruction end, and the stolen bytes must hold no relative jump or call.
 

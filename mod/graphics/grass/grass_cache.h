@@ -1,57 +1,57 @@
-#ifndef GRASS_CACHE_H
-#define GRASS_CACHE_H
+#pragma once
 
-// Ground cache of the grass build: for the grass blocks near the eye, it keeps the ground data of
-// the first candidate tufts in each cell. Without the cache, the tuft build (grass.c) would look
-// up this data again in every frame, and these lookups took most of the build time. The cached
-// values stay valid while the ground version (`grass_read_ground_version`) stays the same; the
-// lightmap and the ground heights are taken as fixed within a map. `grass_start_cache_frame` and
-// `grass_find_block_cache` take no lock and must run on one thread while no build job runs. Each
-// job then fills only the caches of the blocks it takes.
+// The ground cache of the grass build (grass_cache.cpp) stores, for the grass blocks near the
+// camera, the ground data of the first candidate tufts of each cell (the possible tufts, tried in
+// a fixed order): the tile texture block, the ground height, and the density fraction, the
+// fraction of full grass density that the ground allows at the tuft root. Without the cache, the
+// tuft build (grass_build.cpp) would look up this data again in every frame, and these lookups
+// took most of the build time. The cached values are dropped when the ground version
+// (`grass::GroundTables_::version`) changes; the lightmap and the ground heights are taken as
+// fixed within a map.
+//
+// `grass::startCacheFrame` and `grass::findBlockCache` take no lock and must run on one thread
+// while no build job runs. Each job then fills only the caches of the blocks it takes.
 
-#include <stdint.h>
+namespace grass {
 
-#include "grass_ground.h"
+struct GroundSample_;        // defined in grass_ground.h; the cache stores pointers to samples
 
-// Cells of one grass block, 16 x 16 (`BLOCK_CELLS` in grass.c).
-#define CACHE_BLOCK_CELLS 256
-// Candidates per cell with cached ground data, out of the 8 of `TUFTS_PER_CELL` (grass.c). At
-// 100 % `grass_density`, the candidate share 0.5 stops each cell before its fifth candidate; at
-// higher settings, the later candidates are looked up in each frame.
-#define CACHED_CANDIDATES_PER_CELL 4
-// Ground share of an entry that holds no data yet; the computed shares range from 0 to 1.
-#define UNKNOWN_GROUND_SHARE (-1.0f)
+// Grass blocks: squares of grass cells, for the view test, the ground cache, and the shadow bins.
+constexpr float cellSideM = 2.0f;        // side of a square grass cell
+constexpr int blockSideCells = 16;
+constexpr float blockSideM = blockSideCells * cellSideM;
+// Candidates per cell with cached ground data: those that can grow at 100 % `grass_density`.
+constexpr int cachedCandidatesPerCell = 4;
+// Density fraction of an entry that holds no data yet; the computed fractions range from 0 to 1.
+constexpr float unknownDensityFraction = -1.0f;
 
-// Ground data at the root of one candidate tuft, from `find_candidate_ground` (grass.c).
-typedef struct {
-    float ground_share;                // density of the lit ground times the slope share
-    float height;                      // ground height, set only with a positive share
-    const GroundSample *sample;        // NULL where `grass_find_ground_sample` finds none
-} CachedGround;
+// Ground data at the root of one candidate tuft, from `findCandidateGround` (grass_build.cpp).
+struct CandidateGround_ {
+    float densityFraction;              // lit grass density, lowered on steep slopes; 0 to 1
+    float heightM;                      // ground height; valid where `densityFraction` is positive
+    const GroundSample_ *sample;        // tile texture block, or `nullptr` where none is sampled
+};
 
-// Cache of one grass block (`block_x`, `block_y`), counted in blocks from the map origin.
-typedef struct {
-    int block_x;
-    int block_y;
-    unsigned last_frame;        // last frame that `grass_find_block_cache` returned it
-    // By cell, row by row from the lowest map corner of the block, then by candidate.
-    CachedGround grounds[CACHE_BLOCK_CELLS][CACHED_CANDIDATES_PER_CELL];
-} BlockCache;
+// Ground data of the cached candidates of one cell.
+using CellGrounds = CandidateGround_[cachedCandidatesPerCell];
 
-// `grass_start_cache_frame` starts a new frame, before the `grass_find_block_cache` calls of that
-// frame. When `ground_version` differs from the version of the cached values, it drops every
-// cached block.
-void grass_start_cache_frame(unsigned ground_version);
+// Cache of one grass block (`blockX`, `blockY`), counted in blocks of 32 m from the map origin.
+struct BlockCache_ {
+    int blockX;
+    int blockY;
+    unsigned
+        usedFrameNumber;        // most recent frame in which `grass::findBlockCache` returned it
+    // One entry per cell of the block, ordered by the y coordinate, then the x coordinate, from
+    // the block corner nearest the map origin, in storage owned by grass_cache.cpp.
+    CellGrounds *grounds;
+};
 
-// `grass_find_block_cache` returns the cache of the grass block (`block_x`, `block_y`) and marks
-// it as used in this frame. A block without a cache gets the slot that went unused the longest,
-// with no data in its entries. It returns NULL outside the map, or when every slot is in use in
-// this frame.
-BlockCache *grass_find_block_cache(int block_x, int block_y);
+// `grass::startCacheFrame` starts a frame, before its `grass::findBlockCache` calls, and drops
+// every cached block when the ground version `version` differs from that of the cached values.
+void startCacheFrame(int version);
 
-// `grass_is_cached_ground_known` returns whether `cached` holds computed ground data.
-static inline bool grass_is_cached_ground_known(const CachedGround *cached) {
-    return cached->ground_share != UNKNOWN_GROUND_SHARE;
+// `grass::findBlockCache` returns the cache of grass block (`blockX`, `blockY`), with no data for
+// a new block, or `nullptr` outside the map or when the current frame uses every pooled cache.
+BlockCache_ *findBlockCache(int blockX, int blockY);
+
 }
-
-#endif

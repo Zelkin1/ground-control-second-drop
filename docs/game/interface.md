@@ -59,7 +59,7 @@ The mouse buttons and their tests are in [input.md](input.md).
 
 ## Groups
 
-* The key handler (0x4d04d0) selects a group with the keys 1 to 0 through the group selection (**0x4b8520**, thiscall: interface, group 0 to 9, byte flag; `ret 8`); the flag is 1 for a new selection (Shift not held) and 0 adds the group to the selection. This is its only caller. Ctrl with a number assigns a group (0x4b8470).
+* The key handler (0x4d04d0) selects a group with the keys 1 to 0 through the group selection (**0x4b8520**, thiscall: interface, group 0 to 9, byte flag; `ret 8`; first bytes `push ebx; push esi; mov esi, [esp+0xc]`); the flag is 1 for a new selection (Shift not held) and 0 adds the group to the selection. This is its only caller. Ctrl with a number assigns a group (0x4b8470).
 * The group lists are at `+0x10d40` + 0x10 × group: first node `+0`, game iterator `+4`, count `+0xc`. A node holds a squad number (byte) and the next node at `+4`.
 * The group selection and the click selection (0x4b6de0) select a squad only when its byte in the table `0x6eb09c` is set. What the byte means: TODO: confirm.
 

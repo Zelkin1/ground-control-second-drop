@@ -44,12 +44,13 @@ def measure(exes):
     dict that maps each scenario name to its mean moving tick times summed over the seeds.
     """
     sums = [defaultdict(int) for _ in exes]
+
     # The builds take turns for each seed. If the computer load changed during the benchmark, a
     # build that ran all its seeds first could get faster or slower times than the other.
     for seed in range(SEED_COUNT):
-        for exe_index, exe in enumerate(exes):
+        for index, exe in enumerate(exes):
             for scenario, mean in run_timed(exe, seed).items():
-                sums[exe_index][scenario] += mean
+                sums[index][scenario] += mean
     return sums
 
 
@@ -79,9 +80,9 @@ def main():
     # rounds to 0 us; the division would then fail.
     old_total = sum(old_sums[scenario] for scenario in scenarios)
     new_total = sum(new_sums[scenario] for scenario in scenarios)
-    change_share = new_total / max(old_total, 1) - 1
-    print(f"total change: {change_share:+.1%}")
-    if change_share > MAX_SLOWDOWN_SHARE:
+    change = new_total / max(old_total, 1) - 1
+    print(f"total change: {change:+.1%}")
+    if change > MAX_SLOWDOWN_SHARE:
         print(f"benchmark failed: more than {MAX_SLOWDOWN_SHARE:.0%} slower than the old build")
         return 1
     return 0

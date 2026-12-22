@@ -1,0 +1,11 @@
+# The core folder uses the names of the naming skill ("C++ names"): structs end in `_`,
+# and no snake_case or `p_` name is accepted. These settings move to the root .clang-tidy once the
+# other folders use these names too.
+InheritParentConfig: true
+CheckOptions:
+  readability-identifier-naming.StructSuffix: '_'
+  readability-identifier-naming.ConstexprVariableIgnoredRegexp: '^$'
+  readability-identifier-naming.GlobalConstantIgnoredRegexp: '^$'
+  readability-identifier-naming.VariableIgnoredRegexp: '^[A-Z][a-z0-9]*([A-Z][a-z0-9]*)*$'
+  readability-identifier-naming.ParameterIgnoredRegexp: '^[A-Z][a-z0-9]*([A-Z][a-z0-9]*)*$'
+  readability-identifier-naming.MemberIgnoredRegexp: '^$'

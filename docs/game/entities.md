@@ -31,7 +31,7 @@ An entity is 0xd4 bytes (constructor 0x4f9920). The session creates it with `SV_
 | `+0x96` | cleared at death (meaning unknown) | *Die* (0x4fa0f0) |
 | `+0x98` | list of active effects | 0x4fbe90 |
 | `+0xa8` | invulnerable flag | damage functions |
-| `+0xac` | carrying APC, or NULL | mover tick (0x50f634) |
+| `+0xac` | carrying APC, or NULL | `Mover::Update` 0x50eec0 (at 0x50f634) |
 | `+0xb7` | miss counter: +1 per projectile impact (0x50d540), reset when a projectile hits its intended target; the chase and the AI reposition read it | [aiming.md](aiming.md) |
 | `+0xb8` | killer squad id, int16 | damage functions |
 | `+0xbc` | killer client: the `+0xa4` field of the killer squad | damage functions |

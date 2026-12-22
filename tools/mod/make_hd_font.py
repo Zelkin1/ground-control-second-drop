@@ -1,7 +1,7 @@
 """`make_hd_font` makes a large font image for the mod from an upscaled copy of a game font.
 
 While the interface is scaled, the mod draws the game text from font images 4 times the game
-size (mod/graphics/fonts/hd_fonts.c). The game cuts each glyph from a fixed box of its font
+size (mod/graphics/fonts/hd_fonts.cpp). The game cuts each glyph from a fixed box of its font
 image, so each large glyph has to sit in that box at 4 times the size. A generative upscaler
 moves glyphs by up to 8 game pixels, and by different amounts along a row. `make_hd_font`
 therefore scales the upscaled image to 4 times the game font size, finds where each glyph best
@@ -30,8 +30,8 @@ DEFAULT_GAME_DIR = Path(r"C:\Program Files\GOG Galaxy\Games\Ground Control")
 ARCHIVE_PATHS = ["data/graphics.sdf", "data/mods/DARKCONS/DARKCONS0.sdf"]
 OUTPUT_DIR = PROJECT_ROOT / "build" / "hd_font" / "data"
 PREVIEW_DIR = PROJECT_ROOT / "build" / "hd_font" / "preview"
-HD_PREFIX = "gcsd_hd_"  # Same as `HD_PREFIX` in mod/graphics/fonts/hd_fonts.c.
-# Size ratio of the large image to the game one, as in mod/graphics/fonts/hd_fonts.c.
+HD_PREFIX = "gcsd_hd_"  # Same as `hdPrefix` in mod/graphics/fonts/hd_fonts.cpp.
+# Size ratio of the large image to the game one, as in mod/graphics/fonts/hd_fonts.cpp.
 HD_FACTOR = 4
 FULL_BYTE = 255  # Largest 8-bit channel value.
 OPAQUE_SEARCH_ALPHA = 200  # Upscaled pixels at this alpha or more count as meant to be opaque.
@@ -91,8 +91,8 @@ def normalize_alpha(alpha):
 
 def resize_channel(channel, size):
     """`resize_channel` scales the float array `channel` to `size` with a Lanczos filter."""
-    channel_image = Image.fromarray(channel.astype(np.float32), mode="F")
-    return np.asarray(channel_image.resize(size, Image.LANCZOS))
+    image = Image.fromarray(channel.astype(np.float32), mode="F")
+    return np.asarray(image.resize(size, Image.LANCZOS))
 
 
 def resize_premultiplied(color, alpha, size):
@@ -128,8 +128,8 @@ def find_glyph_boxes(game_alpha):
     height, width = game_alpha.shape
     row_height = height // GLYPH_ROWS
     boxes = []
-    for row_index in range(GLYPH_ROWS):
-        top = row_index * row_height
+    for index in range(GLYPH_ROWS):
+        top = index * row_height
         is_used = (game_alpha[top:top + row_height] > 0).any(axis=0)
         column = 0
         while column < width:
@@ -154,13 +154,13 @@ def score_offsets(source_alpha, target, corner, offsets):
     height, width = target.shape
     target_norm = np.sqrt((target ** 2).sum())
     scores = np.zeros(len(offsets))
-    for offset_index, (dx, dy) in enumerate(offsets):
+    for index, (dx, dy) in enumerate(offsets):
         top = corner[1] + dy
         left = corner[0] + dx
         window = source_alpha[top:top + height, left:left + width]
-        window_norm = np.sqrt((window ** 2).sum())
-        if window_norm > 0 and target_norm > 0:
-            scores[offset_index] = (window * target).sum() / (window_norm * target_norm)
+        norm = np.sqrt((window ** 2).sum())
+        if norm > 0 and target_norm > 0:
+            scores[index] = (window * target).sum() / (norm * target_norm)
     return scores
 
 
@@ -171,22 +171,22 @@ def make_offset_grid(radius_x, radius_y, step):
             for dx in range(-radius_x, radius_x + 1, step)]
 
 
-def choose_row_offsets(score_table, offsets):
+def choose_row_offsets(table, offsets):
     """`choose_row_offsets` picks one of `offsets` for each glyph of a row.
 
     The pick has the highest total of glyph scores, less `JUMP_PENALTY` per pixel of difference
     between the offsets of neighbor glyphs. Neighbor glyphs move about together; without the
     penalty, a lone false match could pull a glyph away from its neighbors.
-    Inputs: `score_table` holds the scores of each glyph for `offsets`, from left to right.
+    Inputs: `table` holds the scores of each glyph for `offsets`, from left to right.
     """
-    # The pick is found by dynamic programming over the glyphs, from left to right. `best` holds,
-    # for each offset of the present glyph, the highest total of the picks that end there. For
-    # each later glyph, `back_links` holds the index of the left neighbor offset in those picks.
-    offset_array = np.asarray(offsets)
-    jumps = np.abs(offset_array[:, None, :] - offset_array[None, :, :]).sum(axis=2)
-    best = score_table[0].copy()
+
+    # Dynamic programming over the glyphs, left to right: `best` holds the highest pick total per
+    # offset of the current glyph, and `back_links` the left neighbor offset of each best pick.
+    array = np.asarray(offsets)
+    jumps = np.abs(array[:, None, :] - array[None, :, :]).sum(axis=2)
+    best = table[0].copy()
     back_links = []
-    for scores in score_table[1:]:
+    for scores in table[1:]:
         totals = best[:, None] - JUMP_PENALTY * jumps
         links = totals.argmax(axis=0)
         back_links.append(links)
@@ -205,21 +205,21 @@ def find_running_median(values, window):
     half = window // 2
     medians = []
     for index in range(len(values)):
-        window_start = max(0, index - half)
-        window_values = values[window_start:index + half + 1]
+        start = max(0, index - half)
+        window_values = values[start:index + half + 1]
         medians.append(float(np.median(window_values)))
     return medians
 
 
 def align_glyphs(upscaled_rgba, game_font, large_size):
-    """`align_glyphs` moves each glyph of `upscaled_rgba` into its game glyph box, at 4 times the
-    size. A coarse search picks an offset per glyph, then all glyphs of a row share one vertical
-    offset, and each glyph refines its sideways offset around the trend of its row.
+    """`align_glyphs` moves each glyph of `upscaled_rgba` into its game glyph box at 4 times the
+    size: a coarse offset per glyph, one vertical offset per row, then a sideways refinement.
 
     Inputs: `upscaled_rgba` is the upscaled RGBA array at `large_size`, 4 times the size of
       `game_font`, with alpha from 0 to 1.
     Result: the aligned array, transparent outside the boxes, and the count of weak matches.
     """
+
     # The padding lets the search windows reach past the image edges. Each glyph is compared
     # with the game glyph alpha, scaled to the large size.
     radius_x = COARSE_RADIUS_X_PIXELS * HD_FACTOR
@@ -243,22 +243,21 @@ def align_glyphs(upscaled_rgba, game_font, large_size):
     for boxes in rows.values():
         glyphs = [(target_alpha[y0:y1, x0:x1], (x0 + margin, y0 + margin))
                   for x0, y0, x1, y1 in boxes]
-        score_table = [score_offsets(padded_alpha, target, corner, coarse_offsets)
+        table = [score_offsets(padded_alpha, target, corner, coarse_offsets)
                        for target, corner in glyphs]
-        chosen = choose_row_offsets(score_table, coarse_offsets)
+        chosen = choose_row_offsets(table, coarse_offsets)
         drift_xs = [int(round(dx)) for dx in
                     find_running_median([offset[0] for offset in chosen], DRIFT_WINDOW)]
 
-        # The row takes the vertical offset near the median pick with the highest total score.
-        # Thin letters match about as well one game pixel higher or lower, and a vertical offset
-        # per glyph would make the letters of a line bob up and down.
+        # The row takes the best-scoring vertical offset near the median pick: thin letters match
+        # as well one game pixel off, and offsets per glyph would make a line bob up and down.
         chosen_dy_median = np.median([offset[1] for offset in chosen])
         median_dy = int(round(chosen_dy_median))
         row_dys = range(median_dy - REFINE_RADIUS, median_dy + REFINE_RADIUS + 1)
-        row_totals = [sum(score_offsets(padded_alpha, target, corner, [(drift_x, dy)])[0]
+        totals = [sum(score_offsets(padded_alpha, target, corner, [(drift_x, dy)])[0]
                           for (target, corner), drift_x in zip(glyphs, drift_xs))
                       for dy in row_dys]
-        row_dy = row_dys[int(np.argmax(row_totals))]
+        row_dy = row_dys[int(np.argmax(totals))]
 
         # The fine search around the drift finds the sideways offset to copy each glyph from.
         for (x0, y0, x1, y1), (target, corner), drift_x in zip(boxes, glyphs, drift_xs):
@@ -305,8 +304,8 @@ def main(argv):
 
     # The large image goes next to where the game font would be as a loose file, with
     # `HD_PREFIX` before its file name.
-    folder, _, file_name = font_path.rpartition("/")
-    output_path = OUTPUT_DIR / folder / (HD_PREFIX + file_name)
+    folder, _, name = font_path.rpartition("/")
+    output_path = OUTPUT_DIR / folder / (HD_PREFIX + name)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     large_image.save(output_path, format="TGA")
     preview_path = write_preview(large_image, font_path)
