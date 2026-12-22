@@ -5,6 +5,8 @@
 #include <span>
 
 #include "sim.h"
+#include "coordination.h"
+#include "mover_steps.h"
 #include "fast_math.h"
 
 using namespace std;

@@ -174,7 +174,7 @@ void __thiscall hookDrawImage(void *renderer, void *item) {
     // Without scaling, the glyphs would shrink 4 times; F11 is for comparison with the game fonts.
     gc::GameSettings_ *GameSettings = gc::readSettings();
     bool isFontItem = hdTexture != nullptr;
-    bool isScaledView = scale::ScreenScaling.isScaled && !tex::isOriginalMode();
+    bool isScaledView = scale::getScaling().isScaled && !tex::isOriginalMode();
     if (!isFontItem || !GameSettings || !isScaledView) {
         // Shared with the minimap (fog_minimap.cpp): a second hook would copy this hook's jump.
         fog::drawImageWithCover(Orig.drawImage, renderer, item);

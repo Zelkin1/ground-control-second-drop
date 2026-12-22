@@ -65,25 +65,12 @@ constexpr core::CodePatch_ textureSizePatches[] = {
     },
 };
 
-constinit bool IsPatched = false;
-
 }        // --------------------- END namespace ---------------------
 
 
-// `tex::installLarge` writes the rounding and both size limits, or none of them, and stores in
-// `IsPatched` whether they were written, for `tex::stopLarge`.
+// `tex::installLarge` writes the rounding and both size limits, or none of them.
 void tex::installLarge() {
-    IsPatched = core::installPatches(textureSizePatches, "textures: large",
-                                     "textures are limited to 256 pixels");
-    if (IsPatched)
+    if (core::installPatches(textureSizePatches, "textures: large",
+                             "textures are limited to 256 pixels"))
         mod::writeLog("textures: large: on, up to 2048 pixels per side");
-}
-
-
-// `tex::stopLarge` writes the game bytes back only if `tex::installLarge` wrote the mod bytes.
-void tex::stopLarge() {
-    if (!IsPatched)
-        return;
-    core::removePatches(textureSizePatches, "textures: large");
-    IsPatched = false;
 }

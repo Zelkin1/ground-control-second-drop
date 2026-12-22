@@ -1,5 +1,7 @@
 # Structure of base/
 
+The [map of mod/](../STRUCTURE.md) shows the links between this folder and the others.
+
 The folder holds headers only. In the diagrams, `--` is a call, and a file name in parentheses after a call names the header that defines the called function. `tools/list_function_links.py` prints the same links from the code, with the calls into headers in its `headers` column.
 
 ```
@@ -69,6 +71,7 @@ getClosestPoint -- vecAdd, vecDot, vecLenSquared, vecMult, vecSub (vector.h)
 measureDistance -- getClosestPoint, vecLen, vecSub (vector.h)
 doCross -- vecCross, vecSub (vector.h)
 measureTotalLength -- vecLen, vecSub (vector.h)
+countSpacings
 ```
 
 ## text.h: searches, trims, and splits texts, and reads numbers from them

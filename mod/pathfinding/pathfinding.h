@@ -4,9 +4,6 @@
 // declares the rest.
 #pragma once
 
-#include <cstddef>
-#include <span>
-
 #include "core_api.h"
 #include "vector.h"
 
@@ -23,30 +20,21 @@ constexpr int maxSquads = 32;
 
 // Node expansions per frame of each squad route search, a mod choice; the game runs 60.
 constexpr int maxSearchExpansions = 180;
-constexpr int mapNameSize = 64;        // stored map name with terminator; longer names are cut
 
 // Factions of the unit types, numbered as in the game. `UnitType.faction` (sim.h) holds one.
 enum class Faction { CRAYVEN, ORDER, PHOENIX, COUNT };
 
 }
 
-// On/off switches of the mod features (switches.cpp). docs/SWITCHES.md describes most of them.
+// On/off switches that the pathfinding code reads (switches.cpp; docs/SWITCHES.md).
 namespace switches {
 
 extern bool IsOrcaOn;
 extern bool IsCrushOn;
-extern bool IsGameLayoutOn;         // final positions ignore parked units, as in the game
-extern bool IsParkedPushOn;         // units without an order are pushed out of overlaps
-extern bool IsFullSearchOn;         // each path search finishes within one tick
-extern bool IsSquadFriendOn;        // base game avoidance: only squad members are friends
 extern bool IsSmoothRouteOn;
 extern bool IsSmoothDrivingOn;
 extern bool IsSetUpThreadsOn;
 extern bool IsNeuralPathingOn;        // a small neural network drives the units
-extern bool
-    IsParallelNeuralSearchOn;        // neural route searches run on several processor cores
-extern bool IsSquadBoardingOn;
-extern bool IsBoardingActiveTestOn;        // squad boarding skips units marked inactive
 extern bool IsFormationBoardingOn;
 extern bool IsSquadCoordinationOn;
 
@@ -66,10 +54,6 @@ void blockMapDisc(V2 center, float radius);
 // `center`, except cells in other recorded discs. Returns false when no such disc is recorded.
 [[nodiscard]] bool unblockMapDisc(V2 center);
 
-// `maps::getBlockedDiscTable` returns the disc records of `maps::blockMapDisc` as writable bytes,
-// which the mod copies across a core reload; overwrite them only with a copy of the same size.
-std::span<std::byte> getBlockedDiscTable();
-
 // `maps::isCircleClear` tells whether a circle overlaps no cell that blocks `terrainClass`.
 bool isCircleClear(V2 center, float radius, int terrainClass);
 
@@ -82,8 +66,8 @@ namespace bridge {
 // at the core load.
 void start();
 
-// `bridge::stop` cancels the route searches and stops the units of each squad in formation where
-// they stand. Called before each core unload.
+// `bridge::stop` cancels the route searches, stops the units of each squad in formation where they
+// stand, and stores the blocked map discs for the next core. Called before each core unload.
 void stop();
 
 // `bridge::noteSquadUpdate` registers the squad and marks the mission as running. Called before
@@ -102,8 +86,8 @@ bool tickFormationMover(void *mover);
 // with `bridge::tickFormationMover`; on failure, it logs, and the game moves hover units.
 void installHoverTickHook(api::InstallHookFunction installGameHook);
 
-// `bridge::noteMapLoaded` clears the squads, units, and disc records, resets the neural pathing,
-// and selects the clearance data of map `name`. Called at each map load and after a core reload.
+// `bridge::noteMapLoaded` clears the squads, units, and disc records, selects the clearance data
+// of map `name`, and restores the discs of `bridge::stop`. Called at map loads and core reloads.
 void noteMapLoaded(const char *name);
 
 // `bridge::isMissionRunning` tells whether the game updated a squad within the past second.

@@ -21,6 +21,7 @@
 #include <tuple>
 
 #include "distance_field.h"
+#include "maps.h"
 #include "grid.h"
 #include "fast_math.h"
 #include "segment.h"

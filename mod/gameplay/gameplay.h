@@ -1,19 +1,17 @@
 // This header exposes the gameplay changes in mod/gameplay/ to the rest of the mod. Each install
 // function logs the hooks that fail. The hooks are installed with the feature off too, and each
 // one reads its setting at each call, so that a setting changed in the options needs no game
-// restart. `apc::installHooks`, `budget::installHook`, and `drop::installFactionFix` have no
-// setting.
+// restart. `apc::installHooks` and `budget::installHook` have no setting.
 #pragma once
 
 #include "core_api.h"
-#include "settings.h"
 
 // Backward moves (reverse_order.cpp).
 namespace reverse_order {
 
-// `reverse_order::installHook` hooks the move order and the move queue, and stores the address
-// of `Config`, so that squads ordered while the `reverse_key` key is held drive backward.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+// `reverse_order::installHook` hooks the move order and the move queue, so that squads ordered
+// while the `reverse_key` key is held drive backward.
+void installHook(api::InstallHookFunction installGameHook);
 
 }
 
@@ -33,9 +31,9 @@ void noteFrame(bool isActive);
 // Hit slowdown (hit_slowdown.cpp).
 namespace slow {
 
-// `slow::installHook` hooks the speed effects of each unit, and stores the address of `Config`.
-// While `disablehitslow` is on, damage does not slow units.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+// `slow::installHook` hooks the speed effects of each unit. While `disablehitslow` is on, damage
+// does not slow units.
+void installHook(api::InstallHookFunction installGameHook);
 
 }
 
@@ -67,40 +65,28 @@ void noteFrame(bool isActive, bool isActiveTestOn);
 
 }
 
+// Force-fire rings (force_fire_ring.cpp), drawn from the cursor hook of dropship_call.cpp.
+namespace fire {
+
+// `fire::drawRings` draws, while the force-fire key is held, a red ring of the reach of each
+// selected artillery squad, smaller where the ground rises above the shell launch height.
+void drawRings(const void *gameInterface);
+
+}
+
 // Called dropships and the dropship faction fix (dropship/).
 namespace drop {
 
-// `drop::installCallHooks` installs the dropship call, reinforcement, heal, and guard order hooks,
-// and stores the address of `Config`. A failed required hook stops the install.
-void installCallHooks(api::InstallHookFunction installGameHook,
-                      const settings::ModConfig_ &Config);
-
-// `drop::isCallOn` returns whether `dropship_reinforce` is on (the call, the reinforcement and
-// heal, and their range rings). Valid once `drop::installCallHooks` has run.
-bool isCallOn();
-
-// `drop::installFactionFix` gives the Order model to the dropships of base game mission scripts
-// that name the Crayven force but land Order units.
-void installFactionFix(api::InstallHookFunction installGameHook);
+// `drop::installHooks` installs the faction fix of mission dropships, and the hooks of the
+// dropship call, reinforcement, heal, and guard order, which stop at a failed required hook.
+void installHooks(api::InstallHookFunction installGameHook);
 
 // `drop::queueCallBadge` queues the number of calls left as a badge on the dropship button,
 // when the button was shown in the current frame. The badge appears in the next frame.
 void queueCallBadge();
 
-// `drop::installHealHooks` stops the Command APC heal while `drop::isCallOn`, and removes the
-// smoke of healed aircraft. `drop::installCallHooks` installs the dropship heal.
-void installHealHooks(api::InstallHookFunction installGameHook);
-
 // `drop::noteMapLoaded` resets the count of calls made, so that a new map starts with all its
 // calls.
 void noteMapLoaded();
-
-// `drop::storeBlockedDiscs`, called by `stopCore`, copies the blocked-disc records out of the core
-// while a map is loaded, so that a dropship called before a core reload unblocks its disc later.
-void storeBlockedDiscs();
-
-// `drop::restoreBlockedDiscs` moves the copy made by `drop::storeBlockedDiscs` into the records,
-// after `bridge::noteMapLoaded`, which clears them; a copy of another record layout is dropped.
-void restoreBlockedDiscs();
 
 }

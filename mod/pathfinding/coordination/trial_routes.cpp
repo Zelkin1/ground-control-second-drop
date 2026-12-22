@@ -5,7 +5,9 @@
 // stamps of the taken trial route.
 
 #include "sim.h"
-#include "formation.h"
+#include "route.h"
+#include "mover_steps.h"
+#include "tuning.h"
 #include "trial_routes.h"
 #include "fast_math.h"
 #include "segment.h"
@@ -96,9 +98,9 @@ void addStamps(sim::Squad_ &ReroutingSquad,
     const sim::Unit_ &FrontMember = sim::findClosestMember(Squad, Squad.destination);
 
     // One route point is left free for the front member position.
-    span points(sim::PathPoints, 2 * (sim::maxWaypoints - 1));
-    optional<int> foundCount = mover::searchPath(FrontMember, Squad.destination,
-                                                 trialSearchToleranceM, trialSearchBudget, points);
+    float searchPath[2 * (sim::maxWaypoints - 1)];
+    optional<int> foundCount = mover::searchPath(
+        FrontMember, Squad.destination, trialSearchToleranceM, trialSearchBudget, searchPath);
     int count = foundCount.value_or(0);
     if (count <= 0)
         return false;
@@ -106,7 +108,7 @@ void addStamps(sim::Squad_ &ReroutingSquad,
     Route.points[0] = FrontMember.position;
     Route.dist[0] = 0;
     for (int i = 1; i <= count; i++) {
-        Route.points[i] = sim::getPairPoint(sim::PathPoints, i - 1);
+        Route.points[i] = sim::getPairPoint(searchPath, i - 1);
         float length = vecLen(vecSub(Route.points[i], Route.points[i - 1]));
         Route.dist[i] = Route.dist[i - 1] + length;
     }
@@ -180,7 +182,7 @@ int findSquadToAvoid(sim::Squad_ &ReroutingSquad,
 // `measurePolylineOffset` returns the distance from `point` to the nearest segment of `Route`,
 // positive to the right of that segment, as given by `vecTurnRight`, and negative on its left.
 float measurePolylineOffset(V2 point, const coord::Polyline_ &Route) {
-    float minDist = form::largeValue;
+    float minDist = tuning::largeValue;
     float side = 1.0f;
     for (int i = 1; i < Route.pointCount; i++) {
         float dist = segment::measureDistance(point, Route.points[i - 1], Route.points[i]);
@@ -444,7 +446,7 @@ void coord::addSideStamps(sim::Squad_ &Squad,
     float centerOffset = shift;
     float cornerGap = mover::getCornerGap(sim::findClosestMember(Squad, Squad.destination));
     float radius = 2 * shift - cornerGap;
-    float setUpRadius = 2 * shift - (Motion.halfWidthM + form::laneMarginM);
+    float setUpRadius = 2 * shift - (Motion.halfWidthM + tuning::laneMarginM);
 
     // The disc edges move half a cell back toward the current route, for a closer pass.
     float shrink = closePassCells * gc::cellSideM;
@@ -480,7 +482,7 @@ void coord::addPassStamps(sim::Squad_ &PassingSquad,
     float radius = 2 * gap;
 
     // The set-up discs end short of the new route, so that the formation lanes fit beside them.
-    float setUpRadius = radius - (PassingSquadMotion.halfWidthM + form::laneMarginM);
+    float setUpRadius = radius - (PassingSquadMotion.halfWidthM + tuning::laneMarginM);
     const sim::Unit_ &ClosestMember =
         sim::findClosestMember(PassingSquad, PassingSquad.destination);
     float cornerGap = mover::getCornerGap(ClosestMember);

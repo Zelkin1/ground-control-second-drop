@@ -1,7 +1,6 @@
 // The mod draws heal beams at half the game width. On the client, each heal shows a flashing
 // beam between the healer and the healed unit (docs/game/entities.md, "Healers"). The mod
-// rewrites the two game instructions that set the beam width at its ends, and writes the game
-// bytes back at a core unload.
+// rewrites the two game instructions that set the beam width at its ends.
 //
 // The game instructions are in gc_drawing.h. At the healer, the mod `mov` writes the width 0.75
 // in place of 1.5. At the healed unit, the mod `fmul` multiplies the unit radius by the game
@@ -47,26 +46,11 @@ constexpr core::CodePatch_ beamPatches[] = {
     },
 };
 
-constinit bool IsPatched = false;
-
 }        // --------------------- END namespace ---------------------
 
 
-// `beams::installWidth` records in `IsPatched` whether the mod bytes went in, because
-// `beams::stopWidth` writes the game bytes back only then.
+// `beams::installWidth` writes the mod bytes over both width instructions, or over none of them.
 void beams::installWidth() {
-    IsPatched =
-        core::installPatches(beamPatches, "heal_beams", "the beams are drawn at the game width");
-    if (IsPatched)
+    if (core::installPatches(beamPatches, "heal_beams", "the beams are drawn at the game width"))
         mod::writeLog("heal_beams: half width");
-}
-
-
-// `beams::stopWidth` writes the game bytes back before a core unload, if `beams::installWidth`
-// wrote the mod bytes.
-void beams::stopWidth() {
-    if (!IsPatched)
-        return;
-    core::removePatches(beamPatches, "heal_beams");
-    IsPatched = false;
 }

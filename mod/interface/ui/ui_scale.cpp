@@ -33,6 +33,7 @@
 
 #include "mod.h"
 #include "interface.h"
+#include "interface_internal.h"
 #include "settings.h"
 #include "screen_scale.h"
 #include "directx_vtables.h"
@@ -88,8 +89,6 @@ struct Originals_ {
     gc::ShowMovieFrameFunction showMovieFrame = nullptr;
 };
 
-// screen_scale.cpp stores the screen sizes and whether the interface is scaled
-// (`scale::ScreenScaling`).
 constinit LayoutState_ LayoutState;
 constinit Originals_ Orig;
 
@@ -169,23 +168,23 @@ void switchLayout(bool isMission, LayoutState_ &LayoutState) {
     bool isMenuLayout = !isMission || LayoutState.isOptionsOpen;
     bool isMenuScale = isMenuLayout && LayoutState.menuScale != 0.0f;
     float factor = isMenuScale ? LayoutState.menuScale : LayoutState.missionScale;
-    float limit = getScaleLimit(scale::ScreenScaling, true);
+    const scale::ScreenScaling_ &ScreenScaling = scale::getScaling();
+    float limit = getScaleLimit(ScreenScaling, true);
     if (factor > limit) {
         mod::writeLog("ui_scale: %.2f would leave less than 640x480 at %dx%d; %.2f instead",
-                      factor, scale::ScreenScaling.screenWidth, scale::ScreenScaling.screenHeight,
-                      limit);
+                      factor, ScreenScaling.screenWidth, ScreenScaling.screenHeight, limit);
         factor = limit;
     }
     // Factors from the rounded size, not `factor`, make the interface fill the screen exactly.
-    int width = lround(scale::ScreenScaling.screenWidth / factor);
-    int height = lround(scale::ScreenScaling.screenHeight / factor);
-    bool isSizeChanged = width != scale::ScreenScaling.gameScreenWidth ||
-                         height != scale::ScreenScaling.gameScreenHeight;
+    int width = lround(ScreenScaling.screenWidth / factor);
+    int height = lround(ScreenScaling.screenHeight / factor);
+    bool isSizeChanged =
+        width != ScreenScaling.gameScreenWidth || height != ScreenScaling.gameScreenHeight;
     scale::setGameSize(width, height);
     setLayoutSize(renderer, width, height);
     mod::writeLog("ui_scale: screen %dx%d, game screen %dx%d (scale %.2f, %s)",
-                  scale::ScreenScaling.screenWidth, scale::ScreenScaling.screenHeight, width,
-                  height, factor, isMenuLayout ? "menus" : "mission");
+                  ScreenScaling.screenWidth, ScreenScaling.screenHeight, width, height, factor,
+                  isMenuLayout ? "menus" : "mission");
     if (!isMission && isSizeChanged)
         reloadMenuMovie();
 
@@ -199,11 +198,11 @@ void switchLayout(bool isMission, LayoutState_ &LayoutState) {
 // `startGameScreen` records the screen size of a renderer at a scaled size, patches its device
 // methods, and lays out the game screen for the menus or the mission that runs.
 void startGameScreen(void *renderer, LayoutState_ &LayoutState) {
-    scale::ScreenScaling.screenWidth = gc::readInt(renderer, gc::rendererWidth);
-    scale::ScreenScaling.screenHeight = gc::readInt(renderer, gc::rendererHeight);
+    int width = gc::readInt(renderer, gc::rendererWidth);
+    int height = gc::readInt(renderer, gc::rendererHeight);
 
     // Without the device hooks, the game would draw the smaller layout unscaled.
-    if (!scale::patchDevice(gc::readPointer(renderer, gc::rendererDevice)))
+    if (!scale::patchDevice(gc::readPointer(renderer, gc::rendererDevice), width, height))
         return;
     LayoutState.isScreenStarted = true;
     switchLayout(LayoutState.isMissionLayout, LayoutState);
@@ -326,7 +325,7 @@ void setScaleSlider(options::ModSlider_ &ScaleSlider, const char *label, float m
 void prepareMissionSlider(options::ModSlider_ &MissionSlider, const char *) {
     const char *label = options::isFrenchMenu() ? frenchMissionLabel : englishMissionLabel;
     setScaleSlider(MissionSlider, label,
-                   getScaleLimit(scale::ScreenScaling, LayoutState.isScreenStarted));
+                   getScaleLimit(scale::getScaling(), LayoutState.isScreenStarted));
 }
 
 
@@ -335,7 +334,7 @@ void prepareMissionSlider(options::ModSlider_ &MissionSlider, const char *) {
 void prepareMenuSlider(options::ModSlider_ &MenuSlider, const char *) {
     const char *label = options::isFrenchMenu() ? frenchMenuLabel : englishMenuLabel;
     setScaleSlider(MenuSlider, label,
-                   getScaleLimit(scale::ScreenScaling, LayoutState.isScreenStarted));
+                   getScaleLimit(scale::getScaling(), LayoutState.isScreenStarted));
 }
 
 
@@ -432,14 +431,13 @@ bool isScaledScreenRenderer(const void *renderer) {
 // it on a context of a scaled size. The hooked function runs only on the D3DX renderer.
 HRESULT __thiscall hookCreateContext(void *renderer, int firstArgument, int secondArgument) {
     // The context is created at the renderer size; only the game screen size is replaced.
-    bool isGameWidth =
-        gc::readInt(renderer, gc::rendererWidth) == scale::ScreenScaling.gameScreenWidth;
+    const scale::ScreenScaling_ &ScreenScaling = scale::getScaling();
+    bool isGameWidth = gc::readInt(renderer, gc::rendererWidth) == ScreenScaling.gameScreenWidth;
     bool isGameHeight =
-        gc::readInt(renderer, gc::rendererHeight) == scale::ScreenScaling.gameScreenHeight;
-    if (scale::ScreenScaling.isScaled && isGameWidth && isGameHeight)
-        setRendererSize(renderer, scale::ScreenScaling.screenWidth,
-                        scale::ScreenScaling.screenHeight);
-    scale::ScreenScaling.isScaled = false;
+        gc::readInt(renderer, gc::rendererHeight) == ScreenScaling.gameScreenHeight;
+    if (ScreenScaling.isScaled && isGameWidth && isGameHeight)
+        setRendererSize(renderer, ScreenScaling.screenWidth, ScreenScaling.screenHeight);
+    scale::stopScaling();
     LayoutState.isScreenStarted = false;
 
     HRESULT result = Orig.createContext(renderer, firstArgument, secondArgument);
@@ -452,7 +450,8 @@ HRESULT __thiscall hookCreateContext(void *renderer, int firstArgument, int seco
 // `hookBlitImage` replaces the game's image copy with a DirectDraw copy that stretches the image
 // from its game screen area to the matching screen area.
 void __thiscall hookBlitImage(void *renderer, const void *image) {
-    if (!scale::ScreenScaling.isScaled) {
+    const scale::ScreenScaling_ &ScreenScaling = scale::getScaling();
+    if (!ScreenScaling.isScaled) {
         Orig.blitImage(renderer, image);
         return;
     }
@@ -471,17 +470,17 @@ void __thiscall hookBlitImage(void *renderer, const void *image) {
         .right = sourceX + gc::readInt(image, gc::itemWidth),
         .bottom = sourceY + gc::readInt(image, gc::itemHeight),
     };
-    SourceArea.bottom = min<LONG>(SourceArea.bottom, scale::ScreenScaling.gameScreenHeight - 1);
+    SourceArea.bottom = min<LONG>(SourceArea.bottom, ScreenScaling.gameScreenHeight - 1);
 
     // The target area has the size of the copied area, scaled with its position on the layout.
     int left = gc::readInt(image, gc::itemX);
     int top = gc::readInt(image, gc::itemY);
     int right = left + SourceArea.right - SourceArea.left;
     int bottom = top + SourceArea.bottom - SourceArea.top;
-    int width = scale::ScreenScaling.screenWidth;
-    int height = scale::ScreenScaling.screenHeight;
-    int gameWidth = scale::ScreenScaling.gameScreenWidth;
-    int gameHeight = scale::ScreenScaling.gameScreenHeight;
+    int width = ScreenScaling.screenWidth;
+    int height = ScreenScaling.screenHeight;
+    int gameWidth = ScreenScaling.gameScreenWidth;
+    int gameHeight = ScreenScaling.gameScreenHeight;
     RECT TargetArea = {
         .left = MulDiv(left, width, gameWidth),
         .top = MulDiv(top, height, gameHeight),
@@ -509,10 +508,11 @@ HRESULT WINAPI hookMovieBlt(IDirectDrawSurface7 *Surface,
         (TargetArea != nullptr) && scale::isInGameScreen(TargetArea->left, TargetArea->top,
                                                          TargetArea->right, TargetArea->bottom);
     if (isGameArea) {
-        int width = scale::ScreenScaling.screenWidth;
-        int height = scale::ScreenScaling.screenHeight;
-        int gameWidth = scale::ScreenScaling.gameScreenWidth;
-        int gameHeight = scale::ScreenScaling.gameScreenHeight;
+        const scale::ScreenScaling_ &ScreenScaling = scale::getScaling();
+        int width = ScreenScaling.screenWidth;
+        int height = ScreenScaling.screenHeight;
+        int gameWidth = ScreenScaling.gameScreenWidth;
+        int gameHeight = ScreenScaling.gameScreenHeight;
         ScreenArea.left = MulDiv(TargetArea->left, width, gameWidth);
         ScreenArea.top = MulDiv(TargetArea->top, height, gameHeight);
         ScreenArea.right = MulDiv(TargetArea->right, width, gameWidth);
@@ -527,7 +527,7 @@ HRESULT WINAPI hookMovieBlt(IDirectDrawSurface7 *Surface,
 // `hookShowMovieFrame` shows a movie frame with `hookMovieBlt()` in place of the target surface's
 // `Blt` method, only during the call, because other surfaces of its class share the vtable.
 bool __thiscall hookShowMovieFrame(void *movie) {
-    if (!scale::ScreenScaling.isScaled) {
+    if (!scale::getScaling().isScaled) {
         bool result = Orig.showMovieFrame(movie);
         return result;
     }
@@ -556,8 +556,8 @@ bool __thiscall hookShowMovieFrame(void *movie) {
 
 // `ui::installHook` installs the scaling hooks, the required context hook first, and registers
 // the scale sliders. A `interfaceScaleFactor` of 0 means a factor of 1.
-void ui::installHook(api::InstallHookFunction installGameHook,
-                     const settings::ModConfig_ &Config) {
+void ui::installHook(api::InstallHookFunction installGameHook) {
+    const settings::ModConfig_ &Config = settings::getConfig();
     LayoutState.missionScale =
         Config.interfaceScaleFactor != 0.0f ? Config.interfaceScaleFactor : noScale;
     LayoutState.menuScale = Config.menuScaleFactor;
@@ -620,31 +620,17 @@ void ui::noteFrame() {
 }
 
 
-// `ui::readScreenSize` reads the screen size in pixels. While the interface is scaled, the
-// renderer holds the game screen size instead.
-void ui::readScreenSize(const void *renderer, int &width, int &height) {
-    if (scale::ScreenScaling.isScaled) {
-        width = scale::ScreenScaling.screenWidth;
-        height = scale::ScreenScaling.screenHeight;
-        return;
-    }
-    width = gc::readInt(renderer, gc::rendererWidth);
-    height = gc::readInt(renderer, gc::rendererHeight);
-}
-
-
 // `ui::stop` gives the renderer and the in-game interface the screen size back, and restores the
 // device methods, which would otherwise point into the unloaded core.
 void ui::stop() {
     void *renderer = gc::readRenderer();
     void *gameInterface = gc::findIngameInterface();
-    if (scale::ScreenScaling.isScaled && renderer) {
-        setLayoutSize(renderer, scale::ScreenScaling.screenWidth,
-                      scale::ScreenScaling.screenHeight);
+    const scale::ScreenScaling_ &ScreenScaling = scale::getScaling();
+    if (ScreenScaling.isScaled && renderer) {
+        setLayoutSize(renderer, ScreenScaling.screenWidth, ScreenScaling.screenHeight);
         if (gameInterface)
-            layout::placeWidgets(gameInterface, scale::ScreenScaling.screenWidth,
-                                 scale::ScreenScaling.screenHeight);
+            layout::placeWidgets(gameInterface, ScreenScaling.screenWidth,
+                                 ScreenScaling.screenHeight);
     }
-    scale::ScreenScaling.isScaled = false;
     scale::unpatchDevice();
 }

@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <tuple>
 #include <type_traits>
 #include <windows.h>
 #include <d3d.h>
@@ -28,6 +29,7 @@
 #include "screen_scale.h"
 #include "directx_vtables.h"
 #include "game_object.h"
+#include "gc_screen.h"
 #include "protected_memory.h"
 #include "timer.h"
 
@@ -59,6 +61,7 @@ struct Originals_ {
 
 constinit Originals_ Orig;
 constinit ScaledVertexCopy_ ScaledVertexCopy;
+constinit scale::ScreenScaling_ ScreenScaling = {};
 
 // Direct3D device vtable that holds the hooks below, or `nullptr` while no vtable is patched.
 void **PatchedVtable = nullptr;
@@ -142,8 +145,8 @@ HRESULT WINAPI hookDrawPrimitive(IDirect3DDevice7 *Device,
 
     double startSec = timer::readClockSec();
     int vertexCount = static_cast<int>(count);
-    void *screenVertices = scaleScreenVertices(vertexFormat, vertices, vertexCount,
-                                               scale::ScreenScaling, ScaledVertexCopy);
+    void *screenVertices =
+        scaleScreenVertices(vertexFormat, vertices, vertexCount, ScreenScaling, ScaledVertexCopy);
     if (screenVertices)
         vertices = screenVertices;
     HRESULT result = Orig.drawPrimitive(Device, type, vertexFormat, vertices, count, flags);
@@ -166,7 +169,7 @@ HRESULT WINAPI hookDrawIndexedPrimitive(IDirect3DDevice7 *Device,
     double startSec = timer::readClockSec();
     int count = static_cast<int>(vertexCount);
     void *screenVertices =
-        scaleScreenVertices(vertexFormat, vertices, count, scale::ScreenScaling, ScaledVertexCopy);
+        scaleScreenVertices(vertexFormat, vertices, count, ScreenScaling, ScaledVertexCopy);
     if (screenVertices)
         vertices = screenVertices;
     HRESULT result = Orig.drawIndexedPrimitive(Device, type, vertexFormat, vertices, vertexCount,
@@ -183,17 +186,17 @@ HRESULT WINAPI hookSetViewport(IDirect3DDevice7 *Device, D3DVIEWPORT7 *Viewport)
     // Other viewports, such as the full-screen one of the D3DX context, are passed unchanged.
     D3DVIEWPORT7 ScreenViewport;
     D3DVIEWPORT7 *UsedViewport = Viewport;
-    if (scale::ScreenScaling.isScaled && Viewport) {
+    if (ScreenScaling.isScaled && Viewport) {
         int left = static_cast<int>(Viewport->dwX);
         int top = static_cast<int>(Viewport->dwY);
         int right = left + static_cast<int>(Viewport->dwWidth);
         int bottom = top + static_cast<int>(Viewport->dwHeight);
 
         if (scale::isInGameScreen(left, top, right, bottom)) {
-            int width = scale::ScreenScaling.screenWidth;
-            int height = scale::ScreenScaling.screenHeight;
-            int gameWidth = scale::ScreenScaling.gameScreenWidth;
-            int gameHeight = scale::ScreenScaling.gameScreenHeight;
+            int width = ScreenScaling.screenWidth;
+            int height = ScreenScaling.screenHeight;
+            int gameWidth = ScreenScaling.gameScreenWidth;
+            int gameHeight = ScreenScaling.gameScreenHeight;
 
             int screenLeft = MulDiv(left, width, gameWidth);
             int screenTop = MulDiv(top, height, gameHeight);
@@ -229,16 +232,16 @@ HRESULT WINAPI hookClear(IDirect3DDevice7 *Device,
 
     // More rectangles than the stack copy holds are passed unscaled.
     bool hasRectangles = Rectangles != nullptr && count > 0;
-    if (!scale::ScreenScaling.isScaled || !hasRectangles || count > maxClearRectangles) {
+    if (!ScreenScaling.isScaled || !hasRectangles || count > maxClearRectangles) {
         HRESULT result = Orig.clear(Device, count, Rectangles, flags, color, z, stencil);
         prof::add(prof::TimedSection::CLEAR, startSec);
         return result;
     }
     // Rectangles outside the game screen are already in screen pixels and are copied unchanged.
-    int width = scale::ScreenScaling.screenWidth;
-    int height = scale::ScreenScaling.screenHeight;
-    int gameWidth = scale::ScreenScaling.gameScreenWidth;
-    int gameHeight = scale::ScreenScaling.gameScreenHeight;
+    int width = ScreenScaling.screenWidth;
+    int height = ScreenScaling.screenHeight;
+    int gameWidth = ScreenScaling.gameScreenWidth;
+    int gameHeight = ScreenScaling.gameScreenHeight;
     D3DRECT ScreenRectangles[maxClearRectangles];
     for (int i = 0; i < static_cast<int>(count); i++) {
         ScreenRectangles[i] = Rectangles[i];
@@ -316,26 +319,42 @@ DeviceVtable copyVtable(void *const *vtable) {
 
 }        // --------------------- END namespace ---------------------
 
-constinit scale::ScreenScaling_ scale::ScreenScaling = {};
+
+// `scale::getScaling` gives the other files read access to `ScreenScaling`, which only this file
+// changes.
+const scale::ScreenScaling_ &scale::getScaling() {
+    return ScreenScaling;
+}
+
+
+// `scale::readScreenSize` reads the screen size in pixels. While the interface is scaled, the
+// renderer holds the game screen size instead.
+tuple<int, int> scale::readScreenSize(const void *renderer) {
+    if (ScreenScaling.isScaled)
+        return {ScreenScaling.screenWidth, ScreenScaling.screenHeight};
+    int width = gc::readInt(renderer, gc::rendererWidth);
+    int height = gc::readInt(renderer, gc::rendererHeight);
+    return {width, height};
+}
 
 
 // `scale::setGameSize` stores the game screen size and computes the screen pixels per game
 // screen pixel. It turns the scaling on only when the two sizes differ.
 void scale::setGameSize(int width, int height) {
-    scale::ScreenScaling.gameScreenWidth = width;
-    scale::ScreenScaling.gameScreenHeight = height;
-    scale::ScreenScaling.xFactor = scale::ScreenScaling.screenWidth / static_cast<float>(width);
-    scale::ScreenScaling.yFactor = scale::ScreenScaling.screenHeight / static_cast<float>(height);
-    bool isWidthScaled = width != scale::ScreenScaling.screenWidth;
-    scale::ScreenScaling.isScaled = isWidthScaled || height != scale::ScreenScaling.screenHeight;
+    ScreenScaling.gameScreenWidth = width;
+    ScreenScaling.gameScreenHeight = height;
+    ScreenScaling.xFactor = ScreenScaling.screenWidth / static_cast<float>(width);
+    ScreenScaling.yFactor = ScreenScaling.screenHeight / static_cast<float>(height);
+    bool isWidthScaled = width != ScreenScaling.screenWidth;
+    ScreenScaling.isScaled = isWidthScaled || height != ScreenScaling.screenHeight;
 }
 
 
 // `scale::isInGameScreen` returns whether a rectangle lies inside the game screen. The hooks scale
 // only such rectangles, and the D3DX context sets larger ones, in screen pixels.
 bool scale::isInGameScreen(int left, int top, int right, int bottom) {
-    bool isXInside = left >= 0 && right <= scale::ScreenScaling.gameScreenWidth;
-    bool isInside = isXInside && top >= 0 && bottom <= scale::ScreenScaling.gameScreenHeight;
+    bool isXInside = left >= 0 && right <= ScreenScaling.gameScreenWidth;
+    bool isInside = isXInside && top >= 0 && bottom <= ScreenScaling.gameScreenHeight;
     return isInside;
 }
 
@@ -392,9 +411,17 @@ void scale::keepDeviceHooks() {
 }
 
 
+// `scale::stopScaling` leaves the hooks in the vtable, because the next context can create a
+// device of the same class.
+void scale::stopScaling() {
+    ScreenScaling.isScaled = false;
+}
+
+
 // `scale::unpatchDevice` writes the original methods back into the device vtable. When the
 // write fails, `PatchedVtable` is not cleared, so that a later call can try again.
 void scale::unpatchDevice() {
+    ScreenScaling.isScaled = false;
     if (!PatchedVtable)
         return;
 
@@ -413,9 +440,12 @@ void scale::unpatchDevice() {
 }
 
 
-// `scale::patchDevice` replaces the draw, viewport, and clear methods in the vtable of `Device`,
-// shared by all devices of its class, and returns whether the vtable holds the hooks.
-bool scale::patchDevice(IDirect3DDevice7 *Device) {
+// `scale::patchDevice` stores the screen size, and replaces the draw, viewport, and clear methods
+// in the vtable of `Device`, shared by all devices of its class.
+bool scale::patchDevice(IDirect3DDevice7 *Device, int screenWidth, int screenHeight) {
+    ScreenScaling.screenWidth = screenWidth;
+    ScreenScaling.screenHeight = screenHeight;
+
     void **vtable = directx::getVtable(Device);
     if (vtable == PatchedVtable)
         return true;

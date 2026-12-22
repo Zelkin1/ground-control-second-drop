@@ -13,7 +13,9 @@
 
 #include "neural.h"
 #include "distance_field.h"
-#include "formation.h"
+#include "route.h"
+#include "maps.h"
+#include "tuning.h"
 #include "fast_math.h"
 
 using namespace std;
@@ -98,7 +100,7 @@ SquadSummary_ summarizeSquad(const sim::Squad_ &Squad) {
     V2 center = neural::getMemberCenter(Squad, false);
     V2 areaCenter = neural::getMemberCenter(Squad, !isParked);
     V2 velocitySum = {};
-    float slowest = form::largeValue;
+    float slowest = tuning::largeValue;
     for (int i = Squad.firstUnitIndex; i < endIndex; i++) {
         slowest = fmin(slowest, sim::Units[i].topSpeed);
         velocitySum = vecAdd(velocitySum, sim::Units[i].velocity);
@@ -169,7 +171,7 @@ int putGoalInputs(const sim::Squad_ &Squad,
         }
         // At the destination, the first point is the unit position, which gives no direction.
         V2 offset = vecSub(first, Unit.position);
-        V2 direction = vecNormalize(offset, form::lengthSquaredEpsilon, V2{});
+        V2 direction = vecNormalize(offset, tuning::lengthSquaredEpsilon, V2{});
         V2 local = vecToFacingFrame(direction, Unit.heading);
         inputs[pointIndex] = local.x;
         inputs[pointIndex + 1] = local.y;
@@ -248,7 +250,7 @@ int putTerrainInputs(const sim::Unit_ &Unit,
 
 
 // `insertNearest` inserts `candidateIndex` into `nearestIndexes`, sorted by ascending
-// `nearestDist` (`form::largeValue` when empty), and drops the farthest entry or the candidate.
+// `nearestDist` (`tuning::largeValue` when empty), and drops the farthest entry or the candidate.
 void insertNearest(span<int> nearestIndexes,
                    span<float> nearestDist,
                    int candidateIndex,
@@ -277,7 +279,7 @@ int putNeighborInputs(int index, span<float, neural::inputCount> inputs, int inp
     int nearestIndexes[neural::neighborCount];
     float nearestGaps[neural::neighborCount];
     ranges::fill(nearestIndexes, noNeighbor);
-    ranges::fill(nearestGaps, form::largeValue);
+    ranges::fill(nearestGaps, tuning::largeValue);
     for (int i = 0; i < sim::UnitCount; i++) {
         if (i == index || sim::Units[i].isCarried)
             continue;
@@ -367,7 +369,7 @@ void putOtherSquadsInputs(const sim::Unit_ &Unit,
     int nearestIndexes[neural::otherSquadCount];
     float nearestDist[neural::otherSquadCount];
     ranges::fill(nearestIndexes, sim::noSquad);
-    ranges::fill(nearestDist, form::largeValue);
+    ranges::fill(nearestDist, tuning::largeValue);
     for (int i = 0; i < sim::SquadCount; i++) {
         // `neural::getMemberCenter` divides by the unit count, so that empty squads are skipped.
         if (i == Unit.squadIndex || sim::Squads[i].unitCount == 0)
@@ -408,11 +410,12 @@ V2 neural::findSlotNearCenter(const sim::Unit_ &Unit, V2 center) {
     int squadIndex = Unit.squadIndex;
     V2 parkingCenter = neural::getMemberCenter(sim::Squads[squadIndex], true);
 
-    V2 finalFacing = vecNormalize(sim::Squads[squadIndex].layoutFacing, form::lengthSquaredEpsilon,
-                                  V2{
-                                      .x = 0,
-                                      .y = 1,
-                                  });
+    V2 finalFacing =
+        vecNormalize(sim::Squads[squadIndex].layoutFacing, tuning::lengthSquaredEpsilon,
+                     V2{
+                         .x = 0,
+                         .y = 1,
+                     });
 
     // Without a field, the way ahead is unknown, and the final facing replaces its heading.
     V2 heading = finalFacing;
@@ -420,7 +423,7 @@ V2 neural::findSlotNearCenter(const sim::Unit_ &Unit, V2 center) {
     const neural::DistanceField_ *Field = neural::findSquadField(sim::Squads[squadIndex]);
     if (Field) {
         V2 ahead = neural::followDistanceField(*Field, center, slotHeadingAheadM);
-        heading = vecNormalize(vecSub(ahead, center), form::lengthSquaredEpsilon, finalFacing);
+        heading = vecNormalize(vecSub(ahead, center), tuning::lengthSquaredEpsilon, finalFacing);
         float remainingM = neural::getRemainingM(*Field, center);
         blendFraction = clampFloat(1.0f - remainingM / slotBlendM, 0.0f, 1.0f);
     }

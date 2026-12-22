@@ -13,7 +13,8 @@ The simulator, `build/sim.exe`, runs pathfinding test scenarios on the game maps
 | `src/rollout.cpp` | writes rollout files for the neural pathing training (`--rollout`) |
 | `src/training_orders.cpp` | random training runs (`--training SEED`) |
 | `src/route_finder.cpp` | lists random test routes on a map |
-| `src/search_check.cpp` | compares the game path search with its copy, `mod/pathfinding/route/path_search.cpp` (`--searchcheck`) |
+| `src/search_check.cpp` | compares the game path search with its copy (`--searchcheck`) |
+| `src/path_search.cpp` | the C++ copy of the game path search, which several threads can run at once |
 | `src/game/game_image.cpp` | maps gc.exe at its image base |
 | `src/game/movement.cpp`, `physics.cpp`, `squad.cpp`, `boarding.cpp` | the copies of the base game movement, physics, squads, and APC boarding |
 | `replay/` | the replay page generator (`build_replay.sh`, `make_replay.py`) |
@@ -38,6 +39,7 @@ Simulator files may include headers from the `base`, `game`, and `pathfinding` f
 | `train::` | `training_orders.cpp` |
 | `finder::` | `route_finder.cpp` |
 | `check::` | `search_check.cpp` |
+| `route::` | `path_search.cpp` |
 | `gc::` | `game/game_image.cpp` |
 | `movement::` | `game/movement.cpp` |
 | `physics::` | `game/physics.cpp` |

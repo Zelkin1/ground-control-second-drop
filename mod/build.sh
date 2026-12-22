@@ -29,19 +29,19 @@
 # - mod/pathfinding/: squad movement, with the bridge to the units of the game (bridge.cpp) and the
 #   layout of group orders (group_order.cpp).
 # - mod/interface/: screen sizes, interface scale, camera turn, click to deselect, screenshots,
-#   the camera follow of a group on a double press of its key, the rings drawn on the ground,
-#   the artillery range rings shown while the force-fire key is held, and the Mod options page.
+#   the camera follow of a group on a double press of its key, and the Mod options page.
 # - mod/gameplay/: backward moves, run-over kills, the hit slowdown, the dropship call, squad
-#   boarding, and the exit side of infantry leaving a Command APC.
+#   boarding, the artillery range rings shown while the force-fire key is held, and the exit side
+#   of infantry leaving a Command APC.
 # - mod/sound/: the music on repeat and the AI voice volume slider.
 # - mod/graphics/: one subfolder for each feature: the grass drawn on the ground near the camera
 #   (grass/), the fog of war over unexplored ground (fog/), the terrain detail range (terrain/),
 #   the large textures and the texture switch key (textures/), and the large fonts (fonts/).
 # mod/loader/ holds the loader, and mod/game/ the gc.exe addresses (gc_*.h) and the readers of
 # game objects. mod/base/ holds the log, the vector math, and the interface between the loader
-# and the core. mod/main/ holds the start of the core, the settings table (settings.cpp), and the
-# settings file reading. mod/core/ holds the services that the features share, such as the heap
-# and the HUD text.
+# and the core. mod/main/ holds the start of the core and the settings table (settings.cpp).
+# mod/core/ holds the services that the features share, such as the settings file reading
+# (config.cpp), the heap, and the HUD text.
 #
 # The sources compile one by one and in parallel into build/mod/obj, with a precompiled header of
 # the system headers, and only those that changed compile again. The links also run in parallel.
@@ -87,7 +87,8 @@ fi
 INCLUDE_FLAGS=(-Imod/base -Imod/core -Imod/game -Imod/loader -Imod/gameplay -Imod/graphics
     -Imod/graphics/fog -Imod/graphics/grass -Imod/interface
     -Imod/sound -I"$PATHFINDING_DIR" -I"$PATHFINDING_DIR/game" -I"$PATHFINDING_DIR/formation"
-    -I"$PATHFINDING_DIR/neural" -I"$GENERATED_DIR")
+    -I"$PATHFINDING_DIR/coordination" -I"$PATHFINDING_DIR/route" -I"$PATHFINDING_DIR/neural"
+    -I"$GENERATED_DIR")
 SYMBOL_DIR=build/mod/symbols
 # Each DLL records the name of its PDB file. With `%_PDB%`, it records only the file name;
 # otherwise, it would record the full PDB path on the build machine.

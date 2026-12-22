@@ -1,5 +1,7 @@
 # Structure of pathfinding/route/
 
+The [map of mod/](../../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that a function reads or writes, and the names in parentheses after a call are the file variables that it passes. `tools/list_function_links.py` prints the same links from the code.
 
 ```
@@ -21,27 +23,8 @@ smoothing.cpp     -- measureFreeDistance                                    --> 
 
 Variables shared between the files: none.
 
-Includes between the files: none. route.cpp and smoothing.cpp declare their public functions in
-formation/formation.h, and path_search.cpp in its own header, path_search.h.
-```
-
-path_search.cpp is not in mod/pathfinding/sources.txt: no mod code calls it. Builds outside mod/ compile it and call `route::startSearch`, `route::updateSearch`, and `route::getSearchPoints`.
-
-## path_search.cpp: a copy of the game path search that matches it step by step
-
-```
-startSearch -- addNode -- insertOpen
-updateSearch -- getActive (grid.cpp), addNode, closeNode, getDistanceSquared
-  `-- expandNode
-        |-- addChildNode -- addNode, getDistanceSquared
-        |-- castSearchRay -- getFixedCell, readCell, setRayDirection, stepRay, makeCellIndex (sim.h)
-        |-- getDistanceSquared
-        `-- findFreeCorner -- makeCellIndex (sim.h)
-              |-- getPointCell -- getFixedCell, readCell
-              `-- traceObstacle -- getCellX, getCellY (sim.h)
-                    |-- readTraceCell -- readCell
-                    `-- makeTraceCorner -- makeCorner
-getSearchPoints
+Includes between the files: none. route.cpp and smoothing.cpp include the folder header route.h,
+which declares their public functions, and route.cpp includes game/mover_steps.h.
 ```
 
 ## route.cpp: computes the route geometry for formations and fits the route to the squad
@@ -53,7 +36,7 @@ getFormationDirection -- getPoint
 measureFreeDistance -- getCellAndCoordinatesAt (grid.cpp), getClearanceM (maps.cpp), getInverse, limitToCellAxis
 isBandClear -- isLineClear (maps.cpp)
 shorten -- isBandClear
-  `-- cutCorners -- isBandClear, getTuning (tuning.cpp)
+  `-- cutCorners -- isBandClear, getForType (tuning.cpp)
 tryStartAt -- canStartRouteAt -- getCellAt (grid.cpp), isLineClear (maps.cpp)
 moveStart -- tryStartAt, getParkingOffset (sim.h)
 addLeadInPoints -- isBandClear
@@ -67,7 +50,7 @@ takeShorterCentered -- moveStart, shorten, getPairPoint (sim.h), measureTotalLen
 ```
 smooth: SmoothingBuffers
   |-- resetSmoothingBuffers(SmoothingBuffers), putControlPoints
-  |-- measureTotalLength (segment.h), countSpacings (formation.h)
+  |-- measureTotalLength (segment.h), countSpacings (segment.h)
   |-- displaceCurve(SmoothingBuffers)
   |     `-- runDisplacementPass
   |           |-- evaluateBspline

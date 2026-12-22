@@ -108,8 +108,9 @@ D3DMATRIX buildProjection(const scene::View_ &View, const D3DVIEWPORT7 &viewport
 // `View`, in screen pixels.
 void scene::readScreenProjection(scene::View_ &View) {
     // The hooks of screen_scale.cpp do not stretch the world-space vertices drawn with `View`.
-    float xScreenScale = scale::ScreenScaling.isScaled ? scale::ScreenScaling.xFactor : 1;
-    float yScreenScale = scale::ScreenScaling.isScaled ? scale::ScreenScaling.yFactor : 1;
+    const scale::ScreenScaling_ &ScreenScaling = scale::getScaling();
+    float xScreenScale = ScreenScaling.isScaled ? ScreenScaling.xFactor : 1;
+    float yScreenScale = ScreenScaling.isScaled ? ScreenScaling.yFactor : 1;
 
     gc::Viewport_ Projection = gc::readViewport();
     View.xScale = Projection.xScale * xScreenScale;

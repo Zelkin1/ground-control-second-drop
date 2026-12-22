@@ -8034,11 +8034,21 @@ User choices:
 - tests/ and reviews/ deleted (2026-12-20, user: keep them deleted); their references removed from CI, tools, docs, and maps.
   - earlier lines of this file that name tests/ or reviews/ describe the state before the deletion.
   - `coord::doCapsulesMeet` was public only for a test; now private to motion_prediction.cpp (user, 2026-12-20).
+- Root map `mod/STRUCTURE.md` (user, 2026-12-21): links between folders only; links to the map of each folder for files and functions.
+- Whole-project architect review of mod/ (2026-12-22): 12 cuts and 13 proposals applied (user); nothing committed; list in `ARCHITECTURE_PROPOSALS.md`.
+  - Settings: `mod/core/config.cpp` owns `Config`; features read `settings::getConfig()`; `settings::load` gets the options callback from core.cpp.
+  - Hooks: a second trampoline would copy the relative jump of the first; `loader::installHook` returns `nullptr` and logs instead.
+    - No hooked gc.exe function starts with a jump, and no two of the 80 hooks overlap; read from the GOG gc.exe.
+  - Settings rows `fullsearch`, `parkedpush`, `squadfriends`, `gamelayout` deleted; an old ini line with such a name gives a log line.
+  - `route/` below `formation/`: tuning values and shared limits in `pathfinding/tuning.h`; `segment::countSpacings` in base.
+  - Remaining include cycles go through `coordination/` and `neural/`; allowed in `mod/dependencies.txt`.
+  - Simulator output against the build before the changes: 21 run pairs, 0 differ.
 - Checks:
   - `.github/workflows/build.yml`
-    - windows-2022, llvm-mingw 20261006 sha256-checked, format, duplicates, both builds, lint, SWITCHES.md current
+    - windows-2022, llvm-mingw 20261006 sha256-checked, format, duplicates, maps, both builds, lint, SWITCHES.md current
   - `tools/check_release.sh LAST_SIM`
-    - builds, hooks, format, lint, duplicates, SWITCHES.md committed; simulator comparison listed for review only
+    - builds, hooks, format, lint, duplicates, maps, SWITCHES.md committed; simulator comparison listed for review only
+  - `tools/check_structure.py`: `STRUCTURE.md` maps against the calls between folders; needs no game file and no build.
   - `tools/list_markers.py`: TODO, FIXME, temporary.
     - `STALE:` and `WHY:` markers dropped 2026-12-18 (user); the main session writes final comments.
 - Result: `compare_builds.py` against the build before the changes: 22 run pairs, 0 differ; both builds without warnings.

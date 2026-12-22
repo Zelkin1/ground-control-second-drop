@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "sim.h"
+#include "mover_steps.h"
 #include "grid.h"
 #include "gc_path_search.h"
 #include "simulator.h"

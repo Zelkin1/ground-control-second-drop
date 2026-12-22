@@ -7,7 +7,10 @@
 
 #include "sim.h"
 #include "grid.h"
-#include "formation.h"
+#include "route.h"
+#include "mover_steps.h"
+#include "maps.h"
+#include "tuning.h"
 #include "segment.h"
 
 using namespace std;
@@ -71,7 +74,7 @@ double getInverse(float value) {
 //                  after
 //
 void cutCorners(sim::Squad_ &Squad, float maxRadius, int terrainClass) {
-    float halfWidth = maxRadius + form::getTuning(*Squad.unitType).cornerCutMarginM;
+    float halfWidth = maxRadius + tuning::getForType(*Squad.unitType).cornerCutMarginM;
     for (int i = 1; i < Squad.routeCount - 1; i++) {
         float clearFraction = 0.0f;
         float blockedFraction = 1.0f;
@@ -233,14 +236,15 @@ float route::measureFreeDistance(V2 point, V2 direction, int terrainClass, float
 
         // All probes in one cell read the same value, so that the rest of them can be skipped.
         double fromDist = 0.0;
-        double toDist = form::minFreeProbeM;
+        double toDist = tuning::minFreeProbeM;
         limitToCellAxis(point.x, direction.x, inverseX, cellX, fromDist, toDist);
         limitToCellAxis(point.y, direction.y, inverseY, cellY, fromDist, toDist);
         double nextDist = probeDist + route::freeDistanceStepM;
         bool isPastCell = nextDist < fromDist || nextDist > toDist;
         float cellSkipDist = route::freeDistanceStepM;
 
-        // Probes past `form::minFreeProbeM` get no cell skip. TODO: confirm the cap for long rays.
+        // Probes past `tuning::minFreeProbeM` get no cell skip. TODO: confirm the cap for long
+        // rays.
         if (!isPastCell) {
             int skipCount = static_cast<int>((toDist - probeDist) / route::freeDistanceStepM);
             cellSkipDist = (skipCount + 1) * route::freeDistanceStepM;
@@ -330,7 +334,7 @@ void route::moveStart(sim::Squad_ &Squad,
     }
     // From this start, a formation facing along the first segment has its middle at `center`.
     V2 firstDirection =
-        vecNormalize(vecSub(Squad.route[1], center), form::lengthSquaredEpsilon, facing);
+        vecNormalize(vecSub(Squad.route[1], center), tuning::lengthSquaredEpsilon, facing);
     V2 bestFit = vecSub(center, vecToMap(meanOffset, firstDirection));
     if (!route::tryStartAt(Squad, bestFit, terrainClass))
         route::tryStartAt(Squad, center, terrainClass);

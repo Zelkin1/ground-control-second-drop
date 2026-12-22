@@ -8,6 +8,9 @@
 
 #include "sim.h"
 #include "formation.h"
+#include "mover_steps.h"
+#include "maps.h"
+#include "tuning.h"
 #include "fast_math.h"
 
 using namespace std;
@@ -373,7 +376,7 @@ V2 form::computeOrcaVelocity(int unitIndex,
 
     OrcaLine_ Lines[orcaMaxLines];
     float speed = vecLen(sim::Units[unitIndex].velocity);
-    float margin = form::getTuning(*sim::Units[unitIndex].type).orcaMarginM;
+    float margin = tuning::getForType(*sim::Units[unitIndex].type).orcaMarginM;
     int lineCount = 0;
 
     // Units past the line limit are ignored in index order, not by distance.

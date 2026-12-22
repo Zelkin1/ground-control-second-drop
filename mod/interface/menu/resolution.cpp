@@ -22,11 +22,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
+#include <tuple>
 #include <windows.h>
 
 #include "mod.h"
 #include "core.h"
 #include "interface.h"
+#include "interface_internal.h"
+#include "screen_scale.h"
 #include "settings.h"
 #include "game_object.h"
 #include "gc_application.h"
@@ -114,8 +117,6 @@ struct ScreenSizes_ {
 
 constinit Originals_ Orig;
 constinit ScreenSizes_ ScreenSizes;
-
-constinit const settings::ModConfig_ *ResolutionConfig = nullptr;
 
 void restartMovie();
 
@@ -220,7 +221,7 @@ void resetMouseArea(const void *renderer) {
     }
     // `isModernSizeCurrent()` accepts the result for the entry, so that the resize is not retried.
     Sizes.resizedIndex = index;
-    ui::readScreenSize(renderer, Sizes.resizedWidth, Sizes.resizedHeight);
+    tie(Sizes.resizedWidth, Sizes.resizedHeight) = scale::readScreenSize(renderer);
 
     // The game's own size change, which this resize bypasses, also resets the cursor area.
     resetMouseArea(renderer);
@@ -266,9 +267,7 @@ void leaveBorderless(void *gameSettings, void *renderer, ScreenSizes_ &Sizes) {
     if (!recreateScreen(renderer, startWidth, startHeight))
         mod::writeLog("resolution: borderless: Direct3D refused the full screen at %dx%d",
                       startWidth, startHeight);
-    int width;
-    int height;
-    ui::readScreenSize(renderer, width, height);
+    auto [width, height] = scale::readScreenSize(renderer);
 
     // The next video menu apply must compare the menu size with this screen, not an earlier one.
     gc::writeInt(gameSettings, gc::settingsAppliedWidth, width);
@@ -316,9 +315,7 @@ bool updateBorderless(void *gameSettings,
     if (gc::readByte(renderer, gc::rendererIsWindowed) == 0)
         Sizes.isBorderlessWindow = false;
 
-    int width;
-    int height;
-    ui::readScreenSize(renderer, width, height);
+    auto [width, height] = scale::readScreenSize(renderer);
     bool isTargetBorderless = isBorderlessOn && !Sizes.isBorderlessRefused;
     bool isDesktopSize = width == Sizes.desktopWidth && height == Sizes.desktopHeight;
     bool isEntering = isTargetBorderless && (!Sizes.isBorderlessWindow || !isDesktopSize);
@@ -348,9 +345,7 @@ bool isModernSizeCurrent(const void *gameSettings,
                        gc::readByte(gameSettings, gc::settingsAppliedIs32Bit);
 
     int modernIndex = index - firstModernSizeIndex;
-    int width;
-    int height;
-    ui::readScreenSize(renderer, width, height);
+    auto [width, height] = scale::readScreenSize(renderer);
     bool isTarget =
         width == modernSizes[modernIndex].width && height == modernSizes[modernIndex].height;
     bool isResultOfIndex = index == Sizes.resizedIndex;
@@ -382,9 +377,7 @@ void applyModernSize(void *gameSettings, void *renderer, int index, ScreenSizes_
 // `leaveModernSize` prepares the game to apply one of its own sizes after a modern size, and
 // saves "off" in gcsd_settings.ini and in `savedIndex`.
 void leaveModernSize(void *gameSettings, const void *renderer, int &savedIndex) {
-    int width;
-    int height;
-    ui::readScreenSize(renderer, width, height);
+    auto [width, height] = scale::readScreenSize(renderer);
 
     // The game writes `settingsAppliedWidth` only for its own sizes, and applies its size again
     // after a 0.
@@ -425,7 +418,8 @@ HRESULT setFirstBorderlessScreen(void *renderer,
 HRESULT __thiscall hookSetRendererSize(void *renderer, int width, int height, int flag) {
     bool isD3dxRenderer = gc::hasVtable(renderer, gc::d3dxRendererVtableAddress);
     bool isFirstScreen = isD3dxRenderer && flag != gc::sizeChangeFlag;
-    if (isFirstScreen && ResolutionConfig->isBorderlessOn && !ScreenSizes.isBorderlessRefused) {
+    if (isFirstScreen && settings::getConfig().isBorderlessOn &&
+        !ScreenSizes.isBorderlessRefused) {
         HRESULT result = setFirstBorderlessScreen(renderer, flag, ScreenSizes, Orig);
         return result;
     }
@@ -470,7 +464,7 @@ bool hookApplyVideoMenu() {
     bool isD3dxRenderer = gc::hasVtable(renderer, gc::d3dxRendererVtableAddress);
 
     // While the borderless window is on, the game and `applyModernSize()` must not resize it.
-    bool isBorderlessOn = ResolutionConfig->isBorderlessOn;
+    bool isBorderlessOn = settings::getConfig().isBorderlessOn;
     if (isD3dxRenderer && updateBorderless(gameSettings, renderer, isBorderlessOn, ScreenSizes))
         return true;
 
@@ -689,8 +683,6 @@ constexpr core::CodePatch_ acquireCheckPatches[] = {
     },
 };
 
-constinit bool IsAcquireCheckPatched = false;
-
 }        // --------------------- END namespace ---------------------
 
 
@@ -705,10 +697,10 @@ bool res::isModernScreenSize(int width, int height) {
 }
 
 
-// `res::isBorderlessScreenSize` compares the size with the desktop size from the registry, and
-// reads the `borderless` setting from the config stored by `res::installHook()`.
+// `res::isBorderlessScreenSize` compares the size with the desktop size from the registry, which
+// is 0 until `res::installHook()` reads it.
 bool res::isBorderlessScreenSize(int width, int height) {
-    bool isOn = (ResolutionConfig != nullptr) && ResolutionConfig->isBorderlessOn;
+    bool isOn = settings::getConfig().isBorderlessOn;
     bool isBorderlessSize =
         isOn && width == ScreenSizes.desktopWidth && height == ScreenSizes.desktopHeight;
     return isBorderlessSize;
@@ -717,13 +709,14 @@ bool res::isBorderlessScreenSize(int width, int height) {
 
 // `res::installHook` patches the keyboard Acquire check and, when Windows reports the desktop
 // size, hooks the video menu, then the renderer size, window procedure, menu pages, and entries.
-void res::installHook(api::InstallHookFunction installGameHook,
-                      const settings::ModConfig_ &Config) {
-    ResolutionConfig = &Config;
+void res::installHook(api::InstallHookFunction installGameHook) {
+    const settings::ModConfig_ &Config = settings::getConfig();
     ScreenSizes.wasBorderlessOn = Config.isBorderlessOn;
-    IsAcquireCheckPatched =
+
+    // `core::installPatches` logs a failure, after which the game only keeps its own check.
+    static_cast<void>(
         core::installPatches(acquireCheckPatches, "resolution: keyboard",
-                             "a keyboard refused at the start still stops the game");
+                             "a keyboard refused at the start still stops the game"));
 
     // The registry holds the desktop mode; the current mode can already be the game's.
     DEVMODEA Mode = {};
@@ -775,11 +768,9 @@ void res::installHook(api::InstallHookFunction installGameHook,
 }
 
 
-// `res::stop` restores the keyboard Acquire check, and sets the menu from a modern entry back to
-// 1024x768, an index the game can read without the hook. The screen size is not changed.
+// `res::stop` sets the menu from a modern entry back to 1024x768, an index the game can read
+// without the hook. The screen size is not changed.
 void res::stop() {
-    if (IsAcquireCheckPatched)
-        core::removePatches(acquireCheckPatches, "resolution: keyboard");
     if (!Orig.applyVideoMenu)
         return;
 

@@ -53,8 +53,10 @@ def format_calls(names, defining_files):
     return sorted(calls)
 
 
-# `print_cpp_links` prints the links of each C++ source or header in `paths`.
-def print_cpp_links(paths):
+# `collect_cpp_links` returns the links of each C++ source or header in `paths`: its path, the
+# variables that its functions can use, and the rows of `print_file_block`.
+def collect_cpp_links(paths):
+    links = []
     scans = list_module_state.scan_sources(paths)
     header_functions = find_header_functions()
     for path, (_, tokens, declarations, functions) in scans.items():
@@ -109,11 +111,14 @@ def print_cpp_links(paths):
                          format_calls(outside_names, defining_files),
                          format_calls(header_names, header_files), used])
 
-        print_file_block(path, variables, rows)
+        links.append((path, variables, rows))
+    return links
 
 
 def main():
-    print_cpp_links([pathlib.Path(argument).resolve() for argument in sys.argv[1:]])
+    paths = [pathlib.Path(argument).resolve() for argument in sys.argv[1:]]
+    for path, variables, rows in collect_cpp_links(paths):
+        print_file_block(path, variables, rows)
 
 
 if __name__ == "__main__":

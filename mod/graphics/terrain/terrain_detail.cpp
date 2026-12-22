@@ -31,25 +31,12 @@ constexpr core::CodePatch_ sliderPatch[] = {
     },
 };
 
-constinit bool IsPatched = false;
-
 }        // --------------------- END namespace ---------------------
 
 
 // `terrain::installDetailRange` writes the mod bytes over the instruction that sets the upper
-// end of the slider, and stores whether they were written, for `terrain::stopDetailRange`.
+// end of the slider.
 void terrain::installDetailRange() {
-    IsPatched = core::installPatches(sliderPatch, "terrain: detail", "the slider ends at 500 m");
-    if (IsPatched)
+    if (core::installPatches(sliderPatch, "terrain: detail", "the slider ends at 500 m"))
         mod::writeLog("terrain: detail: slider up to 1500 m");
-}
-
-
-// `terrain::stopDetailRange` writes the game bytes back only when `terrain::installDetailRange`
-// wrote the mod bytes, so that the slider ends at 500 m again.
-void terrain::stopDetailRange() {
-    if (!IsPatched)
-        return;
-    core::removePatches(sliderPatch, "terrain: detail");
-    IsPatched = false;
 }

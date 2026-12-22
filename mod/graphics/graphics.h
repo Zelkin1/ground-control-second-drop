@@ -1,13 +1,12 @@
 // This header declares what the rest of the mod uses from the graphics changes in mod/graphics/:
 // the functions that install and remove their hooks and patches, that note map loads, frames,
 // and dropships, and that read the fog of war and the texture mode. Each `stop*` function
-// removes the patch or hook of its `install*` function before a core unload.
+// removes the hook of its `install*` function before a core unload.
 #pragma once
 
 #include <windows.h>
 
 #include "core_api.h"
-#include "settings.h"
 
 // Large fonts (fonts/hd_fonts.cpp).
 namespace fonts {
@@ -21,9 +20,9 @@ void installHooks(api::InstallHookFunction installGameHook);
 // Grass near the camera (grass/grass.cpp, grass_trample.cpp, and grass_wind.cpp).
 namespace grass {
 
-// `grass::installHooks` hooks the lit model draw (0x42a2e0) and shadow part draw (0x450550), and
-// stores `Config`. With `grass` on, tufts are drawn before the lit models. Logs failures.
-void installHooks(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+// `grass::installHooks` hooks the lit model draw (0x42a2e0) and shadow part draw (0x450550). With
+// `grass` on, tufts are drawn before the lit models. Logs failures.
+void installHooks(api::InstallHookFunction installGameHook);
 
 // `grass::noteMapLoaded` makes the next grass draw resample the ground tiles and bump texture of
 // the new map file `name`, and clears the unit tracks. Called at each map load.
@@ -43,9 +42,9 @@ void noteDownwash(const void *source, float x, float y, float strength);
 
 // Game weeds (grass/game_weeds.cpp).
 
-// `grass::installWeedHook` hooks the prop creation (0x4a4280) and stores `Config`, so that with
+// `grass::installWeedHook` hooks the prop creation (0x4a4280), so that with
 // `grass_hide_game_weeds` on, the weed props of later map loads are not created. Logs failures.
-void installWeedHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+void installWeedHook(api::InstallHookFunction installGameHook);
 
 // `grass::logHiddenWeeds` logs how many weed props were left out since its previous call,
 // and resets the count. Called at each map load.
@@ -56,14 +55,9 @@ void logHiddenWeeds();
 // Fog of war (fog/fog_of_war.cpp, fog_minimap.cpp, and fog_models.cpp).
 namespace fog {
 
-// `fog::installHooks` hooks the terrain (0x43b7a0), scene model (0x42a750), and polygon (0x434910)
-// draws, and stores `Config`. With `fog_of_war` on, unexplored ground turns black. Logs failures.
-void installHooks(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
-
-// `fog::installMinimapHook` hooks the minimap draw (0x4c92f0) and stores `Config`. With
-// `fog_of_war` on, a cover darkens the minimap as the fog darkens the terrain. Logs failures.
-void installMinimapHook(api::InstallHookFunction installGameHook,
-                        const settings::ModConfig_ &Config);
+// `fog::installHooks` hooks the terrain (0x43b7a0), scene model (0x42a750), polygon (0x434910),
+// and minimap (0x4c92f0) draws. With `fog_of_war` on, unexplored ground is black. Logs failures.
+void installHooks(api::InstallHookFunction installGameHook);
 
 // `fog::noteMapLoaded` makes the next mission frame mark all the ground as unexplored. Called at
 // each map load, because the heightmap of a new map can lie at the address of the previous one.
@@ -89,11 +83,10 @@ namespace terrain {
 // `terrain::installDetailRange` patches the video options page builder (0x47e380), so that the
 // "Terrain detail" slider ends at 1500 m, not 500 m. Logs it; patches nothing over other bytes.
 void installDetailRange();
-void stopDetailRange();
 
-// `terrain::installRenderer` hooks the terrain tile draw (0x43c4c0) and quadtree walk (0x43bae0)
-// and stores `Config`. With `terrain_renderer` on, one Direct3D call per texture draws the tiles.
-void installRenderer(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+// `terrain::installRenderer` hooks the terrain tile draw (0x43c4c0) and quadtree walk (0x43bae0).
+// With `terrain_renderer` on, one Direct3D call per texture draws the tiles. Logs failures.
+void installRenderer(api::InstallHookFunction installGameHook);
 
 }
 
@@ -103,7 +96,6 @@ namespace beams {
 // `beams::installWidth` patches the client heal beam constructor (0x4d8ba0) and update (0x4d8d70)
 // to draw the beams at half the game width. Logs it; patches nothing over other bytes.
 void installWidth();
-void stopWidth();
 
 }
 
@@ -123,10 +115,6 @@ namespace tex {
 // `tex::installLarge` patches the texture load (0x44e010) to load 3D textures up to 2048 pixels
 // per side, not 256 (docs/game/drawing.md, "Textures"). Logs it; patches nothing over other bytes.
 void installLarge();
-
-// `tex::stopLarge` writes the game bytes back, so that a core loaded later without the feature
-// loads textures of at most 256 pixels per side.
-void stopLarge();
 
 // Virtual key of the texture switch; core.cpp shows it in the HUD.
 constexpr int switchKey = VK_F11;

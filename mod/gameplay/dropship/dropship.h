@@ -40,7 +40,6 @@
 #include "gc_path_search.h"
 #include "gc_sessions.h"
 #include "gc_squads.h"
-#include "settings.h"
 #include "fast_math.h"
 
 namespace drop {
@@ -113,10 +112,17 @@ void *findCalledServerShip(int id);
 // landed dropship of a called dropship. Only the 32 most recent landings are recorded.
 bool isLanded(const void *type, const float *position);
 
-// `drop::installVisualHooks` stores `Config` and hooks three client functions, so that called
-// dropships are held landed, and their buildings show no model and leave no wreck. Logs failures.
-void installVisualHooks(api::InstallHookFunction installGameHook,
-                        const settings::ModConfig_ &Config);
+// `drop::installFactionFix` gives the Order model to the dropships of base game mission scripts
+// that name the Crayven force but land Order units. It works with `dropship_reinforce` off too.
+void installFactionFix(api::InstallHookFunction installGameHook);
+
+// `drop::installHealHooks` stops the Command APC heal while `dropship_reinforce` is on, and
+// removes the smoke of healed aircraft. `drop::installServerHooks` installs the dropship heal.
+void installHealHooks(api::InstallHookFunction installGameHook);
+
+// `drop::installVisualHooks` hooks three client functions, so that called dropships are held
+// landed, and their buildings show no model and leave no wreck. Logs failures.
+void installVisualHooks(api::InstallHookFunction installGameHook);
 
 // `drop::reinforceNear` brings back a lost member of each idle, moving, searching, attacking, or
 // guarding player squad of `team` near the game position `center`, after a wait per unit type.

@@ -44,11 +44,6 @@ struct HudToggle_ {
     bool wasKeyDown = false;        // whether `hudKey` was down at the previous mission frame
 };
 
-// Mod settings: only the log is on until `start_core` loads them, also in a reloaded core.
-constinit settings::ModConfig_ Config = {
-    .isLogOn = true,
-};
-
 constinit HudToggle_ HudToggle;
 constinit SYSTEMTIME LoadTime = {};        // local time of the core load, shown in the HUD text
 constinit const api::CoreHost_ *Host = nullptr;
@@ -98,6 +93,7 @@ void noteFrameStart(void *context) {
 
     // `prof::updateFrame` measures while `profiler` is on, and logs only in a mission.
     bool isMission = bridge::isMissionRunning();
+    const settings::ModConfig_ &Config = settings::getConfig();
     prof::updateFrame(context, Config.isProfilerOn, isMission);
 
     double featuresStartSec = timer::readClockSec();
@@ -105,8 +101,7 @@ void noteFrameStart(void *context) {
     ui::noteFrame();
     middle_rotate::noteFrame();
     crush::noteFrame(isMission && switches::IsCrushOn);
-    boarding::noteFrame(isMission && switches::IsSquadBoardingOn,
-                        switches::IsBoardingActiveTestOn);
+    boarding::noteFrame(isMission && Config.isSquadBoardingOn, Config.isBoardingActiveTestOn);
 
     double trampleStartSec = timer::readClockSec();
     grass::noteTrampleFrame(isMission);
@@ -153,8 +148,8 @@ void noteFrameStart(void *context) {
 }
 
 
-// `stopCore` undoes the core changes in the game before the unload, saves the blocked-disc
-// records, and stops the workers, which would crash in unloaded code. TODO: confirm the order.
+// `stopCore` undoes the core changes in the game before the unload, and stops the workers, which
+// would crash in unloaded code. TODO: confirm the order.
 void stopCore() {
     prof::stop();
     grass::finishBuild();
@@ -163,13 +158,10 @@ void stopCore() {
     res::stop();
     ui::stop();
     hardware::stop();
-    tex::stopLarge();
-    terrain::stopDetailRange();
-    beams::stopWidth();
+    core::removeAllPatches();
 
     // The gc.exe import slot of `CreateFileA` points into the core until this step restores it.
     tex::stopSwitch();
-    drop::storeBlockedDiscs();
 }
 
 
@@ -185,9 +177,6 @@ void noteMapLoaded(const char *mapName) {
     fog::noteMapLoaded();
     focus::noteMapLoaded();
     bridge::noteMapLoaded(mapName);
-
-    // After a core reload, the records saved by `stopCore` are restored after the clear above.
-    drop::restoreBlockedDiscs();
 }
 
 
@@ -210,7 +199,7 @@ constexpr api::CoreApi_ coreApi = {
 // `mod::writeLog` formats a line and passes it to the loader, which writes it to gcsd.log.
 void mod::writeLog(const char *format, ...) {
     // A line logged before `start_core` would otherwise read through a null `Host`.
-    if (!Host || !Config.isLogOn)
+    if (!Host || !settings::getConfig().isLogOn)
         return;
 
     char line[logLineSize];
@@ -241,8 +230,8 @@ extern "C" __declspec(dllexport) const api::CoreApi_ *start_core(
     GetLocalTime(&LoadTime);
 
     // `options::start` saves the option defaults before `settings::load` replaces them.
-    options::start(Config);
-    settings::load(Config);
+    options::start();
+    settings::load(options::noteOptionValue);
     bridge::start();
     logCpuFeatures();
 
@@ -250,32 +239,29 @@ extern "C" __declspec(dllexport) const api::CoreApi_ *start_core(
     api::InstallHookFunction install = Host->installGameHook;
     bridge::installHoverTickHook(install);
     click::installHook(install);
-    reverse_order::installHook(install, Config);
+    reverse_order::installHook(install);
     crush::installHook(install);
-    slow::installHook(install, Config);
+    slow::installHook(install);
     budget::installHook(install);
     apc::installHooks(install);
-    drop::installCallHooks(install, Config);
-    drop::installHealHooks(install);
-    drop::installFactionFix(install);
+    drop::installHooks(install);
     middle_rotate::installHook(install);
-    focus::installHook(install, Config);
-    music::installHook(install, Config);
-    voice::installHook(install, Config);
-    res::installHook(install, Config);
-    ui::installHook(install, Config);
+    focus::installHook(install);
+    music::installHook(install);
+    voice::installHook(install);
+    res::installHook(install);
+    ui::installHook(install);
     options::installHooks(install);
     title::installHooks(install);
 
     // Fonts load at game start, and the mod makes HD copies only of fonts loaded after its hook.
     fonts::installHooks(install);
     overlay::installHook(install);
-    grass::installHooks(install, Config);
-    grass::installWeedHook(install, Config);
-    terrain::installRenderer(install, Config);
+    grass::installHooks(install);
+    grass::installWeedHook(install);
+    terrain::installRenderer(install);
     hardware::install();
-    fog::installHooks(install, Config);
-    fog::installMinimapHook(install, Config);
+    fog::installHooks(install);
     terrain::installDetailRange();
     beams::installWidth();
     tex::installLarge();

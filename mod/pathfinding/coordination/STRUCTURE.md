@@ -1,5 +1,7 @@
 # Structure of pathfinding/coordination/
 
+The [map of mod/](../../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that a function reads or writes, and the names in parentheses after a call are the file variables that it passes. `tools/list_function_links.py` prints the same links from the code.
 
 ```
@@ -31,8 +33,9 @@ Variables shared between the files: none. Variables shared with other folders:
 coord::StampBox (stamping.cpp, thread-local), read and written by formation.cpp
 
 Includes between the files: moving_ahead.cpp includes motion_prediction.h and trial_routes.h,
-and trial_routes.h includes motion_prediction.h. Every file but stamping.cpp includes
-formation/formation.h.
+and trial_routes.h includes motion_prediction.h. Every file but trial_routes.cpp includes the
+folder header coordination.h. moving_ahead.cpp also includes formation/formation.h, reroute.cpp
+includes route/route.h, and trial_routes.cpp includes route/route.h and game/mover_steps.h.
 ```
 
 ## coordination.cpp: caps the squad speeds so that the moving squads keep apart

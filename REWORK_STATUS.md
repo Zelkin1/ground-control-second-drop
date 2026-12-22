@@ -57,7 +57,6 @@ The architect and file reviews of the graphics and pathfinding folders proposed 
 | Cut | Change |
 |---|---|
 | texture_switch.cpp | Replace `fillReplacedNames` and its name buffers with a `GetFileAttributesA` test per texture name. This removes the limit of 256 files and its log line, and reloads textures with long names too. |
-| code_patch.cpp | `removePatches` writes back only the bytes where it finds the mod bytes; delete `IsPatched` and `IsAcquireCheckPatched`. |
 | terrain_renderer.cpp | Get the device with `scene::findDevice`, which adds the test of the D3DX renderer vtable. |
 | scene_view.cpp | Move `scene::findDistance` into the anonymous namespace of grass_build.cpp, its only user. |
 | grid.cpp, gc_path_search.h | Replace `gc::readCellsPerMeter` with a constant float 1 / `cellSideM`, as path_search.cpp does. TODO: confirm that the game static initializer (0x4e8130) stores that value. |
@@ -67,7 +66,7 @@ The architect and file reviews of the graphics and pathfinding folders proposed 
 
 ## Last step: whole-project architect review
 
-After all folders of the current pass are done, one `architect` agent reviews the links between the areas of `mod/` and the simulator (status: not done). The folder reviews see only the links into and out of one folder. The most recent review of the whole project was on 2026-12-04, before the C++ conversion.
+One `architect` agent reviews the links between the areas of `mod/` and the simulator. Status: done for `mod/` on 2026-12-22, and its cuts and proposals are applied ([ARCHITECTURE_PROPOSALS.md](ARCHITECTURE_PROPOSALS.md)). The structure of `simulator/src` is not reviewed yet, because its folders are still to be reworked. The folder reviews see only the links into and out of one folder.
 
 The review reads these inputs, and not the file diagrams:
 
@@ -75,4 +74,4 @@ The review reads these inputs, and not the file diagrams:
 - The README of each area, with its public interface.
 - The calls from outside the folder and the shared variables at the top of each `STRUCTURE.md`.
 
-It looks for includes between areas that the code no longer needs, jobs that belong to another area, patterns that several areas repeat, such as the kept config pointer in the hook files, and state shared between areas, such as `switches::` and `sim::`.
+It looks for includes between areas that the code no longer needs, jobs that belong to another area, patterns that several areas repeat, and state shared between areas, such as `switches::` and `sim::`.

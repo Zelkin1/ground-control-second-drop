@@ -3,7 +3,7 @@
 In the diagrams, `--` is a call, the names after a colon are the file variables that a function reads or writes, and the names in parentheses after a call are the file variables that it passes. A file name in parentheses applies to all the names before it, back to the previous file name or `--`. `tools/list_function_links.py` prints the same links from the code. The subfolder game/ holds the copy of the game unit and squad mechanics, which sim.cpp calls each tick. It has a map of its own, game/STRUCTURE.md.
 
 ```
-Calls from outside the folder: none. sim.cpp holds `main`.
+Calls from outside the folder: squad.cpp (game/) calls path_search.cpp. sim.cpp holds `main`.
 
 Calls between the files:
 sim.cpp              -- setUp, updateSpeedEffects, giveDueOrders, hasPendingOrder --> scenarios.cpp
@@ -16,24 +16,29 @@ scenarios.cpp        -- setUpOrders                                             
 training_orders.cpp  -- clear, addSquad, isFreeSpot, setOrder, setSecondOrder   --> scenarios.cpp
 training_orders.cpp  -- searchTestRoute                                         --> route_finder.cpp
 search_check.cpp     -- drawMapPoint                                            --> route_finder.cpp
+search_check.cpp, squad.cpp (game/) -- startSearch, updateSearch, getSearchPoints --> path_search.cpp
 scenarios.cpp, training_orders.cpp -- getFactionType                            --> units.cpp
 route_finder.cpp, scenarios.cpp, search_check.cpp, training_orders.cpp -- loadMap       --> sim.cpp
 
 Variables shared between the files:
-sim:: world state of the run (units, squads, unit_count, squad_count, tick_sec, now_sec, path_points,
-  avoid_mode), defined in sim.cpp and declared in mod/pathfinding/sim.h: used by every file but units.cpp,
-  by game/, and by the pathfinding code
-neural:: settings (decision_frames, is_sampling_on, teacher_mode, random_state, frame_count)
-  (neural_driving.cpp), written by sim.cpp; neural:: decision records (decision_inputs,
-  decision_outputs, decision_labels, decision_counts), read by rollout.cpp, which also rebuilds
-  decision_inputs at the end of a run
-switches:: on/off switches (switches.cpp), written by sim.cpp through its switch table, read by
-  scenarios.cpp, metrics.cpp, and rollout.cpp
+sim:: world state of the run (Units, Squads, UnitCount, SquadCount, TickSec, NowSec, ActiveAvoidMode),
+  defined in sim.cpp and declared in mod/pathfinding/sim.h: used by every file but units.cpp and
+  path_search.cpp, by game/, and by the pathfinding code
+sim::PathPoints (sim.cpp), the points of the most recent game path search, declared in simulator.h:
+  used by route_finder.cpp, search_check.cpp, training_orders.cpp, and game/
+neural:: settings (FramesPerDecision, IsSamplingOn, ActiveTeacherMode, RandomState, FrameCount)
+  (neural_driving.cpp), written by sim.cpp; neural:: decision records (UnitsDecisionInputs,
+  UnitsDecisionOutputs, UnitsDecisionLabels, UnitsDecisionCount), read by rollout.cpp, which also rebuilds
+  UnitsDecisionInputs at the end of a run
+switches:: on/off switches, written by sim.cpp through its switch table, read by scenarios.cpp,
+  metrics.cpp, rollout.cpp, and game/: those of the mod (switches.cpp), and those of the simulator
+  alone, defined in sim.cpp and declared in simulator.h
 squad::route_search_count (squad.cpp), read by sim.cpp
 scen:: first orders (order_facings, has_order, order_sec) (scenarios.cpp), written by scenarios.cpp
   and training_orders.cpp, has_order also read by metrics.cpp
 
-Includes between the files: none. Every file includes the folder header simulator.h.
+Includes between the files: search_check.cpp and game/squad.cpp include path_search.h. Every file but
+path_search.cpp includes the folder header simulator.h.
 ```
 
 ## metrics.cpp: measures the squads, writes the replay trace, and prints the result rows
@@ -50,6 +55,23 @@ reportSquads
   |     |-- printResultRow
   |     `-- writeTraceSquadShape -- writeTraceLane -- getLaneCrossSection, getLanePoint (lanes.cpp)
   `-- writeTraceGrid: sb -- getCell (grid.cpp), extendSeenArea
+```
+
+## path_search.cpp: a copy of the game path search that matches it step by step
+
+```
+startSearch -- addNode -- insertOpen
+updateSearch -- getActive (grid.cpp), addNode, closeNode, getDistanceSquared
+  `-- expandNode
+        |-- addChildNode -- addNode, getDistanceSquared
+        |-- castSearchRay -- getFixedCell, readCell, setRayDirection, stepRay, makeCellIndex (sim.h)
+        |-- getDistanceSquared
+        `-- findFreeCorner -- makeCellIndex (sim.h)
+              |-- getPointCell -- getFixedCell, readCell
+              `-- traceObstacle -- getCellX, getCellY (sim.h)
+                    |-- readTraceCell -- readCell
+                    `-- makeTraceCorner -- makeCorner
+getSearchPoints
 ```
 
 ## rollout.cpp: writes the rollout files for the neural pathing training (`--rollout`)
@@ -128,18 +150,18 @@ checkPath: cc -- loadMap (sim.cpp)
 main -- load (game_image.cpp), allocateLanes (lanes.cpp), listTestRoutes (route_finder.cpp), checkPath (search_check.cpp)
   |-- parseCommandLine: p_MapDir -- findOnOffSwitch
   |     |-- readSwitchValue, readWholeArgument, readNumberArgument, parseMapTool, selectScenario
-  |     |-- parseVariant: tick_sec -- findNamedValue, readNumberArgument, readWholeArgument
+  |     |-- parseVariant: TickSec -- findNamedValue, readNumberArgument, readWholeArgument
   |     |-- parseNeuralOption -- loadWeights (neural_net.cpp), readSwitchValue, readWholeArgument
   |     `-- selectAvoidMode -- findNamedValue
-  `-- runChosenScenarios: avoid_mode, tick_sec -- printResultHeader (metrics.cpp)
-        `-- runScenario: squad_count -- setUp (scenarios.cpp), beginRun, endRun (rollout.cpp)
+  `-- runChosenScenarios: ActiveAvoidMode, TickSec -- printResultHeader (metrics.cpp)
+        `-- runScenario -- setUp (scenarios.cpp), beginRun, endRun (rollout.cpp)
               |-- beginTraceRun, reportSquads (metrics.cpp)
               |-- cacheAddedCosts (distance_field.cpp), resetPathing (neural_driving.cpp), isPathingActive (neural_net.cpp)
-              |-- printTickTimes: avoid_mode
-              `-- runTicks: now_sec, squads, squad_count, tick_sec, units, unit_count -- addTickTime
+              |-- printTickTimes: ActiveAvoidMode
+              `-- runTicks: NowSec, Squads, SquadCount, TickSec, Units, UnitCount -- addTickTime
                     |-- measure, writeTraceFrame (metrics.cpp), recordTick (rollout.cpp)
                     |-- hasPendingOrder (scenarios.cpp), isSquadBusy (sim.h), isChasing (boarding.cpp)
-                    `-- runTick: squads, squad_count, unit_count -- updateSpeedEffects, giveDueOrders (scenarios.cpp)
+                    `-- runTick: FrameCount (neural_driving.cpp), Squads, SquadCount, UnitCount -- updateSpeedEffects, giveDueOrders (scenarios.cpp)
                           |-- coordinateSquads (coordination.cpp), isHandMadePlanningActive (neural_driving.cpp)
                           `-- update, planNeuralRoutes, finishThreadedSetUps (squad.cpp), tickMover (movement.cpp)
 loadMap: p_MapDir -- loadSlp, selectMapClearance (maps.cpp)

@@ -17,7 +17,6 @@
 #include "gc_sessions.h"
 #include "gc_squads.h"
 #include "fog_models.h"
-#include "directx_vtables.h"
 
 using namespace std;
 

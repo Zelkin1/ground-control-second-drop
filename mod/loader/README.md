@@ -9,7 +9,7 @@ The loader area builds `wsock32.dll`. The game loads it in place of the Windows 
 | `proxy.cpp` | `DllMain`, and the load of the real `wsock32.dll` |
 | `mod.cpp` | `mod::start`, the log file `gcsd.log`, and the game folder path |
 | `exe_check.cpp` | the gc.exe build check (`exe_check` setting), and `loader::isSettingOn`, which reads an on-off setting of the loader |
-| `patch.cpp` | `loader::installHook` and `loader::removeHook`: the 5-byte jump hooks and their trampolines |
+| `patch.cpp` | `loader::installHook` and `loader::removeHook`: the 5-byte jump hooks and their trampolines. `loader::installHook` refuses, with a log line, a function that already starts with a jump, such as one that another hook patched |
 | `hooks.cpp` | the loader's game hooks; they call the `CoreApi_` functions of the loaded core |
 | `reload.cpp` | the core load, unload, and reload, and the choice between the core and the debug core (`debug_mode` setting) |
 

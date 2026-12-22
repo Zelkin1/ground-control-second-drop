@@ -8,7 +8,8 @@
 // it. That squad could then drive into its formation.
 
 #include "sim.h"
-#include "formation.h"
+#include "coordination.h"
+#include "tuning.h"
 #include "motion_prediction.h"
 #include "segment.h"
 
@@ -137,7 +138,7 @@ V2 coord::getPolylinePoint(const coord::Polyline_ &Route, float distance) {
 V2 coord::getPolylineDirection(const coord::Polyline_ &Route, float distance) {
     V2 spanStart = coord::getPolylinePoint(Route, distance - directionHalfSpanM);
     V2 spanEnd = coord::getPolylinePoint(Route, distance + directionHalfSpanM);
-    V2 direction = vecNormalize(vecSub(spanEnd, spanStart), form::lengthSquaredEpsilon, V2{});
+    V2 direction = vecNormalize(vecSub(spanEnd, spanStart), tuning::lengthSquaredEpsilon, V2{});
     return direction;
 }
 

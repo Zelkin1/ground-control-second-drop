@@ -16,6 +16,7 @@
 #include "mod.h"
 #include "text.h"
 #include "interface.h"
+#include "interface_internal.h"
 #include "game_object.h"
 #include "gc_application.h"
 #include "gc_drawing.h"

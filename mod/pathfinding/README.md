@@ -8,9 +8,10 @@ The pathfinding area moves the ground squads of a mission in formation. It plans
 |---|---|
 | `bridge.cpp` | the link to the game: it registers the game squads, copies their routes, and moves their units at each mover tick |
 | `maps.cpp` | the map clearance fields, and the map discs blocked by called dropships |
+| `tuning.cpp` | the tuning values of each faction |
 | `switches.cpp` | the on/off switches of the movement features (`docs/SWITCHES.md`) |
 | `workers.cpp` | the worker thread pool |
-| `route/` | path search, route following, and route smoothing |
+| `route/` | route following and route smoothing |
 | `formation/` | formation following, lanes, steering, avoidance (ORCA), detours, and the matching of members to slots |
 | `coordination/` | the predicted motion of the moving squads, and the re-routes and waits between them |
 | `groups/` | the matching of squads to the target positions of a group order |
@@ -25,12 +26,13 @@ The pathfinding area moves the ground squads of a mission in formation. It plans
 |---|---|
 | `pathfinding.h` | what the other mod areas use: unit and squad limits, the switches, the blocked map discs, the unblocked map rectangles, and the functions that pass game events to the formation movement |
 | `workers.h` | `workers::submitJob`, `workers::waitForJobs`, and `workers::stop` |
-| `sim.h` | the shared state (units, squads, map) and helpers of the pathfinding code |
-| `formation/formation.h`, `route/path_search.h`, `game/grid.h`, `groups/group_places.h`, `neural/neural.h`, `neural/distance_field.h` | the interfaces between the folders of this area |
+| `sim.h` | the shared state (units, squads) and helpers of the pathfinding code |
+| `maps.h`, `tuning.h` | the clearance tests, and the tuning values and limits that several folders of this area use |
+| `coordination/coordination.h`, `formation/formation.h`, `route/route.h`, `game/grid.h`, `game/mover_steps.h`, `groups/group_places.h`, `neural/neural.h`, `neural/distance_field.h` | the interfaces between the folders of this area |
 
 ## Allowed includes
 
-`base`, `game` (`mod/dependencies.txt`).
+`base`, `game` (`mod/dependencies.txt`). The `pathfinding/` rows of that file also list the subfolders that each subfolder may include. A file includes the header of each folder that it calls.
 
 ## Namespaces
 
@@ -39,6 +41,7 @@ The pathfinding area moves the ground squads of a mission in formation. It plans
 | `bridge::` | `bridge.cpp` |
 | `maps::` | `maps.cpp` |
 | `switches::` | `switches.cpp` |
+| `tuning::` | `tuning.cpp`, `tuning.h` |
 | `workers::` | `workers.cpp` |
 | `route::` | `route/` |
 | `form::` | `formation/`, and the formation types and limits of `formation/formation.h` |
@@ -58,7 +61,7 @@ Only `V2` and the vector helpers of `base/vector.h` are in the global namespace.
 | `bridge::start` at each core load | `bridge::stop` hands each squad back to the game movement before a core unload |
 | `bridge::installHoverTickHook` | the loader removes the hook |
 | `bridge::noteMapLoaded` at each map load clears every squad | |
-| `maps::blockMapDisc` | `maps::unblockMapDisc`; `maps::getBlockedDiscTable` lets the next core keep the discs |
+| `maps::blockMapDisc` | `maps::unblockMapDisc`; `bridge::stop` stores the discs, and `bridge::noteMapLoaded` of the next core puts them back |
 | the first `workers::submitJob` starts the worker threads | `workers::stop`, also at exit and on a crash |
 
 ## Threads

@@ -38,7 +38,7 @@ The graphics area changes the 3D scene and the fonts of the game. It changes the
 
 ## Set-up and teardown
 
-`start_core` calls each `install*` function, and the loader removes the hooks. Features that patch game memory outside their hooks undo the patch in a stop function before a core unload: `hardware::stop`, `tex::stopLarge`, `tex::stopSwitch`, `terrain::stopDetailRange`, and `beams::stopWidth`. `grass::finishBuild` waits for the grass jobs before the unload. At each map load, the core calls `grass::noteMapLoaded` and `fog::noteMapLoaded` to prepare the new map. It also calls `grass::logHiddenWeeds`, which logs the weed props left out on the previous map.
+`start_core` calls each `install*` function, and the loader removes the hooks. Features that patch game memory outside their hooks undo the patch in a stop function before a core unload: `hardware::stop` and `tex::stopSwitch`. `core::removeAllPatches` removes the code patches of `tex::installLarge`, `terrain::installDetailRange`, and `beams::installWidth`. `grass::finishBuild` waits for the grass jobs before the unload. At each map load, the core calls `grass::noteMapLoaded` and `fog::noteMapLoaded` to prepare the new map. It also calls `grass::logHiddenWeeds`, which logs the weed props left out on the previous map.
 
 ## Threads
 

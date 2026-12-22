@@ -9,6 +9,7 @@
 #include "gameplay.h"
 #include "gc_application.h"
 #include "gc_entities.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -21,14 +22,11 @@ struct Originals_ {
 
 constinit Originals_ Orig;
 
-// The hook reads `disablehitslow` from the mod config at each call.
-constinit const settings::ModConfig_ *HookConfig = nullptr;
-
 
 // `hookSpeedEffects` leaves out the slowdown while `disablehitslow` is on: it runs the speed
 // effects with the slow timer run out, then sets the timer as the game countdown would.
 void __thiscall hookSpeedEffects(void *entity) {
-    if (!HookConfig->isHitSlowdownDisabled) {
+    if (!settings::getConfig().isHitSlowdownDisabled) {
         Orig.speedEffects(entity);
         return;
     }
@@ -46,9 +44,7 @@ void __thiscall hookSpeedEffects(void *entity) {
 
 // `slow::installHook` hooks the speed effects function of the game, also while `disablehitslow`
 // is off, so that a change in the options needs no game restart.
-void slow::installHook(api::InstallHookFunction installGameHook,
-                       const settings::ModConfig_ &Config) {
-    HookConfig = &Config;
+void slow::installHook(api::InstallHookFunction installGameHook) {
     Orig.speedEffects = mod::installTypedHook<&hookSpeedEffects>(
         installGameHook, gc::speedEffectsAddress, gc::speedEffectsStolenBytes);
     if (!Orig.speedEffects)

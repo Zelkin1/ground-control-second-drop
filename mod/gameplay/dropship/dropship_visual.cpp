@@ -27,6 +27,7 @@
 #include "gc_sessions.h"
 #include "gc_entities.h"
 #include "fast_math.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -60,8 +61,7 @@ struct Originals_ {
 constinit Originals_ Orig;
 constinit EngineFade_ EngineFades[maxFadingDropships] = {};
 
-// Mod config, and the game vtable copies of `copyVtableWithSlot`, made at their first use.
-constinit const settings::ModConfig_ *VisualConfig = nullptr;
+// Game vtable copies of `copyVtableWithSlot`, made at their first use.
 constinit void **SilentEmitterVtable = nullptr;        // emitter vtable that plays no sound
 constinit void **NoDrawModelVtable = nullptr;          // model vtable that draws nothing
 
@@ -247,10 +247,10 @@ bool __thiscall hookDropshipVisualUpdate(void *visual) {
     bool isKept = Orig.dropshipVisualUpdate(visual);
     float visualSec = gc::readFloat(visual, gc::dropshipVisualAgeSec);
     if (visualSec < gc::dropshipVisualTouchdownSec)
-        return noteMovingVisual(visual, isKept, visualSec, *VisualConfig);
+        return noteMovingVisual(visual, isKept, visualSec, settings::getConfig());
     void *dropship = drop::findCalledServerShip(gc::readU16(visual, gc::specialObjectId));
     if (!dropship)
-        return noteMovingVisual(visual, isKept, visualSec, *VisualConfig);
+        return noteMovingVisual(visual, isKept, visualSec, settings::getConfig());
 
     // The visual of a destroyed dropship is removed with its server object.
     float timer = gc::readFloat(dropship, gc::serverDropshipTimer);
@@ -262,7 +262,7 @@ bool __thiscall hookDropshipVisualUpdate(void *visual) {
     // Touchdown time: the final update that starts with the visual still descending.
     fadeEngineSound(visual, visualSec, wasDescending, EngineFades, SilentEmitterVtable);
     if (visualSec <= groundHoldSec)
-        return noteMovingVisual(visual, isKept, visualSec, *VisualConfig);
+        return noteMovingVisual(visual, isKept, visualSec, settings::getConfig());
 
     // Touchdown mark: the server hook creates the landed dropship; no lower mark is replaced.
     if (timer > drop::touchdownMark)
@@ -331,10 +331,7 @@ void __thiscall hookClientEntityDeath(void *session, void *entity, const float *
 
 // `drop::installVisualHooks` hooks the game update of dropship visuals, the client model creation,
 // and the client entity death, and logs each failed hook.
-void drop::installVisualHooks(api::InstallHookFunction installGameHook,
-                              const settings::ModConfig_ &Config) {
-
-    VisualConfig = &Config;
+void drop::installVisualHooks(api::InstallHookFunction installGameHook) {
     Orig.dropshipVisualUpdate = mod::installTypedHook<&hookDropshipVisualUpdate>(
         installGameHook, gc::dropshipVisualUpdateAddress, gc::dropshipVisualUpdateStolenBytes);
     if (!Orig.dropshipVisualUpdate)

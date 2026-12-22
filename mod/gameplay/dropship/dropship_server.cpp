@@ -4,21 +4,17 @@
 // and heal units, and once it is destroyed, the server marks it for removal. The dropship timer
 // holds the state of each called dropship as one of the marks of `dropship.h`.
 //
-// Across a core reload, the landed dropship spots are rebuilt from the server dropships, and the
-// blocked-disc table, which the core unload empties, is copied to the process heap.
+// Across a core reload, the landed dropship spots are rebuilt from the server dropships, and
+// bridge.cpp stores the ground discs blocked under them.
 //
 // The gc.exe addresses, the stolen byte counts of the hooks, and the server dropship offsets are
 // in the gc_*.h headers (mod/game/).
 
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <optional>
 #include <tuple>
-#include <windows.h>
 
 #include "mod.h"
-#include "gameplay.h"
 #include "pathfinding.h"
 #include "dropship.h"
 #include "gc_dropships.h"
@@ -34,20 +30,11 @@ constexpr const char *landedDropshipType = "building_cc_dropship";
 constexpr int maxLandedDropships = 32;        // spots recorded for `drop::isLanded`; chosen
 // Bound of the squad ids that `findPlayerClient` searches. TODO: confirm that ids stay below.
 constexpr int squadIdLimit = 1024;
-// Address of the disc table copy as text, across a core reload, and its buffer size.
-constexpr const char *keptDiscsVariable = "GCSD_KEPT_DISCS";
-constexpr int addressTextSize = 32;
 
 // Type and ground center of a landed dropship that the server created.
 struct LandedDropshipSpot_ {
     const void *type;
     V2 center;
-};
-
-// Copy of the blocked-disc table in the process heap, kept across a core reload.
-struct KeptDiscTable_ {
-    int byteCount;        // table size in the core that made the copy
-    std::byte bytes[];
 };
 
 // Original game functions that the hooks of this file replace.
@@ -311,57 +298,6 @@ bool drop::isLanded(const void *type, const float *position) {
             return true;
     }
     return false;
-}
-
-
-// `drop::storeBlockedDiscs` copies the blocked-disc table, which the core unload empties, to the
-// process heap, with its address in the `GCSD_KEPT_DISCS` environment variable.
-void drop::storeBlockedDiscs() {
-    // Without a map, the copy would be restored at the next map load, into another grid.
-    if (maps::getMapName()[0] == 0)
-        return;
-
-    span<std::byte> table = maps::getBlockedDiscTable();
-    void *allocation = HeapAlloc(GetProcessHeap(), 0, sizeof(KeptDiscTable_) + table.size());
-    auto Copy = static_cast<KeptDiscTable_ *>(allocation);
-    if (!Copy) {
-        mod::writeLog("dropship: call: no memory to keep the blocked ground records across the "
-                      "core reload");
-        return;
-    }
-    Copy->byteCount = ssize(table);
-    memcpy(Copy->bytes, table.data(), table.size());
-
-    // The address is stored as text, since environment variables hold strings.
-    char text[addressTextSize];
-    snprintf(text, sizeof text, "%p", static_cast<void *>(Copy));
-    SetEnvironmentVariableA(keptDiscsVariable, text);
-}
-
-
-// `drop::restoreBlockedDiscs` moves the copy left by `drop::storeBlockedDiscs` into the table that
-// `bridge::noteMapLoaded` cleared, and frees it; only the first call after a reload finds one.
-void drop::restoreBlockedDiscs() {
-    char text[addressTextSize];
-    int length = static_cast<int>(GetEnvironmentVariableA(keptDiscsVariable, text, sizeof text));
-    if (length == 0 || length >= addressTextSize)
-        return;
-
-    // Cleared first, so that a later map load cannot find the address of the freed copy.
-    SetEnvironmentVariableA(keptDiscsVariable, nullptr);
-    void *address = nullptr;
-    if (sscanf(text, "%p", &address) != 1 || !address)
-        return;
-    auto Copy = static_cast<KeptDiscTable_ *>(address);
-
-    // A copy from a core built with another table layout would be misread; it is dropped.
-    span<std::byte> table = maps::getBlockedDiscTable();
-    bool isSameLayout = Copy->byteCount == ssize(table);
-    if (isSameLayout)
-        memcpy(table.data(), Copy->bytes, table.size());
-    HeapFree(GetProcessHeap(), 0, Copy);
-    mod::writeLog("dropship: call: blocked ground records %s after the core load",
-                  isSameLayout ? "restored" : "dropped (other layout)");
 }
 
 

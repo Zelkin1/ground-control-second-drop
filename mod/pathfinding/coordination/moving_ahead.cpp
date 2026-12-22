@@ -17,6 +17,8 @@
 
 #include "sim.h"
 #include "formation.h"
+#include "coordination.h"
+#include "tuning.h"
 #include "motion_prediction.h"
 #include "trial_routes.h"
 
@@ -240,7 +242,7 @@ bool isCapsuleBeside(const coord::Capsule_ &PassingCapsule,
 
 
 // `measurePassSec` returns the predicted time when the passing squad on `Route` leaves the side
-// of the passed squad, or `form::largeValue` if not before an arrival or the horizon.
+// of the passed squad, or `tuning::largeValue` if not before an arrival or the horizon.
 float measurePassSec(const sim::Squad_ &PassingSquad,
                      const coord::TrialRoute_ &Route,
                      const coord::PredictedMotion_ &PassedSquadMotion) {
@@ -264,7 +266,7 @@ float measurePassSec(const sim::Squad_ &PassingSquad,
 
         isBesideOnce = isBesideOnce || isBeside;
     }
-    return form::largeValue;
+    return tuning::largeValue;
 }
 
 
@@ -364,7 +366,7 @@ bool shouldYieldTo(const sim::Squad_ &YieldingSquad,
         coord::predictMotionWithoutMargin(PassingSquad), coord::predictSquadMotion(YieldingSquad));
     float passingWaitSec = PassingSquadPrediction.totalSec;
     if (passingWaitSec <= 0 || PassingSquadPrediction.isMetWhileWaiting)
-        passingWaitSec = form::largeValue;
+        passingWaitSec = tuning::largeValue;
 
     float yieldingWaitSec = YieldingSquadPrediction.totalSec;
     bool shouldYield = yieldingWaitSec < passingWaitSec;
@@ -379,7 +381,7 @@ bool shouldYieldTo(const sim::Squad_ &YieldingSquad,
 // `coord::avoidMovingAhead` decides each tick, with `--squadscoordination` and `--smoothroute`,
 // how `Squad` meets nearby squads: reroute around parking ones, pass, reroute, or yield.
 void coord::avoidMovingAhead(sim::Squad_ &Squad) {
-    Squad.yieldSpeedCap = form::noLimit;
+    Squad.yieldSpeedCap = tuning::noLimit;
     bool isCoordinationOn = switches::IsSquadCoordinationOn && switches::IsSmoothRouteOn;
     if (!isCoordinationOn || sim::ActiveAvoidMode != sim::AvoidMode::COORD ||
         Squad.state != sim::SquadState::MOVING) {

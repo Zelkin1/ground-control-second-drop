@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "core_api.h"
 #include "gc_drawing.h"
 
 // Fog of war (fog_of_war.cpp and fog_minimap.cpp).
@@ -44,5 +45,9 @@ void drawModelsByLight(gc::DrawModelListFunction drawModels,
 // `fog::drawImageWithCover` draws the 2D item `item` through `drawImage`; for the queued minimap
 // image, with `fog_of_war` on, it draws the image opaque, then the minimap cover over it.
 void drawImageWithCover(gc::DrawImageFunction drawImage, void *renderer, void *item);
+
+// `fog::installMinimapHook` hooks the minimap draw (0x4c92f0), so that with `fog_of_war` on, a
+// cover darkens the minimap as the fog darkens the terrain. Logs a failure.
+void installMinimapHook(api::InstallHookFunction installGameHook);
 
 }

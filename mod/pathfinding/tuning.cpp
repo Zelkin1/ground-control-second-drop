@@ -1,16 +1,16 @@
-// This file holds the driving parameters of each faction, which `form::getTuning` returns.
-// `form::FactionTuning_` (formation.h) describes each parameter.
+// This file holds the driving parameters of each faction, which `tuning::getForType` returns.
+// `tuning::FactionTuning_` (tuning.h) describes each parameter.
 
 #include <array>
 
-#include "formation.h"
+#include "tuning.h"
 
 using namespace std;
 
 namespace {
 
 // Rows in `sim::Faction` order, from parameter scans (docs/PARAMETERS.md, "Faction tuning").
-constexpr array<form::FactionTuning_, static_cast<int>(sim::Faction::COUNT)> factionsTuning = {{
+constexpr array<tuning::FactionTuning_, static_cast<int>(sim::Faction::COUNT)> factionsTuning = {{
     // Crayven.
     {
         .brakeLookSec = 0.4f,
@@ -55,8 +55,8 @@ constexpr array<form::FactionTuning_, static_cast<int>(sim::Faction::COUNT)> fac
 }        // --------------------- END namespace ---------------------
 
 
-// `form::getTuning` returns the table row for the faction of `Type`.
-const form::FactionTuning_ &form::getTuning(const sim::UnitType_ &Type) {
+// `tuning::getForType` returns the table row for the faction of `Type`.
+const tuning::FactionTuning_ &tuning::getForType(const sim::UnitType_ &Type) {
     int factionIndex = static_cast<int>(Type.faction);
     return factionsTuning[factionIndex];
 }

@@ -4,13 +4,12 @@
 #pragma once
 
 #include "core_api.h"
-#include "settings.h"
 
 namespace music {
 
-// `music::installHook` hooks the fade-out of the loading music (0x4a4d00) and stores `Config`, so
-// that the music repeats while `music_loop` is on. Without the hook, the game fades it out.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+// `music::installHook` hooks the fade-out of the loading music (0x4a4d00), so that the music
+// repeats while `music_loop` is on. Without the hook, the game fades it out.
+void installHook(api::InstallHookFunction installGameHook);
 
 }
 
@@ -18,6 +17,6 @@ namespace voice {
 
 // `voice::installHook` hooks the announcement update (0x4c3070), so that announcements play
 // at `ai_voice_volume`; only a working hook adds the AI voice slider to the General options page.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+void installHook(api::InstallHookFunction installGameHook);
 
 }

@@ -7,7 +7,7 @@ mod/core/game_textures.cpp game_tex::installHooks
 mod/core/overlay.cpp overlay::installHook
 mod/gameplay/apc_exit.cpp apc::installHooks
 mod/gameplay/crush.cpp crush::installHook
-mod/gameplay/dropship/dropship_call.cpp drop::installCallHooks
+mod/gameplay/dropship/dropship_call.cpp drop::installHooks
 mod/gameplay/dropship/dropship_faction.cpp drop::installFactionFix
 mod/gameplay/dropship/dropship_guard.cpp drop::installGuardHooks
 mod/gameplay/dropship/dropship_heal.cpp drop::installHealHooks
@@ -39,13 +39,10 @@ mod/sound/music_loop.cpp music::installHook
 mod/game/gc_sessions.h getMemberIds
 mod/game/gc_squads.h getSquadMembers
 
-## Code patch installers and removers: each passes its own patch table to `core::installPatches` or `core::removePatches`.
+## Code patch installers: each passes its own patch table to `core::installPatches`.
 mod/graphics/effects/heal_beams.cpp beams::installWidth
 mod/graphics/terrain/terrain_detail.cpp terrain::installDetailRange
 mod/graphics/textures/large_textures.cpp tex::installLarge
-mod/graphics/effects/heal_beams.cpp beams::stopWidth
-mod/graphics/terrain/terrain_detail.cpp terrain::stopDetailRange
-mod/graphics/textures/large_textures.cpp tex::stopLarge
 
 ## Loader hooks: each runs a different game function, then passes its own event to the core.
 mod/loader/hooks.cpp hookGroupPositions
@@ -138,7 +135,7 @@ simulator/src/scenarios.cpp setBoarding
 mod/pathfinding/formation/formation.cpp measureSwapCoordinates
 mod/pathfinding/formation/formation.cpp setStartOffsets
 simulator/src/training_orders.cpp hasOrderedSquad
-mod/main/settings.cpp settings::findIndex
+mod/core/config.cpp settings::findIndex
 tools/mod/write_switches_doc.cpp checkUniqueSettingNames
 mod/gameplay/apc_exit.cpp findCarrier
 mod/gameplay/squad_boarding.cpp boardWholeSquad
@@ -188,19 +185,19 @@ mod/pathfinding/sim.h getClosestCellPoint
 simulator/src/training_orders.cpp drawDirection
 
 ## Opposite edits: each pair undoes or reverses the edit of the other.
-mod/pathfinding/route/path_search.cpp insertOpen
-mod/pathfinding/route/path_search.cpp closeNode
+simulator/src/path_search.cpp insertOpen
+simulator/src/path_search.cpp closeNode
 mod/interface/menu/resolution.cpp runGameChange
 mod/interface/menu/resolution.cpp res::stop
 mod/pathfinding/maps.cpp lowerMapClearance
 mod/pathfinding/maps.cpp raiseMapClearance
-mod/gameplay/dropship/dropship_server.cpp drop::storeBlockedDiscs
-mod/gameplay/dropship/dropship_server.cpp drop::restoreBlockedDiscs
+mod/pathfinding/bridge.cpp storeBlockedDiscs
+mod/pathfinding/bridge.cpp restoreBlockedDiscs
 mod/graphics/textures/texture_switch.cpp tex::installSwitch
 mod/graphics/textures/texture_switch.cpp tex::stopSwitch
 
 ## Key tests: the force-fire key counts while held, and the retreat key only on a fresh press.
-mod/interface/ui/force_fire_ring.cpp isForceFireKeyDown
+mod/gameplay/force_fire_ring.cpp isForceFireKeyDown
 mod/gameplay/dropship/dropship_guard.cpp isRetreatKeyPressed
 
 ## Model tree walks: each runs its own edit on a model and its parts, the animation time or the effects.
@@ -208,8 +205,8 @@ mod/gameplay/dropship/dropship_visual.cpp holdModelAnimation
 mod/gameplay/dropship/dropship_visual.cpp detachModelEffects
 
 ## Setting parsers: one reads a whole number, the other a number with a fraction, each with its own log format.
-mod/main/config.cpp applyWholeNumber
-mod/main/config.cpp applyFloat
+mod/core/config.cpp applyWholeNumber
+mod/core/config.cpp applyFloat
 
 ## Trial route checks: one checks a reroute of one squad, the other of both squads of a head-on pair.
 mod/pathfinding/coordination/trial_routes.cpp checkSingleRoute
@@ -232,8 +229,8 @@ mod/pathfinding/groups/group_places.cpp compareFrontFirst
 mod/pathfinding/groups/group_places.cpp compareLeftFirst
 
 ## Outline trace helpers: one reads a cell, the other builds a corner point.
-mod/pathfinding/route/path_search.cpp makeTraceCorner
-mod/pathfinding/route/path_search.cpp readTraceCell
+simulator/src/path_search.cpp makeTraceCorner
+simulator/src/path_search.cpp readTraceCell
 
 ## Slider callbacks: each fills a slider with its own English and French labels.
 mod/interface/ui/ui_scale.cpp prepareMenuSlider

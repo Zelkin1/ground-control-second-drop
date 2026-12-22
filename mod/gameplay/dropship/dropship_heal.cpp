@@ -11,13 +11,13 @@
 #include <cstdint>
 
 #include "mod.h"
-#include "gameplay.h"
 #include "dropship.h"
 #include "fast_math.h"
 #include "gc_dropships.h"
 #include "gc_sessions.h"
 #include "gc_entities.h"
 #include "gc_drawing.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -72,7 +72,7 @@ bool __thiscall hookHealerUpdate(void *healer) {
     // For a dead entity, the game update runs, so that the container deletes the healer.
     bool hasMover = gc::readPointer(entity, gc::entityMover) != nullptr;
     bool isLivingCommandApc = hasMover && (gc::readByte(entity, gc::entityIsAlive) != 0);
-    if (!isLivingCommandApc || !drop::isCallOn()) {
+    if (!isLivingCommandApc || !settings::getConfig().areCalledDropshipsOn) {
         bool isHealerKept = Orig.healerUpdate(healer);
         return isHealerKept;
     }
@@ -103,7 +103,7 @@ uint32_t __thiscall hookSetPower(void *clientEntity, int hitPoints) {
 
     // With `dropship_reinforce` off, the setter runs alone, as in the base game.
     const void *type = gc::readPointer(clientEntity, gc::clientEntityType);
-    if (!drop::isCallOn() || !model || !drop::isAircraftType(type))
+    if (!settings::getConfig().areCalledDropshipsOn || !model || !drop::isAircraftType(type))
         return result;
 
     int maxHitPoints = gc::readI16(clientEntity, gc::clientEntityMaxHitPoints);

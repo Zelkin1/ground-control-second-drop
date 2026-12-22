@@ -2,7 +2,8 @@
 // each other.
 
 #include "sim.h"
-#include "formation.h"
+#include "coordination.h"
+#include "tuning.h"
 
 using namespace std;
 
@@ -30,8 +31,8 @@ constexpr float maxSpeedCapWaitSec = 15.0f;        // longest wait before a susp
 tuple<float, float, float, float> coord::measureShape(const sim::Squad_ &Squad) {
     float frontM = 0;
     float halfWidthM = 0;
-    float topSpeed = form::largeValue;
-    float rearProgress = form::largeValue;
+    float topSpeed = tuning::largeValue;
+    float rearProgress = tuning::largeValue;
 
     for (const sim::Unit_ &Member : sim::getSquadMembers(Squad)) {
         float radius = Member.type->radius;
@@ -49,7 +50,7 @@ tuple<float, float, float, float> coord::measureShape(const sim::Squad_ &Squad) 
 void coord::coordinateSquads() {
     for (sim::Squad_ &Squad : span(sim::Squads, sim::SquadCount)) {
         Squad.ignoreCoordinationSec -= sim::TickSec;
-        Squad.speedCap = switches::IsSquadCoordinationOn ? Squad.yieldSpeedCap : form::noLimit;
+        Squad.speedCap = switches::IsSquadCoordinationOn ? Squad.yieldSpeedCap : tuning::noLimit;
 
         // The wait timer runs on the yield cap even while coordination is suspended.
         if (Squad.speedCap < waitingSpeedCap)
@@ -63,6 +64,6 @@ void coord::coordinateSquads() {
             Squad.ignoreCoordinationSec = suspensionSec;
         }
         if (Squad.ignoreCoordinationSec > 0)
-            Squad.speedCap = form::noLimit;
+            Squad.speedCap = tuning::noLimit;
     }
 }

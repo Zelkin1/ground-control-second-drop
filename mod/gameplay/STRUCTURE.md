@@ -1,5 +1,7 @@
 # Structure of gameplay/
 
+The [map of mod/](../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that an entry point reads or writes, and the names in parentheses are the file variables that it passes to a helper. Only entry points name file variables. `tools/list_function_links.py` prints the same links from the code.
 
 ```
@@ -7,17 +9,17 @@ Calls from outside the folder:
 core.cpp -- apc::installHooks --> apc_exit.cpp
 core.cpp -- crush::installHook, crush::noteFrame --> crush.cpp
 core.cpp -- slow::installHook --> hit_slowdown.cpp
+dropship_call.cpp -- fire::drawRings --> force_fire_ring.cpp
 core.cpp -- reverse_order::installHook --> reverse_order.cpp
 core.cpp -- budget::installHook --> search_budget.cpp
 core.cpp -- boarding::noteFrame --> squad_boarding.cpp
 
 Calls between the files: none.
-Variables shared between the files and with other folders:
-  Config (core.cpp), the mod settings: hit_slowdown.cpp and reverse_order.cpp store its address in
-    HookConfig, and their hooks read its fields at each call
+Variables shared between the files and with other folders: none.
 Includes between the files:
   apc_exit.cpp includes gameplay.h
   crush.cpp includes gameplay.h
+  force_fire_ring.cpp includes gameplay.h
   hit_slowdown.cpp includes gameplay.h
   reverse_order.cpp includes gameplay.h
   search_budget.cpp includes gameplay.h
@@ -51,23 +53,33 @@ noteFrame: CrushListLengths, Vehicles, FootUnits, RunOvers
 installHook: Orig -- writeLog (mod.h)
 ```
 
+## force_fire_ring.cpp: draws the reach rings of the selected artillery squads while the force-fire key is held
+
+```
+drawRings: KeptRingTexture, RingSetCount, RingSets -- getOrLoad (game_textures.cpp), drawGroundRing (gc_markers.cpp)
+  |-- isForceFireKeyDown
+  |-- measureSquadReach -- getLaunchHeightM
+  |-- shapeArcOutline -- findArcReachM, getGroundOutlinePoints (gc_markers.cpp)
+  `-- takeRing(RingSets, RingSetCount) -- buildGroundOutline (gc_markers.cpp)
+```
+
 ## hit_slowdown.cpp: leaves out the slowdown of units that take damage
 
 ```
-hookSpeedEffects: HookConfig, Orig
-installHook: HookConfig, Orig -- writeLog (mod.h)
+hookSpeedEffects: Orig -- getConfig (config.cpp)
+installHook: Orig -- writeLog (mod.h)
 ```
 
 ## reverse_order.cpp: notes the move orders given with the reverse key held
 
 ```
-hookOrderMove: HookConfig, Orig, ReverseQueuedMoveCount, ReverseQueuedMoves -- noteMoveOrder (bridge.cpp)
+hookOrderMove: Orig, ReverseQueuedMoveCount, ReverseQueuedMoves -- getConfig (config.cpp), noteMoveOrder (bridge.cpp)
   `-- takeReverseMove(ReverseQueuedMoves, ReverseQueuedMoveCount)
-hookQueueMove: HookConfig, Orig, ReverseQueuedMoveCount, ReverseQueuedMoves
+hookQueueMove: Orig, ReverseQueuedMoveCount, ReverseQueuedMoves -- getConfig (config.cpp)
   |-- takeReverseMove(ReverseQueuedMoves, ReverseQueuedMoveCount)
   `-- addReverseMove(ReverseQueuedMoves, ReverseQueuedMoveCount)
         `-- takeReverseMove
-installHook: HookConfig, Orig, ReverseQueuedMoveCount -- writeLog (mod.h)
+installHook: Orig, ReverseQueuedMoveCount -- writeLog (mod.h)
 ```
 
 ## search_budget.cpp: raises the node budget of the game's squad route search

@@ -20,10 +20,10 @@ The switches that exist only in the simulator are in [SIMULATOR_SWITCHES.md](SIM
 
 | Switch | Default | What it does | Code |
 |---|---|---|---|
-| `--squadboarding` | false (mod: true) | When one member of a squad boards an APC, the other members that drive to it board at once. | squad_boarding.cpp |
+| `squadboarding` | true | When one member of a squad boards an APC, the other members that drive to it board at once. | squad_boarding.cpp |
 | `--formationboarding` | false (mod: true) | It acts only in the form and coord modes. A squad that gets an order to board an APC drives to it in formation, on a formation route that does not go around that APC. A member boards when it comes within 2 APC radii of the APC center. When the APC moves more than 2 APC radii away from the route end, the squad plans a new formation route to the current position of the APC, at most once per second, and keeps chasing it in formation. When the formation anchor reaches the APC, the members that are still outside chase the APC as in the original game. | bridge.cpp, stamping.cpp |
 | `--crush` | true | A fast vehicle kills the enemy infantry that it drives over. Tanks and hovercraft do not steer around enemy infantry, their routes do not go around parked enemy infantry, and they can park on top of it. Enemy infantry still steers around them, and does all of the avoidance itself. | crush.cpp, avoidance.cpp, stamping.cpp, sim.h |
-| `--boardingactivetest` | true | Squad boarding skips the units that the game marks inactive. When off, it tests only that a unit is alive and rides in no carrier, as in earlier releases. | squad_boarding.cpp |
+| `boardingactivetest` | true | Squad boarding skips the units that the game marks inactive. When off, it tests only that a unit is alive and rides in no carrier, as in earlier releases. | squad_boarding.cpp |
 
 ## Called dropships
 

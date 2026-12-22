@@ -6,8 +6,9 @@ hook as a `<name>Address` and `<name>StolenBytes` pair, or in the older snake_ca
 `<name>_address` and `<name>_stolen_bytes` pair. For each pair, the tool decodes the
 game code and reports a stolen byte count that cuts an instruction, falls outside the limits of
 patch.cpp, or moves a relative branch: in the trampoline, that branch would reach a wrong target.
-It also compares the gc.exe timestamp with `gc::exeTimestamp`. The addresses would be wrong for
-another build.
+It also reports two hooks whose stolen bytes overlap, because the second one would copy the jump of
+the first into its trampoline. It also compares the gc.exe timestamp with `gc::exeTimestamp`. The
+addresses would be wrong for another build.
 
 Usage:
   python -I tools/mod/check_hooks.py
@@ -125,6 +126,20 @@ def check_hook(image, address, stolen_count):
     return problems, listing
 
 
+def find_overlaps(hooks):
+    """`find_overlaps` returns a text line for each pair of `hooks` whose stolen bytes overlap."""
+    problems = []
+    end = 0
+    for name, address, stolen_count in sorted(hooks, key=lambda hook: hook[1]):
+        if address < end:
+            problems.append(f"{name} ({address:#x}) overlaps the stolen bytes of {previous_name}, "
+                            f"which end at {end:#x}")
+        if address + stolen_count > end:
+            end = address + stolen_count
+            previous_name = name
+    return problems
+
+
 def main():
     """`main` runs all checks, prints each failure, and returns the exit status."""
     text = read_game_headers()
@@ -154,6 +169,10 @@ def main():
             print(f"  {problem}")
         for line in listing:
             print(f"    {line}")
+
+    for problem in find_overlaps(hooks):
+        print(problem)
+        is_valid = False
 
     result = "all hooks pass" if is_valid else "some hooks fail"
     print(f"{len(hooks)} hooks checked against {gcdis.EXE_PATH}: {result}")

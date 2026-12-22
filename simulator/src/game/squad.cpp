@@ -4,6 +4,9 @@
 
 #include "simulator.h"
 #include "formation.h"
+#include "coordination.h"
+#include "mover_steps.h"
+#include "tuning.h"
 #include "gc_movement.h"
 #include "neural.h"
 #include "distance_field.h"
@@ -539,12 +542,12 @@ void squad::orderMove(sim::Squad_ &squad, V2 destination) {
     memset(squad.areParkingSquadsAvoided, 0, sizeof squad.areParkingSquadsAvoided);
     memset(squad.areMovingSquadsAvoided, 0, sizeof squad.areMovingSquadsAvoided);
     for (int i = 0; i < sim::maxSquads; i++) {
-        squad.squadsRecentYieldSec[i] = -form::largeValue;
+        squad.squadsRecentYieldSec[i] = -tuning::largeValue;
     }
-    squad.recentPassTrialSec = -form::largeValue;
-    squad.recentCarrierReplanSec = -form::largeValue;
+    squad.recentPassTrialSec = -tuning::largeValue;
+    squad.recentCarrierReplanSec = -tuning::largeValue;
     squad.isMoveAheadReroute = false;
-    squad.yieldSpeedCap = form::noLimit;
+    squad.yieldSpeedCap = tuning::noLimit;
     squad.yieldToIndex = sim::noSquad;
 
     sim::startRouteSearch(squad);

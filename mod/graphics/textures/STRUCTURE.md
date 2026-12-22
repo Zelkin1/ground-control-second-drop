@@ -1,10 +1,12 @@
 # Structure of graphics/textures/
 
+The [map of mod/](../../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that an entry point reads or writes, and the names in parentheses are the file variables that it passes to a helper. Only entry points name file variables. `tools/list_function_links.py` prints the same links from the code.
 
 ```
 Calls from outside the folder:
-core.cpp     -- tex::installLarge, tex::stopLarge --> large_textures.cpp
+core.cpp     -- tex::installLarge --> large_textures.cpp
 core.cpp     -- tex::installSwitch, tex::noteSwitchFrame, tex::stopSwitch --> texture_switch.cpp
 hd_fonts.cpp -- tex::isOriginalMode --> texture_switch.cpp
 
@@ -16,8 +18,7 @@ Includes between the files: none.
 ## large_textures.cpp: raises the size limits of the 3D texture load
 
 ```
-installLarge: IsPatched -- installPatches (code_patch.cpp), writeLog (mod.h)
-stopLarge: IsPatched -- removePatches (code_patch.cpp)
+installLarge -- installPatches (code_patch.cpp), writeLog (mod.h)
 ```
 
 ## texture_switch.cpp: switches between the game textures and the replacement textures

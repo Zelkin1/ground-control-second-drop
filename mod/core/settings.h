@@ -1,5 +1,5 @@
 // This header exposes the mod settings to the rest of the mod: the `ModConfig_` values, the
-// settings table of settings.cpp, and the functions that read and write gcsd_settings.ini
+// settings table (mod/main/settings.cpp), and the functions that read and write gcsd_settings.ini
 // (config.cpp). Each table row gives the name, value type, default, and value range of a setting,
 // and the page and labels of its control in the game options. The options pages
 // (mod_options.cpp) and the generator of docs/SWITCHES.md
@@ -70,9 +70,11 @@ struct ModConfig_ {
     bool isTerrainRendererOn = {};           // terrain drawn by the mod, one draw per tile texture
     bool areGameWeedsHidden = {};            // weed props of the mission maps left out at map load
     // Gameplay and dropships
-    bool isHitSlowdownDisabled = {};             // damage does not slow units
-    bool areCalledDropshipsOn = {};              // dropship call, and reinforcement and heal near
-                                                 // called dropships
+    bool isSquadBoardingOn = {};             // a whole squad boards an APC with its first member
+    bool isBoardingActiveTestOn = {};        // squad boarding skips units marked inactive
+    bool isHitSlowdownDisabled = {};         // damage does not slow units
+    bool areCalledDropshipsOn = {};          // dropship call, and reinforcement and heal near
+                                             // called dropships
     bool isDropshipCallExploredOnly = {};        // dropships called only onto explored ground
     int dropshipDownwashPercent = {};            // outward push on the grass around landing and
                                                  // departing dropships; 0: none
@@ -158,6 +160,10 @@ inline void *getField(const Setting_ &Row, ModConfig_ &Config) {
     return field;
 }
 
+// `settings::getConfig` returns the settings in use. A hook calls it at each of its runs, so that
+// a change in the options needs no game restart. Before `settings::load`, only the log is on.
+const ModConfig_ &getConfig();
+
 // `settings::findIndex` returns the table index of the setting `name`, or -1 for an
 // unknown name.
 int findIndex(const char *name);
@@ -166,13 +172,13 @@ int findIndex(const char *name);
 // 0 for an unknown name. The setting must have a default.
 float findDefaultNumber(const char *name);
 
-// `settings::load` applies each table default to `Config` or a switch, without log lines, then
-// each "name = value" line of gcsd_settings.ini, and passes the lines it uses to the options page.
-void load(ModConfig_ &Config);
+// `settings::load` applies each table default without log lines, then each "name = value" line of
+// gcsd_settings.ini, and passes the row index and value of each line it applied to `noteValue`.
+void load(void (*noteValue)(int index, const char *value));
 
-// `settings::applyValue` sets the table row `Row` to `value` in `Config` or a switch. It logs and
+// `settings::applyValue` sets the setting or switch of the table row `Row` to `value`. It logs and
 // returns false for an unusable value; only a scale or resolution setting is then turned off.
-[[nodiscard]] bool applyValue(const Setting_ &Row, const char *value, ModConfig_ &Config);
+[[nodiscard]] bool applyValue(const Setting_ &Row, const char *value);
 
 // `settings::saveLine` writes "`name` = `value`" into gcsd_settings.ini over each line that sets
 // `name`, or at the end. On a failed write, it logs and returns false, with the file unchanged.

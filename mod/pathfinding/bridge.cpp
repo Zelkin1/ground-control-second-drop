@@ -8,6 +8,8 @@
 // executable, are in the mod/game/gc_*.h headers.
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <span>
 #include <windows.h>
@@ -20,7 +22,10 @@
 #include "gc_squads.h"
 #include "sim.h"
 #include "formation.h"
-#include "neural.h"
+#include "coordination.h"
+#include "mover_steps.h"
+#include "maps.h"
+#include "tuning.h"
 #include "fast_math.h"
 #include "workers.h"
 
@@ -39,6 +44,9 @@ constexpr int maxUnitTypes = 128;        // most unit types that the bridge keep
 // A mission runs while a squad updated more recently than this.
 constexpr int missionUpdateMs = 1000;
 constexpr float teleportLogIntervalSec = 1.0f;
+// Environment variable with the address of the `KeptDiscTable_` as text, and its buffer size.
+constexpr const char *keptDiscsVariable = "GCSD_KEPT_DISCS";
+constexpr int addressTextSize = 32;
 
 // Links a game squad to the pathfinding squad with the same index in `sim::Squads`.
 struct SquadSlot_ {
@@ -78,6 +86,12 @@ struct RouteSearch_ {
 struct NewRoute_ {
     V2 points[sim::maxWaypoints] = {};        // ends at the destination, without the start
     int count = 0;                            // points in use
+};
+
+// Copy of the blocked disc records in the process heap, which outlives a core reload.
+struct KeptDiscTable_ {
+    int byteCount;        // table size in the core that made the copy
+    std::byte bytes[];
 };
 
 // Original game functions that the hooks of this file replace.
@@ -709,13 +723,14 @@ void finishRouteSearch(sim::Squad_ &Squad,
                        double clockSec,
                        bool isFound) {
 
+    // One route point stays free for the start position that the set-up adds.
+    float searchPath[2 * (sim::maxWaypoints - 1)];
     V2 routePoints[sim::maxWaypoints];
     int pointCount = 0;
     if (isFound)
-        pointCount =
-            gc::getSearchPath(Search.request, span(sim::PathPoints, 2 * (sim::maxWaypoints - 1)));
+        pointCount = gc::getSearchPath(Search.request, searchPath);
     for (int i = 0; i < pointCount; i++) {
-        routePoints[i] = sim::getPairPoint(sim::PathPoints, i);
+        routePoints[i] = sim::getPairPoint(searchPath, i);
     }
     cancelRouteSearch(Squad, Search);
 
@@ -884,11 +899,11 @@ void startFormation(sim::Squad_ &Squad,
     Squad.isSettled = false;
     ranges::fill(Squad.areParkingSquadsAvoided, false);
     ranges::fill(Squad.areMovingSquadsAvoided, false);
-    ranges::fill(Squad.squadsRecentYieldSec, -form::largeValue);
-    Squad.recentPassTrialSec = -form::largeValue;
-    Squad.recentCarrierReplanSec = -form::largeValue;
+    ranges::fill(Squad.squadsRecentYieldSec, -tuning::largeValue);
+    Squad.recentPassTrialSec = -tuning::largeValue;
+    Squad.recentCarrierReplanSec = -tuning::largeValue;
     Squad.isMoveAheadReroute = false;
-    Squad.yieldSpeedCap = form::noLimit;
+    Squad.yieldSpeedCap = tuning::noLimit;
     Squad.yieldToIndex = sim::noSquad;
 
     Squad.facing = facing;
@@ -934,7 +949,6 @@ void beginFrame(double clockSec) {
     sim::TickSec = gc::readFrameSec();
     sim::NowSec += sim::TickSec;
     clearStampLeaks(clockSec);
-    neural::FrameCount++;
 
     // Each route search takes at most one step per frame.
     for (int i = 0; i < sim::maxSquads; i++) {
@@ -1109,6 +1123,57 @@ void __thiscall hookHoverTick(void *mover) {
         Orig.hoverTick(mover);
 }
 
+
+// `storeBlockedDiscs` copies the records of the ground discs blocked under called dropships to the
+// process heap, with the address in an environment variable: the core unload empties them.
+void storeBlockedDiscs() {
+    // Without a map, the copy would be restored at the next map load, into another grid.
+    if (maps::getMapName()[0] == 0)
+        return;
+
+    span<std::byte> table = maps::getBlockedDiscTable();
+    void *allocation = HeapAlloc(GetProcessHeap(), 0, sizeof(KeptDiscTable_) + table.size());
+    auto Copy = static_cast<KeptDiscTable_ *>(allocation);
+    if (!Copy) {
+        mod::writeLog("bridge: no memory to keep the blocked ground records across the "
+                      "core reload");
+        return;
+    }
+    Copy->byteCount = ssize(table);
+    memcpy(Copy->bytes, table.data(), table.size());
+
+    // The address is stored as text, since environment variables hold strings.
+    char text[addressTextSize];
+    snprintf(text, sizeof text, "%p", static_cast<void *>(Copy));
+    SetEnvironmentVariableA(keptDiscsVariable, text);
+}
+
+
+// `restoreBlockedDiscs` moves the copy that `storeBlockedDiscs` made before a core reload into the
+// disc records, and frees it. Only the first map load after a reload finds a copy.
+void restoreBlockedDiscs() {
+    char text[addressTextSize];
+    int length = static_cast<int>(GetEnvironmentVariableA(keptDiscsVariable, text, sizeof text));
+    if (length == 0 || length >= addressTextSize)
+        return;
+
+    // Cleared first, so that a later map load cannot find the address of the freed copy.
+    SetEnvironmentVariableA(keptDiscsVariable, nullptr);
+    void *address = nullptr;
+    if (sscanf(text, "%p", &address) != 1 || !address)
+        return;
+    auto Copy = static_cast<KeptDiscTable_ *>(address);
+
+    // A copy from a core built with another table layout would be misread; it is dropped.
+    span<std::byte> table = maps::getBlockedDiscTable();
+    bool isSameLayout = Copy->byteCount == ssize(table);
+    if (isSameLayout)
+        memcpy(table.data(), Copy->bytes, table.size());
+    HeapFree(GetProcessHeap(), 0, Copy);
+    mod::writeLog("bridge: blocked ground records %s after the core load",
+                  isSameLayout ? "restored" : "dropped (other layout)");
+}
+
 }        // --------------------- END namespace ---------------------
 
 
@@ -1119,7 +1184,6 @@ constinit float sim::NowSec = 0;
 constinit float sim::TickSec = 0;
 constinit int sim::UnitCount = 0;
 constinit int sim::SquadCount = 0;
-constinit float sim::PathPoints[2 * sim::maxWaypoints] = {};
 constinit sim::AvoidMode sim::ActiveAvoidMode = sim::AvoidMode::COORD;
 
 
@@ -1292,8 +1356,8 @@ void bridge::noteSquadDestroyed(void *squad) {
 }
 
 
-// `bridge::stop` ends the route searches before a core reload, and stops every formation member
-// in place like the game squad stop, so that the game sees it arrive instead of taking over.
+// `bridge::stop` ends the route searches before a core reload, stops every formation member in
+// place, so that the game sees it arrive instead of taking over, and stores the blocked discs.
 void bridge::stop() {
     for (int i = 0; i < sim::maxSquads; i++) {
         cancelRouteSearch(sim::Squads[i], RouteSearches[i]);
@@ -1311,6 +1375,7 @@ void bridge::stop() {
         }
         mod::writeLog("bridge: squad %d: stopped for the core reload", i);
     }
+    storeBlockedDiscs();
 }
 
 
@@ -1326,7 +1391,9 @@ void bridge::noteMapLoaded(const char *name) {
 
     // The game could reuse the address of a type object. TODO: confirm when it frees them.
     UnitTypeCache.count = 0;
-    neural::resetPathing();
     maps::selectMapClearance(name);
     mod::writeLog("bridge: map %s loaded", name);
+
+    // `maps::selectMapClearance` clears the disc records, which a restore before it would lose.
+    restoreBlockedDiscs();
 }

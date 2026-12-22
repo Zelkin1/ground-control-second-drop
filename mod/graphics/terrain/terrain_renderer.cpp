@@ -29,6 +29,7 @@
 #include "gc_screen.h"
 #include "scene_view.h"
 #include "timer.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -121,9 +122,6 @@ constinit TerrainDraw_ TerrainDraw;
 constinit TileRecord_ Tiles[maxTiles] = {};        // tiles recorded by the walk
 // Vertices of one draw, `tileVertexCount` per tile, indexed by `TerrainDraw.indices`.
 constinit TerrainVertex_ TileVertices[maxDrawTiles * tileVertexCount] = {};
-
-// Mod config. The walk hook reads its `terrain_renderer` setting at each terrain draw.
-const settings::ModConfig_ *RendererConfig;
 
 
 // `findUsableDevice` returns the Direct3D device for the current terrain draw, or `nullptr` when
@@ -470,7 +468,7 @@ void __thiscall hookWalk(void *terrain,
     IDirect3DDevice7 *Device = nullptr;
     if (isRoot) {
         TerrainDraw.tileCount = 0;
-        Device = findUsableDevice(terrain, *RendererConfig);
+        Device = findUsableDevice(terrain, settings::getConfig());
         TerrainDraw.isCollecting = Device != nullptr;
     }
     TerrainDraw.walkDepth++;
@@ -490,10 +488,7 @@ void __thiscall hookWalk(void *terrain,
 
 // `terrain::installRenderer` hooks the tile draw and walk even with `terrain_renderer` off, so
 // that an options change needs no restart. The walk is not hooked when the tile draw hook fails.
-void terrain::installRenderer(api::InstallHookFunction installGameHook,
-                              const settings::ModConfig_ &Config) {
-
-    RendererConfig = &Config;
+void terrain::installRenderer(api::InstallHookFunction installGameHook) {
     Orig.tileDraw = mod::installTypedHook<&hookTileDraw>(installGameHook, gc::tileDrawAddress,
                                                          gc::tileDrawStolenBytes);
     if (!Orig.tileDraw) {

@@ -14,6 +14,7 @@
 #include "mod.h"
 #include "text.h"
 #include "sound.h"
+#include "settings.h"
 #include "game_object.h"
 #include "gc_sessions.h"
 #include "gc_sound.h"
@@ -41,9 +42,6 @@ struct StreamState_ {
 
 constinit Originals_ Orig;
 constinit StreamState_ StreamState;
-
-// Mod settings, read at each hook call so that a change in the options needs no game restart.
-constinit const settings::ModConfig_ *MusicConfig = nullptr;
 
 
 // `isAmbientTrack` tells whether the file name in `path` starts with "amb", in any letter case.
@@ -108,7 +106,7 @@ void repeatAfterPause(void *stream, int pauseMs, StreamState_ &StreamState) {
 void __thiscall hookStopLoadingMusic(void *sessionClient) {
     void *loadingStream = gc::readPointer(sessionClient, gc::clientLoadingMusic);
     bool isFadeOutStarted = gc::readByte(sessionClient, gc::clientIsFadeOutStarted) != 0;
-    if (!loadingStream || isFadeOutStarted || !MusicConfig->isMusicLoopOn) {
+    if (!loadingStream || isFadeOutStarted || !settings::getConfig().isMusicLoopOn) {
         Orig.stopLoadingMusic(sessionClient);
         return;
     }
@@ -131,7 +129,7 @@ void __thiscall hookStopLoadingMusic(void *sessionClient) {
     // The game changes only the ambient stream volume, for the music option and message boxes.
     if (trackStream)
         copyStreamVolume(loadingStream, trackStream);
-    int pauseMs = MusicConfig->musicLoopPauseSec * msPerSec;
+    int pauseMs = settings::getConfig().musicLoopPauseSec * msPerSec;
     if (pauseMs > 0)
         repeatAfterPause(loadingStream, pauseMs, StreamState);
 }
@@ -141,9 +139,7 @@ void __thiscall hookStopLoadingMusic(void *sessionClient) {
 
 // `music::installHook` installs the hook, also while `music_loop` is off. On failure, the
 // loading music fades out as in the base game.
-void music::installHook(api::InstallHookFunction installGameHook,
-                        const settings::ModConfig_ &Config) {
-    MusicConfig = &Config;
+void music::installHook(api::InstallHookFunction installGameHook) {
     Orig.stopLoadingMusic = mod::installTypedHook<&hookStopLoadingMusic>(
         installGameHook, gc::stopLoadingMusicAddress, gc::stopLoadingMusicStolenBytes);
     if (!Orig.stopLoadingMusic)

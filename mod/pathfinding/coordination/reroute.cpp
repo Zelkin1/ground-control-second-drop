@@ -3,7 +3,9 @@
 // route before it gets there. The route search then treats those squads as blocked cells.
 
 #include "sim.h"
-#include "formation.h"
+#include "coordination.h"
+#include "route.h"
+#include "tuning.h"
 #include "fast_math.h"
 
 using namespace std;
@@ -90,7 +92,7 @@ float findParkingPointDistance(const sim::Squad_ &MovingSquad,
                                float goPastDistance) {
 
     float parkingPointDistance = goPastDistance;
-    float bestDist2 = form::largeValue;
+    float bestDist2 = tuning::largeValue;
 
     // An integer step count, unlike a float sum, cannot add or drop the final step by rounding.
     float length = MovingSquad.routeLength - goPastDistance;
@@ -98,7 +100,7 @@ float findParkingPointDistance(const sim::Squad_ &MovingSquad,
     for (int i = 0; i <= lastStepIndex; i++) {
         float distance = goPastDistance + i * parkedRouteStepM;
         V2 routePoint = get<0>(route::getPoint(MovingSquad, distance));
-        float nearestDist2 = form::largeValue;
+        float nearestDist2 = tuning::largeValue;
         for (const sim::Unit_ &Member : sim::getSquadMembers(ParkedSquad)) {
             float dist2 = vecLenSquared(vecSub(Member.parkingPosition, routePoint));
             nearestDist2 = fmin(nearestDist2, dist2);

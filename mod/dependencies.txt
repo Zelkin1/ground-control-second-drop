@@ -3,9 +3,15 @@ game: base
 core: base game
 loader: base game
 pathfinding: base game
-interface: base game core pathfinding
+interface: base game core
 graphics: base game core pathfinding
-gameplay: base game core pathfinding graphics interface
+gameplay: base game core pathfinding graphics
 sound: base game core interface
 main: base game core pathfinding interface graphics gameplay sound
 simulator: base game pathfinding
+pathfinding/game: pathfinding/coordination
+pathfinding/groups:
+pathfinding/route: pathfinding/game
+pathfinding/coordination: pathfinding/game pathfinding/route pathfinding/formation
+pathfinding/neural: pathfinding/game pathfinding/route pathfinding/formation
+pathfinding/formation: pathfinding/game pathfinding/route pathfinding/coordination pathfinding/neural

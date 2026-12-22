@@ -225,11 +225,11 @@ The check of `parkingLookAheadSec` measures the time of the moving squad until i
 | `controlSpacingM` | 16 | m | Largest distance between two control points along the route, which sets how finely the curve can bend. |
 | `curvePositionSpacingM` | 4 | m | Distance between two curve positions, where the clearance tests run and which become the points of the route. |
 | `maxFullRouteM` | 8000 | m | Longest route that keeps both spacings above, and longer routes scale them up in proportion to length. |
-| `freeDistanceStepM` | 0.5 | m | Step of the rays that measure free distances, in the clearance tests and in the lane layout (formation/formation.h). |
+| `freeDistanceStepM` | 0.5 | m | Step of the rays that measure free distances, in the clearance tests and in the lane layout (route/route.h). |
 | `cellSkipMarginM` | 0.01 | m | A ray skips only the probes that lie at least this far inside a free cell, so the skip never changes a result (route/route.cpp). |
-| `minFreeProbeM` | 30 | m | Longest free distance that a ray measures, and terrain further away counts as free terrain (formation/formation.h). A wider formation measures farther: its lanes as far as its outer slots plus the widest radius plus `laneMarginM`, and its clearance tests as far as half the passage width that its formation clearance needs. |
+| `minFreeProbeM` | 30 | m | Longest free distance that a ray measures, and terrain further away counts as free terrain (tuning.h). A wider formation measures farther: its lanes as far as its outer slots plus the widest radius plus `laneMarginM`, and its clearance tests as far as half the passage width that its formation clearance needs. |
 | `bodyMarginM` | 0.5 | m | The body clearance (the clearance for the body of the widest member) is its radius plus this, and every curve position needs it. |
-| `laneMarginM` | 1.5 | m | The clearance for the whole formation is half the formation width plus the radius of the widest member plus this (formation/formation.h). |
+| `laneMarginM` | 1.5 | m | The clearance for the whole formation is half the formation width plus the radius of the widest member plus this (tuning.h). |
 | `passageMiddleMarginM` | 0.25 | m | In a narrow passage, the wanted clearance is half the passage width less this, so that the curve runs down the middle. |
 | `awaySearchMarginM` | 1 | m | A displacement looks for the closest blocking terrain up to this far past the wanted clearance of the cramped position. |
 | `displacementStepM` | 0.25 | m | Distance that one displacement moves the control point closest to the cramped position away from the blocking terrain. |
@@ -316,7 +316,7 @@ A squad that gets a new order while it moves starts its route with a turn along 
 
 | Constant | Value | Unit | What it sets |
 |---|---|---|---|
-| `speedTimeConstantSec` | 0.1 | s | The throttle of a member closes a gap to its wanted speed in about this time (formation/formation.h). |
+| `speedTimeConstantSec` | 0.1 | s | The throttle of a member closes a gap to its wanted speed in about this time (tuning.h). |
 | `progressBehindM` | 10 | m | The search for the position of a member along the route starts this far before its last position. |
 | `progressAheadM` | 30 | m | That search ends this far past the last position of the member, so the position never jumps further. |
 | `rejoinBehindM` | 12 | m | A member this far behind its slot drives back to its lane instead of to its slot. |
@@ -559,7 +559,7 @@ This part shows which constants of the part "Our changes" were tuned. A constant
 
 ### Faction tuning
 
-The rows marked "faction tuning" are fields of `FactionTuning` (formation/tuning.cpp), not `constexpr` constants. Their values above are those from before the tuning. Each faction uses its own values, listed below. A first pass of parameter scans found the Crayven and Order values: each constant alone, then in combinations, over 300 seeds of every scenario in the coordination mode. The Phoenix units keep the values from before the tuning. A second pass changed each field alone, over 50 seeds, and found one better value for each faction. Only the Order value is kept: `brakeLookSec` 0.8. NOTES.md ("Faction tuning") has the measured effects.
+The rows marked "faction tuning" are fields of `tuning::FactionTuning_` (tuning.cpp), not `constexpr` constants. Their values above are those from before the tuning. Each faction uses its own values, listed below. A first pass of parameter scans found the Crayven and Order values: each constant alone, then in combinations, over 300 seeds of every scenario in the coordination mode. The Phoenix units keep the values from before the tuning. A second pass changed each field alone, over 50 seeds, and found one better value for each faction. Only the Order value is kept: `brakeLookSec` 0.8. NOTES.md ("Faction tuning") has the measured effects.
 
 | Field | Phoenix | Crayven | Order |
 |---|---|---|---|

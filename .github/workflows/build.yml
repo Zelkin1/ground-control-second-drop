@@ -40,6 +40,9 @@ jobs:
       - name: Check for duplicates
         run: python -I tools/check_duplicates.py
 
+      - name: Check the structure maps
+        run: python -I tools/check_structure.py
+
       - name: Build the mod
         run: bash mod/build.sh
 

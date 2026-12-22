@@ -1,13 +1,14 @@
 # Structure of simulator/src/game/
 
-In the diagrams, `--` is a call, and the names after a colon are the file variables that a function reads or writes. `tools/list_function_links.py` prints the same links from the code. Every function also uses the `sim::` world state and the `switches::` of mod/pathfinding/sim.h, which the diagrams leave out.
+In the diagrams, `--` is a call, and the names after a colon are the file variables that a function reads or writes. `tools/list_function_links.py` prints the same links from the code. Every function also uses the `sim::` world state and the `switches::` of mod/pathfinding/sim.h and ../simulator.h, which the diagrams leave out.
 
 ```
 Calls from outside the folder:
 sim.cpp      -- isChasing                                                      --> boarding.cpp
 sim.cpp      -- load                                                           --> game_image.cpp
 sim.cpp      -- tickMover                                                      --> movement.cpp
-sim.cpp      -- update, orderMove, planNeuralRoutes, finishThreadedSetUps      --> squad.cpp
+sim.cpp      -- update, planNeuralRoutes, finishThreadedSetUps                 --> squad.cpp
+scenarios.cpp -- orderMove                                                     --> squad.cpp
 The mod pathfinding code calls sim::startRouteSearch, which squad.cpp defines in place of bridge.cpp.
 
 Calls between the files:
@@ -21,7 +22,7 @@ Variables shared between the files and with other folders:
 squad::route_search_count (squad.cpp), read by sim.cpp
 
 Includes between the files: none; the files include ../simulator.h, which declares their public
-functions, and the headers of mod/pathfinding.
+functions, and the headers of mod/pathfinding. squad.cpp also includes ../path_search.h.
 ```
 
 ## boarding.cpp: moves infantry into carriers and lets the carriers chase them

@@ -1,11 +1,12 @@
 // While the interface is scaled, the game lays out its 2D drawing in a smaller game screen. The
 // screen scale (screen_scale.cpp) hooks the Direct3D device and stretches screen-space draws from
-// game screen coordinates to screen pixels. The interface scale (ui_scale.cpp) sets both sizes and
-// patches the device. Code that draws many vertices that need no stretch, such as the world-space
-// vertices of the grass, draws them with `scale::drawPrescaledIndexedPrimitive`, which skips the
-// vertex copy made by the hooks.
+// game screen coordinates to screen pixels. The interface scale (ui_scale.cpp) gives it both sizes
+// and has it patch the device. Code that draws many vertices that need no stretch, such as the
+// world-space vertices of the grass, draws them with `scale::drawPrescaledIndexedPrimitive`, which
+// skips the vertex copy made by the hooks.
 #pragma once
 
+#include <tuple>
 #include <windows.h>
 #include <d3d.h>
 
@@ -22,23 +23,31 @@ struct ScreenScaling_ {
     float yFactor;        // `screenHeight` / `gameScreenHeight`
 };
 
-// The current sizes. Clearing `isScaled` makes the device hooks pass every call unchanged.
-extern ScreenScaling_ ScreenScaling;
+// `scale::getScaling` returns the sizes and factors in use.
+const ScreenScaling_ &getScaling();
 
-// `scale::setGameSize` stores the game screen size and computes the factors from the screen
-// size in `ScreenScaling`. It turns the scaling on when the two sizes differ, and off otherwise.
+// `scale::readScreenSize` returns the width and height of the screen in pixels, also while the
+// interface is scaled and `renderer` holds the smaller game screen size.
+std::tuple<int, int> readScreenSize(const void *renderer);
+
+// `scale::setGameSize` stores the game screen size and computes the factors from the screen size
+// given to `scale::patchDevice`. It turns the scaling on when the two sizes differ, else off.
 void setGameSize(int width, int height);
+
+// `scale::stopScaling` makes the device hooks pass every call unchanged, until the next
+// `scale::setGameSize`. The hooks stay in the device vtable.
+void stopScaling();
 
 // `scale::isInGameScreen` returns whether the rectangle from (`left`, `top`) to (`right`,
 // `bottom`) lies inside the game screen. The device hooks scale only such rectangles.
 bool isInGameScreen(int left, int top, int right, int bottom);
 
-// `scale::patchDevice` hooks the draw, viewport, and clear methods in the vtable of `Device`,
-// shared by its class, after unpatching another vtable, and returns whether the hooks are in it.
-[[nodiscard]] bool patchDevice(IDirect3DDevice7 *Device);
+// `scale::patchDevice` hooks the draw, viewport, and clear methods of the class of `Device`, which
+// draws on a screen of the given size in pixels, and returns whether its vtable holds the hooks.
+[[nodiscard]] bool patchDevice(IDirect3DDevice7 *Device, int screenWidth, int screenHeight);
 
-// `scale::unpatchDevice` writes the original methods back into the patched vtable. A failed
-// write is logged and leaves the hooks in the vtable, and a later call can try again.
+// `scale::unpatchDevice` stops the scaling and writes the original methods back into the vtable.
+// A failed write is logged and leaves the hooks there, and a later call can try again.
 void unpatchDevice();
 
 // `scale::drawPrescaledIndexedPrimitive` calls `DrawIndexedPrimitive` without the vertex stretch

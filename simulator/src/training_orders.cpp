@@ -5,6 +5,7 @@
 // checks that make its parking positions reachable within a bounded route length.
 
 #include "sim.h"
+#include "maps.h"
 #include "gc_path_search.h"
 #include "simulator.h"
 #include "distance_field.h"

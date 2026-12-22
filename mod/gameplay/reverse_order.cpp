@@ -12,6 +12,7 @@
 #include "gc_squads.h"
 #include "keyboard.h"
 #include "pathfinding.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -30,8 +31,6 @@ constinit Originals_ Orig;
 // Addresses of the queued move items added while the reverse key was held, oldest first.
 constinit uintptr_t ReverseQueuedMoves[maxReverseMoves] = {};
 constinit int ReverseQueuedMoveCount = 0;
-// The hooks read `reverse_key` at each key check, so that a change needs no game restart.
-constinit const settings::ModConfig_ *HookConfig = nullptr;
 
 
 // `takeReverseMove` removes `itemAddress` from the first `count` entries of `itemAddresses`, the
@@ -80,7 +79,7 @@ void __thiscall hookOrderMove(void *squad,
         auto itemAddress = reinterpret_cast<uintptr_t>(destination);
         isReverseOrder = takeReverseMove(itemAddress, ReverseQueuedMoves, ReverseQueuedMoveCount);
     } else {
-        isReverseOrder = keyboard::isKeyDown(HookConfig->reverseKeyCode);
+        isReverseOrder = keyboard::isKeyDown(settings::getConfig().reverseKeyCode);
     }
     bridge::noteMoveOrder(squad, isReverseOrder);
 }
@@ -97,7 +96,7 @@ uint8_t __thiscall hookQueueMove(void *squad, const void *point, const void *fac
 
     // The new item can take the address of a listed item that was freed before it started.
     takeReverseMove(itemAddress, ReverseQueuedMoves, ReverseQueuedMoveCount);
-    if (keyboard::isKeyDown(HookConfig->reverseKeyCode))
+    if (keyboard::isKeyDown(settings::getConfig().reverseKeyCode))
         addReverseMove(itemAddress, ReverseQueuedMoves, ReverseQueuedMoveCount);
     return isQueued;
 }
@@ -105,11 +104,9 @@ uint8_t __thiscall hookQueueMove(void *squad, const void *point, const void *fac
 }        // --------------------- END namespace ---------------------
 
 
-// `reverse_order::installHook` hooks the game move order and move queue. It stores the address of
-// `Config`, and the hooks read the reverse key from it.
-void reverse_order::installHook(api::InstallHookFunction installGameHook,
-                                const settings::ModConfig_ &Config) {
-    HookConfig = &Config;
+// `reverse_order::installHook` hooks the game move order and move queue, and logs each failed
+// hook.
+void reverse_order::installHook(api::InstallHookFunction installGameHook) {
     ReverseQueuedMoveCount = 0;
     Orig.orderMove = mod::installTypedHook<&hookOrderMove>(installGameHook, gc::orderMoveAddress,
                                                            gc::orderMoveStolenBytes);

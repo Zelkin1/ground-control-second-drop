@@ -1,6 +1,6 @@
 // This header declares a copy of the game path search (`gc::startSearch`, `gc::updateSearch`, and
 // `gc::getSearchPath` in gc_path_search.h), which plans squad routes. The copy (path_search.cpp)
-// matches the game search step by step. Only builds outside mod/ compile it.
+// matches the game search step by step.
 //
 // The search is an A* search over corner points of the terrain grid. It casts a ray from a node
 // toward the target and, when the ray hits a blocked cell, traces the obstacle outline to the

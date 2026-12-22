@@ -13,7 +13,7 @@
 #include <optional>
 #include <tuple>
 
-#include "interface.h"
+#include "gameplay.h"
 #include "game_textures.h"
 #include "gc_application.h"
 #include "gc_entities.h"

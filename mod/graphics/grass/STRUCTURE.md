@@ -1,5 +1,7 @@
 # Structure of graphics/grass/
 
+The [map of mod/](../../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that an entry point reads or writes, and the names in parentheses are the file variables that it passes to a helper. Only entry points name file variables. `tools/list_function_links.py` prints the same links from the code.
 
 ```
@@ -48,14 +50,14 @@ grass_view.h      -> grass_wind.h
 ## grass.cpp: coordinates the grass of each frame
 
 ```
-installHooks: GrassConfig, Orig, BuildAhead, BuildStatus
+installHooks: Orig, BuildAhead, BuildStatus
   |-- hookDrawLitModels (installed as the hook)
   `-- installShadowHook (grass_shadows.cpp)
 finishBuild: BuildAhead, BuildStatus -- waitForBuild(BuildStatus) (grass_build.cpp)
 noteMapLoaded: BuildAhead
   |-- finishBuild
   `-- noteGroundMapLoaded (grass_ground.cpp), clearTrampleGrid (grass_trample.cpp)
-hookDrawLitModels: EdgeSort, BuildAhead, Orig, EdgeVertices, GrassConfig, BuildStatus, KeptGrassTexture
+hookDrawLitModels: EdgeSort, BuildAhead, Orig, EdgeVertices, BuildStatus, KeptGrassTexture -- getConfig (config.cpp)
   |-- finishBuild
   |-- startShadowFrame (grass_shadows.cpp), prepareTerrainGridCopy (grass_ground.cpp)
   |-- prepareGrassDraw(BuildAhead, BuildStatus, KeptGrassTexture) -- getOrLoad (game_textures.cpp)
@@ -203,9 +205,9 @@ findBlockCache: SlotPool, Caches, CachedGrounds
 ## game_weeds.cpp: leaves the weed props of the game out of the map load
 
 ```
-installWeedHook: Orig, WeedConfig
+installWeedHook: Orig
   `-- hookCreateProp (installed as the hook)
-hookCreateProp: Orig, WeedConfig, HiddenWeedCount
+hookCreateProp: Orig, HiddenWeedCount -- getConfig (config.cpp)
 logHiddenWeeds: HiddenWeedCount
 ```
 

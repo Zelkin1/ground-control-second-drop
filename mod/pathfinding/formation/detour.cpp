@@ -4,6 +4,9 @@
 
 #include "sim.h"
 #include "formation.h"
+#include "route.h"
+#include "mover_steps.h"
+#include "maps.h"
 
 using namespace std;
 
@@ -48,12 +51,12 @@ void findDetour(const sim::Squad_ &Squad, sim::Unit_ &Unit, float slotDistance) 
         end = route::getExtendedPoint(Squad, endDistance);
     }
     // The path is cut to the `sim::maxDetourPoints` points that `Unit.detourPoints` holds.
-    span points(sim::PathPoints, 2 * sim::maxDetourPoints);
+    float searchPath[2 * sim::maxDetourPoints];
     optional<int> foundCount =
-        mover::searchPath(Unit, end, detourToleranceM, detourSearchBudget, points);
+        mover::searchPath(Unit, end, detourToleranceM, detourSearchBudget, searchPath);
     int count = foundCount.value_or(0);
     for (int i = 0; i < count; i++) {
-        Unit.detourPoints[i] = sim::getPairPoint(sim::PathPoints, i);
+        Unit.detourPoints[i] = sim::getPairPoint(searchPath, i);
     }
     Unit.detourPointCount = count;
     Unit.detourPointIndex = 0;

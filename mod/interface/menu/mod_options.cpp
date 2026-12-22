@@ -23,6 +23,7 @@
 #include "mod.h"
 #include "text.h"
 #include "interface.h"
+#include "interface_internal.h"
 #include "settings.h"
 #include "game_object.h"
 #include "gc_application.h"
@@ -97,7 +98,6 @@ constinit options::ModSlider_ RegisteredSliders[maxOptionsSliders] = {};
 constinit int SliderCount = 0;
 constinit bool IsFrenchMenu = false;
 
-constinit settings::ModConfig_ *Config = nullptr;
 // Value cells of the widgets in the game heap, `cellBytes` per row of `settings::rows`.
 constinit uint8_t *OptionCells = nullptr;
 constinit void *GeneralPageInBuild = nullptr;
@@ -394,10 +394,7 @@ void fillCells(bool isDefault, uint8_t *cells, span<const SettingValues_> Values
 // `saveChangedValues` writes each value in `cells` that differs from `Values` to the settings file
 // at Accept, and applies it at once or stores it for `options::applyPendingValues`, by
 // `applyTime`.
-void saveChangedValues(const uint8_t *cells,
-                       span<SettingValues_> Values,
-                       settings::ModConfig_ &ModConfig) {
-
+void saveChangedValues(const uint8_t *cells, span<SettingValues_> Values) {
     if (!cells)
         return;
     for (int i = 0; i < settings::rowCount; i++) {
@@ -418,7 +415,7 @@ void saveChangedValues(const uint8_t *cells,
             Values[i].isPending = true;
         }
         if (settings::rows[i].applyTime == settings::ApplyTime::ACCEPT)
-            static_cast<void>(settings::applyValue(settings::rows[i], valueText, ModConfig));
+            static_cast<void>(settings::applyValue(settings::rows[i], valueText));
     }
 }
 
@@ -534,7 +531,7 @@ void __thiscall hookSaveMenuOptions(void *menuCopy) {
         if (*RegisteredSliders[i].menuValueSlot != RegisteredSliders[i].getValue())
             RegisteredSliders[i].apply(*RegisteredSliders[i].menuValueSlot);
     }
-    saveChangedValues(OptionCells, RowValues, *Config);
+    saveChangedValues(OptionCells, RowValues);
 }
 
 
@@ -619,9 +616,7 @@ bool installMenuHooks(api::InstallHookFunction installGameHook, Originals_ &Game
 
 // `options::start` makes the value cells in the game heap, leaked at each core load, and stores
 // each page default as its saved value. Called at core load, before `settings::load`.
-void options::start(settings::ModConfig_ &ModConfig) {
-    Config = &ModConfig;
-
+void options::start() {
     // Open widgets still point to the cells after a core reload, which frees the core heap.
     int cellsBytes = settings::rowCount * cellBytes;
     OptionCells = static_cast<uint8_t *>(gc::allocateMemory(cellsBytes));
@@ -656,7 +651,7 @@ void options::applyPendingValues() {
         RowValues[i].isPending = false;
 
         // `settings::applyValue` logs a rejected value.
-        static_cast<void>(settings::applyValue(settings::rows[i], RowValues[i].pending, *Config));
+        static_cast<void>(settings::applyValue(settings::rows[i], RowValues[i].pending));
     }
 }
 

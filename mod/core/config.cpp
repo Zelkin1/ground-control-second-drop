@@ -16,8 +16,8 @@
 #include <windows.h>
 
 #include "mod.h"
+#include "core_api.h"
 #include "text.h"
-#include "interface.h"
 #include "settings.h"
 
 using namespace std;
@@ -36,6 +36,11 @@ constexpr int numberTextSize = 16;         // text of a saved number, such as a 
 constexpr int settingsVersion = 1;
 // Name in the version line.
 constexpr const char *versionLineName = "settings_version";
+
+// Mod settings: only the log is on until `settings::load` reads them, also in a reloaded core.
+constinit settings::ModConfig_ Config = {
+    .isLogOn = true,
+};
 
 
 // `applyResolution` stores the screen size of a "resolution" value such as "1920x1080", or no
@@ -234,7 +239,7 @@ void applyDefaults(settings::ModConfig_ &Config) {
         // The defaults come from the table itself, so that a rejected one is a table error.
         const char *defaultValue = settings::rows[i].defaultValue;
         if (settings::rows[i].name && defaultValue)
-            static_cast<void>(settings::applyValue(settings::rows[i], defaultValue, Config));
+            static_cast<void>(settings::applyValue(settings::rows[i], defaultValue));
     }
     Config.isLogOn = isLogOn;
 }
@@ -242,12 +247,39 @@ void applyDefaults(settings::ModConfig_ &Config) {
 }        // --------------------- END namespace ---------------------
 
 
+// `settings::getConfig` gives the other files read access to `Config`, which only this file
+// changes.
+const settings::ModConfig_ &settings::getConfig() {
+    return Config;
+}
+
+
+// `settings::findIndex` compares `name` with the name of each table row in turn. Heading
+// rows have no name and never match.
+int settings::findIndex(const char *name) {
+    for (int i = 0; i < settings::rowCount; i++) {
+        const char *rowName = settings::rows[i].name;
+        if (rowName && (strcmp(rowName, name) == 0))
+            return i;
+    }
+    return -1;
+}
+
+
+// `settings::findDefaultNumber` gives option sliders their reset value. It parses the
+// default text of the setting `name` with `strtof`.
+float settings::findDefaultNumber(const char *name) {
+    int index = settings::findIndex(name);
+    if (index < 0)
+        return 0;
+    float defaultNumber = strtof(settings::rows[index].defaultValue, nullptr);
+    return defaultNumber;
+}
+
+
 // `settings::applyValue` reads `value` by the kind of the table row `Row` (settings.cpp).
 // Returns false, after a log line, for a value that the row does not accept.
-bool settings::applyValue(const settings::Setting_ &Row,
-                          const char *value,
-                          settings::ModConfig_ &Config) {
-
+bool settings::applyValue(const settings::Setting_ &Row, const char *value) {
     bool isApplied = false;
     switch (Row.kind) {
     case settings::SettingValueKind::ON_OFF:
@@ -279,9 +311,9 @@ bool settings::applyValue(const settings::Setting_ &Row,
 }
 
 
-// `settings::load` applies the table defaults to `Config`, then each line of gcsd_settings.ini,
-// and gives the values it uses to the "second drop" tab. Without that file, the defaults are used.
-void settings::load(settings::ModConfig_ &Config) {
+// `settings::load` applies the table defaults to `Config`, then each line of gcsd_settings.ini.
+// Without that file, the defaults are used.
+void settings::load(void (*noteValue)(int index, const char *value)) {
     applyDefaults(Config);
 
     // A cut path would open another file or none, and the log would blame a missing file.
@@ -323,9 +355,8 @@ void settings::load(settings::ModConfig_ &Config) {
                           lineValue);
             continue;
         }
-        if (!settings::applyValue(settings::rows[index], lineValue, Config))
-            continue;
-        options::noteOptionValue(index, lineValue);
+        if (settings::applyValue(settings::rows[index], lineValue))
+            noteValue(index, lineValue);
     }
     fclose(File);
 }

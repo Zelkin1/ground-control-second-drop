@@ -7,7 +7,9 @@
 #include <span>
 
 #include "sim.h"
-#include "formation.h"
+#include "route.h"
+#include "maps.h"
+#include "tuning.h"
 #include "fast_math.h"
 #include "segment.h"
 #include "hashing.h"
@@ -127,7 +129,7 @@ constinit thread_local SmoothingBuffers_ SmoothingBuffers = {};
 V2 findAwayDirection(V2 point, float radius, int terrainClass) {
     optional<V2> closest = maps::findClosestBlockedPoint(point, radius, terrainClass);
     V2 away = vecSub(point, closest.value_or(point));
-    V2 direction = vecNormalize(away, form::lengthSquaredEpsilon, V2{});
+    V2 direction = vecNormalize(away, tuning::lengthSquaredEpsilon, V2{});
     return direction;
 }
 
@@ -261,7 +263,7 @@ float findTargetClearance(V2 point, V2 tangent, const CurveClearance_ &Clearance
     float formationWidth = 2.0f * (Clearance.formationClearance + passageMiddleMarginM);
     float wideWidth = formationWidth + route::freeDistanceStepM;
 
-    V2 direction = vecNormalize(tangent, form::lengthSquaredEpsilon,
+    V2 direction = vecNormalize(tangent, tuning::lengthSquaredEpsilon,
                                 V2{
                                     .x = 1,
                                     .y = 0,
@@ -269,7 +271,7 @@ float findTargetClearance(V2 point, V2 tangent, const CurveClearance_ &Clearance
 
     V2 right = vecTurnRight(direction);
     V2 left = vecMult(right, -1.0f);
-    float limit = fmax(form::minFreeProbeM, wideWidth / 2.0f);
+    float limit = fmax(tuning::minFreeProbeM, wideWidth / 2.0f);
 
     // Free space to the right that alone fits the formation width makes the left ray needless.
     float rightLimit = fmin(wideWidth, limit);
@@ -734,11 +736,11 @@ void route::smooth(sim::Squad_ &Squad,
     CurveClearance_ Clearance = CurveClearance_{
         .positionSpacing = positionSpacing,
         .bodyClearance = maxRadius + bodyMarginM,
-        .formationClearance = halfWidth + maxRadius + form::laneMarginM,
+        .formationClearance = halfWidth + maxRadius + tuning::laneMarginM,
         .terrainClass = terrainClass,
-        .displacementSpread = form::countSpacings(displacementSpreadM, controlSpacing),
+        .displacementSpread = segment::countSpacings(displacementSpreadM, controlSpacing),
         .displacementFadePoints = displacementFadeM / controlSpacing,
-        .bendStencilPositions = form::countSpacings(bendStencilM, positionSpacing),
+        .bendStencilPositions = segment::countSpacings(bendStencilM, positionSpacing),
     };
 
     span controls(SmoothingBuffers.controls, controlCount);

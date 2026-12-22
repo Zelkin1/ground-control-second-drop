@@ -9,6 +9,10 @@
 
 #include "sim.h"
 #include "formation.h"
+#include "route.h"
+#include "mover_steps.h"
+#include "maps.h"
+#include "tuning.h"
 #include "neural.h"
 #include "fast_math.h"
 
@@ -131,7 +135,7 @@ V2 findRejoinTarget(const sim::Squad_ &Squad,
 // `findPursuitTarget` looks for a lane point in sight at a look distance that grows with speed,
 // as in pure pursuit steering, trying nearer points when hidden; empty when none is in sight.
 [[nodiscard]] optional<V2> findPursuitTarget(const sim::Squad_ &Squad, const sim::Unit_ &Unit) {
-    float lookSec = form::getTuning(*Unit.type).pursuitLookSec;
+    float lookSec = tuning::getForType(*Unit.type).pursuitLookSec;
     float lookDist = lookSec * vecLen(Unit.velocity);
     float ahead = clampFloat(lookDist, pursuitMinM, pursuitMaxM);
     while (ahead >= pursuitMinAheadM) {
@@ -167,7 +171,7 @@ float slowDownAhead(const sim::Squad_ &Squad, const sim::Unit_ &Unit, float catc
     float brakedSpeed = vecLen(Unit.velocity);
     if (Unit.type->friction < lowFrictionLimit) {
         // Aiming lower keeps these units from running ahead, but hurt the others' averages.
-        brakingSec = form::speedTimeConstantSec;
+        brakingSec = tuning::speedTimeConstantSec;
 
         // The throttle sets only the drive speed, below the total speed of a sliding hover.
         brakedSpeed = vecDot(Unit.velocity, sim::getDriveDirection(Unit));
@@ -257,7 +261,7 @@ float limitSpeedForBend(const sim::Squad_ &Squad,
                         float speed,
                         float targetSpeed) {
 
-    float lookSec = form::getTuning(*Unit.type).farBendLookSec;
+    float lookSec = tuning::getForType(*Unit.type).farBendLookSec;
     float lookDist = fmax(bendLookMinM, lookSec * speed);
     V2 bendPoint = form::getLanePoint(Squad, Unit, Unit.routeProgress + lookDist);
     V2 chord = vecSub(bendPoint, Unit.position);
@@ -290,7 +294,7 @@ float steerProportionally(const sim::Unit_ &Unit, V2 direction) {
     float cross = vecCross(Unit.heading, direction);
     float alignment = vecDot(Unit.heading, direction);
     float angle = atan2(cross, alignment);
-    float timeConstantSec = form::getTuning(*Unit.type).headingTimeConstantSec;
+    float timeConstantSec = tuning::getForType(*Unit.type).headingTimeConstantSec;
     float saturationAngle = Unit.type->turnRate * timeConstantSec;
     float steering = clampFloat(-angle / saturationAngle, -1, 1);
     return steering;
@@ -321,7 +325,7 @@ float getTurnInSpeed(const sim::Unit_ &Unit, V2 toParking, float distance, float
     if (vecDot(motion, toParking) > 0 && distance > 0)
         sine = fabs(vecCross(motion, toParking)) / distance;
     if (sine <= 0)
-        return form::largeValue;
+        return tuning::largeValue;
 
     // The chord to the parking position, at the angle `a` to `motion`, spans `2 radius sin a`.
     float radius = distance / (2 * sine);
@@ -408,7 +412,7 @@ DriveTarget_ chooseDriveTarget(const sim::Squad_ &Squad,
     // Within `endBlendM` of the route end, the unit drives at its slot instead of pursuing.
     float lag = slotDistance - Unit.routeProgress;
     Drive.isRejoining = lag > rejoinBehindM || !maps::isWayClear(Unit, slot);
-    float pursuitSlotM = form::getTuning(*Unit.type).pursuitSlotM;
+    float pursuitSlotM = tuning::getForType(*Unit.type).pursuitSlotM;
     bool isFarFromSlot = vecLen(vecSub(slot, Unit.position)) > pursuitSlotM;
     if (Drive.isRejoining) {
         Drive.point = findRejoinTarget(Squad, Unit, slot, slotDistance);
@@ -488,7 +492,7 @@ V2 getPreferredVelocity(const sim::Squad_ &Squad,
 // The look distance grows with speed and is never shorter than the unit radius plus a margin.
 bool isHeadingBlocked(const sim::Unit_ &Unit, float speed) {
     float minDist = Unit.type->radius + brakeLookMarginM;
-    float lookSec = form::getTuning(*Unit.type).brakeLookSec;
+    float lookSec = tuning::getForType(*Unit.type).brakeLookSec;
     float lookDist = fmax(speed * lookSec, minDist);
     V2 direction = sim::getDriveDirection(Unit);
     V2 point = vecAdd(Unit.position, vecMult(direction, lookDist));
@@ -543,7 +547,7 @@ float driveWithAvoidance(int index, const sim::Squad_ &Squad, const DriveMotion_
     float avoidanceSpeed = vecLen(avoidanceVelocity);
     float targetSpeed = getTargetSpeed(Squad, sim::Units[index], avoidanceVelocity, avoidanceSpeed,
                                        Motion.speed, Motion.isApproaching, Motion.endSpeed);
-    mover::accelerateTowardSpeed(sim::Units[index], targetSpeed, form::speedTimeConstantSec);
+    mover::accelerateTowardSpeed(sim::Units[index], targetSpeed, tuning::speedTimeConstantSec);
 
     // Too slow an avoidance velocity gives no direction; the target direction is used instead.
     sim::Units[index].targetSpeed = targetSpeed;
@@ -605,7 +609,7 @@ float steerBackward(sim::Unit_ &Unit, const sim::Squad_ &Squad, int unitIndex) {
         Unit.isAligningToReverse = alignment < reverseAlignCosine;
     }
     if (Unit.isAligningToReverse) {
-        mover::accelerateTowardSpeed(Unit, 0, form::speedTimeConstantSec);
+        mover::accelerateTowardSpeed(Unit, 0, tuning::speedTimeConstantSec);
         float steering = form::steerToward(Unit, toTarget);
         return steering;
     }

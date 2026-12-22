@@ -4,6 +4,9 @@
 
 #include "sim.h"
 #include "formation.h"
+#include "route.h"
+#include "tuning.h"
+#include "segment.h"
 
 using namespace std;
 
@@ -95,7 +98,7 @@ void smoothLaneMaps(span<form::LaneCrossSection_> RawCrossSections,
     // Spacings of at least `form::laneStepM` limit `reach` to `maxReach`.
     constexpr int maxReach = static_cast<int>(bellReachM / form::laneStepM);
     static_assert(maxReach * form::laneStepM == bellReachM);
-    int reach = form::countSpacings(bellReachM, laneSpacing);
+    int reach = segment::countSpacings(bellReachM, laneSpacing);
     array<float, 2 * maxReach + 1> weights;
     for (int i = -reach; i <= reach; i++) {
         float angle = pi * i / reach;
@@ -163,7 +166,7 @@ void unfoldCrossSectionPair(span<const RouteCrossSection_> RoutePair,
 
     // On the inside of a tight bend, a lane far from the route can move backward ("fold").
     for (int i = 0; i < foldAttempts; i++) {
-        float minEdgeStep = form::largeValue;
+        float minEdgeStep = tuning::largeValue;
         for (float slotX : edgesSlotX) {
             float edgeStep = getLaneStep(RoutePair, CrossSectionPair, slotX);
             minEdgeStep = fmin(minEdgeStep, edgeStep);
@@ -201,9 +204,9 @@ SlotSpread_ measureSlotSpread(const sim::Squad_ &Squad, float maxRadius) {
     // Slots at most `sameLaneM` apart sideways stand one behind the other and form no gap.
     int firstIndex = Squad.firstUnitIndex;
     int endIndex = firstIndex + Squad.unitCount;
-    float minX = form::largeValue;
-    float maxX = -form::largeValue;
-    float minGap = form::largeValue;
+    float minX = tuning::largeValue;
+    float maxX = -tuning::largeValue;
+    float minGap = tuning::largeValue;
     for (int i = firstIndex; i < endIndex; i++) {
         minX = fmin(minX, sim::Units[i].slotOffset.x);
         maxX = fmax(maxX, sim::Units[i].slotOffset.x);
@@ -215,8 +218,8 @@ SlotSpread_ measureSlotSpread(const sim::Squad_ &Squad, float maxRadius) {
     }
     // A squad in a single lane has no gap to squeeze, so that its scale is 1.
     float minScale = 1;
-    if (minGap < form::largeValue) {
-        float gapM = form::getTuning(*Squad.unitType).squeezedGapM;
+    if (minGap < tuning::largeValue) {
+        float gapM = tuning::getForType(*Squad.unitType).squeezedGapM;
         float squeezedGap = 2 * maxRadius + gapM;
         minScale = fmin(1.0f, squeezedGap / minGap);
     }
@@ -229,11 +232,11 @@ SlotSpread_ measureSlotSpread(const sim::Squad_ &Squad, float maxRadius) {
 
 
 // `getFreeDistanceLimit` returns the longest free distance to measure beside the route:
-// at least `form::minFreeProbeM`, and enough for the outermost slot of a wide formation.
+// at least `tuning::minFreeProbeM`, and enough for the outermost slot of a wide formation.
 float getFreeDistanceLimit(const SlotSpread_ &Spread, float maxRadius) {
     float outerX = fmax(-Spread.minX, Spread.maxX);
-    float neededDistance = outerX + maxRadius + form::laneMarginM;
-    float limit = fmax(form::minFreeProbeM, neededDistance);
+    float neededDistance = outerX + maxRadius + tuning::laneMarginM;
+    float limit = fmax(tuning::minFreeProbeM, neededDistance);
     return limit;
 }
 
@@ -264,7 +267,7 @@ void sampleRouteCrossSections(const sim::Squad_ &Squad,
 
 
 // `findOuterRanges` sets the outer range of each cross section: the x coordinates at which the
-// centers of the outermost units stay `form::laneMarginM` clear of obstacles.
+// centers of the outermost units stay `tuning::laneMarginM` clear of obstacles.
 void findOuterRanges(int window,
                      float maxRadius,
                      float maxDistance,
@@ -282,8 +285,8 @@ void findOuterRanges(int window,
             minLeftDist = fmin(minLeftDist, leftFreeDist[j]);
             minRightDist = fmin(minRightDist, rightFreeDist[j]);
         }
-        minOuterX[i] = -minLeftDist + maxRadius + form::laneMarginM;
-        maxOuterX[i] = minRightDist - maxRadius - form::laneMarginM;
+        minOuterX[i] = -minLeftDist + maxRadius + tuning::laneMarginM;
+        maxOuterX[i] = minRightDist - maxRadius - tuning::laneMarginM;
     }
 }
 
@@ -410,9 +413,9 @@ void form::allocateLanes() {
 void form::setUpLanes(sim::Squad_ &Squad, float maxRadius) {
     SlotSpread_ Spread = measureSlotSpread(Squad, maxRadius);
     float spacing = getLaneSpacing(Squad);
-    int freeWindow = form::countSpacings(freeWindowM, spacing);
-    int averageWindow = form::countSpacings(averageWindowM, spacing);
-    int columnWindow = form::countSpacings(columnWindowM, spacing);
+    int freeWindow = segment::countSpacings(freeWindowM, spacing);
+    int averageWindow = segment::countSpacings(averageWindowM, spacing);
+    int columnWindow = segment::countSpacings(columnWindowM, spacing);
 
     // One cross section lies at or past the route end; `getLaneSpacing` limits the count to 4002.
     int count = static_cast<int>(Squad.routeLength / spacing) + 2;
@@ -522,7 +525,7 @@ bool form::doLanesFit(const sim::Squad_ &Squad, float fromDistance, float toDist
 //                  |<--- outer range -->|
 //
 //   Cross section seen from behind the squad, with `forward` into the page. `+` is `point`,
-//   `###` an obstacle, `r` the largest unit radius, and `m` the margin `form::laneMarginM`.
+//   `###` an obstacle, `r` the largest unit radius, and `m` the margin `tuning::laneMarginM`.
 //   The outer range holds the centers of the outermost units.
 //
 bool form::isWideEnough(const sim::Squad_ &Squad, V2 point, V2 forward) {
@@ -540,8 +543,8 @@ bool form::isWideEnough(const sim::Squad_ &Squad, V2 point, V2 forward) {
     V2 left = vecMult(right, -1.0f);
     float rightFreeDist = route::measureFreeDistance(point, right, terrainClass, maxDistance);
     float leftFreeDist = route::measureFreeDistance(point, left, terrainClass, maxDistance);
-    float minX = -leftFreeDist + maxRadius + form::laneMarginM;
-    float maxX = rightFreeDist - maxRadius - form::laneMarginM;
+    float minX = -leftFreeDist + maxRadius + tuning::laneMarginM;
+    float maxX = rightFreeDist - maxRadius - tuning::laneMarginM;
 
     // The outer range must hold the slots, squeezed by no less than `minScale`.
     float span = Spread.maxX - Spread.minX;

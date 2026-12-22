@@ -135,13 +135,14 @@ python -I tools/list_markers.py
 python -I tools/check_format.py
 python -I tools/check_lint.py
 python -I tools/check_duplicates.py
+python -I tools/check_structure.py
 ```
 
-`tools/list_markers.py` lists the `TODO`, `FIXME` and "temporary" notes by folder. `tools/check_format.py` checks the C++ files against `.clang-format`, and `--fix` formats them. `tools/check_lint.py` runs the clang-tidy checks listed in `.clang-tidy`; it needs a mod build first. `tools/check_duplicates.py` fails on copied functions and constants that `tools/accepted_duplicates.txt` does not accept ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#duplicate-check)). On GitHub, `.github/workflows/build.yml` checks the format and the duplicates, builds the mod, runs the lint check, and builds the simulator at each push.
+`tools/list_markers.py` lists the `TODO`, `FIXME` and "temporary" notes by folder. `tools/check_format.py` checks the C++ files against `.clang-format`, and `--fix` formats them. `tools/check_lint.py` runs the clang-tidy checks listed in `.clang-tidy`; it needs a mod build first. `tools/check_duplicates.py` fails on copied functions and constants that `tools/accepted_duplicates.txt` does not accept ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#duplicate-check)). `tools/check_structure.py` fails when a `STRUCTURE.md` map misses a source file or a call between folders ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#map-check)). On GitHub, `.github/workflows/build.yml` checks the format, the duplicates, and the maps, builds the mod, runs the lint check, and builds the simulator at each push.
 
 The build scripts print their run time; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#budgets) gives the time budgets.
 
-This command checks each hook of the mod against your `gc.exe`: the stolen byte count must end at an instruction end, and the stolen bytes must hold no relative jump or call.
+This command checks each hook of the mod against your `gc.exe`: the stolen byte count must end at an instruction end, the stolen bytes must hold no relative jump or call, and no two hooks may overlap.
 
 ```bash
 python -I tools/mod/check_hooks.py

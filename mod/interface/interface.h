@@ -1,13 +1,11 @@
-// This header exposes the interface changes in mod/interface/ (screenshots, click deselect,
-// force-fire rings, camera control, screen sizes, interface scale, and the options pages) to the
-// core start (core.cpp) and to the other areas of the mod. Each `installHook` and `installHooks`
-// logs its failures.
+// This header exposes the interface changes in mod/interface/ (screenshots, click deselect, camera
+// control, screen sizes, interface scale, and the options pages) to the core start (core.cpp) and
+// to the other areas of the mod. Each `installHook` and `installHooks` logs its failures.
 #pragma once
 
 #include <windows.h>
 
 #include "core_api.h"
-#include "settings.h"
 
 // Screenshots (ui/screenshot.cpp).
 namespace shot {
@@ -29,15 +27,6 @@ void installHook(api::InstallHookFunction installGameHook);
 
 }
 
-// Force-fire rings (ui/force_fire_ring.cpp), drawn from the cursor hook of dropship_call.cpp.
-namespace fire {
-
-// `fire::drawRings` draws, while the force-fire key is held, a red ring of the reach of each
-// selected artillery squad, smaller where the ground rises above the shell launch height.
-void drawRings(const void *gameInterface);
-
-}
-
 // Middle button rotation (camera/middle_rotate.cpp).
 namespace middle_rotate {
 
@@ -56,7 +45,7 @@ namespace focus {
 
 // `focus::installHook` inverts the wheel zoom, sets three zoom levels from 15 to 130 m with
 // `camera_zoom_range`, and makes a double press of a group key follow the group's next squad.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+void installHook(api::InstallHookFunction installGameHook);
 
 // `focus::noteMapLoaded` stops the camera follow at each map load, because the new mission has a
 // new game interface and other squads.
@@ -67,21 +56,13 @@ void noteMapLoaded();
 // Modern and borderless screen sizes (menu/resolution.cpp).
 namespace res {
 
-// `res::installHook` adds the modern screen sizes and the borderless window to the video
-// menu, and stores a pointer to `Config` for their settings.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
+// `res::installHook` adds the modern screen sizes and the borderless window to the video menu,
+// and patches the keyboard setup, so that a window that covers the game does not stop it.
+void installHook(api::InstallHookFunction installGameHook);
 
-// `res::stop` removes the keyboard patch before a core unload, and sets the video menu from a
-// modern size back to 1024x768, so that the game holds no menu index that only the mod knows.
+// `res::stop` sets the video menu from a modern size back to 1024x768 before a core unload, so
+// that the game holds no menu index that only the mod knows.
 void stop();
-
-// `res::isModernScreenSize` returns whether `width` x `height` is one of the sizes that
-// the mod adds to the video menu.
-bool isModernScreenSize(int width, int height);
-
-// `res::isBorderlessScreenSize` returns whether `width` x `height` is the desktop size
-// while the `borderless` setting is on. It returns false before `res::installHook` runs.
-bool isBorderlessScreenSize(int width, int height);
 
 }
 
@@ -90,11 +71,7 @@ namespace ui {
 
 // `ui::installHook` hooks the game's drawing to stretch the interface from a smaller layout to
 // the screen at the modern and borderless sizes, and adds the scale sliders to the General page.
-void installHook(api::InstallHookFunction installGameHook, const settings::ModConfig_ &Config);
-
-// `ui::readScreenSize` writes the screen size in pixels to `width` and `height`, also while the
-// interface is scaled and `renderer` holds the smaller game screen size.
-void readScreenSize(const void *renderer, int &width, int &height);
+void installHook(api::InstallHookFunction installGameHook);
 
 // `ui::stop` gives the renderer and the in-game interface the screen size back, and removes
 // the device hooks before a core unload.
@@ -106,25 +83,12 @@ void noteFrame();
 
 }
 
-// In-game interface layout (ui/ingame_layout.cpp).
-namespace layout {
-
-// `layout::placeWidgets` places the in-game widgets of `gameInterface` for a `width` x
-// `height` layout, as the game does when it creates the interface.
-void placeWidgets(void *gameInterface, int width, int height);
-
-}
-
 // Title screen (menu/title_screen.cpp).
 namespace title {
 
 // `title::installHooks` adds the Second Drop logo and the mod version to the title
 // screen, and slows the menu background movie. When a hook fails, only its change is skipped.
 void installHooks(api::InstallHookFunction installGameHook);
-
-// `title::findMenuPosition` turns a coordinate on the 640x480 menu page into a layout one, with
-// `originField` the menu origin field of that axis, such as `gc::settingsMenuOriginX`.
-int findMenuPosition(int position, int originField);
 
 }
 
@@ -158,30 +122,17 @@ struct ModSlider_ {
 // to the General options page, or returns false for a fifth slider or a full game heap.
 [[nodiscard]] bool registerSlider(const ModSlider_ &NewSlider);
 
-// `options::isFrenchMenu` returns whether the options menu is in French, as read from the
-// label of the game's voice slider at the most recent General page build.
-bool isFrenchMenu();
-
-// `options::start` stores the page defaults as the saved values, and a pointer to `ModConfig`,
-// to which later option changes are applied. Call it before `settings::load`.
-void start(settings::ModConfig_ &ModConfig);
+// `options::start` stores the page defaults as the saved values. Call it before `settings::load`,
+// whose values replace them.
+void start();
 
 // `options::noteOptionValue` records `valueText` as the saved value of the settings table row
 // `index`, if a page shows that row. `settings::load` calls it for each line that it applied.
 void noteOptionValue(int index, const char *valueText);
 
-// `options::startPageParse` returns the page name to parse, and for the Mod page's Reset command,
-// resets its values and returns the Mod page. `options::finishPageParse` adds the Mod tab.
-const char *startPageParse(const char *pageName);
-void finishPageParse(const char *pageName, void *dialog);
-
 // `options::applyPendingValues` applies the settings that wait for a mission start and were
 // accepted since the previous map load. It runs at each map load.
 void applyPendingValues();
-
-// `options::buildOptionWidget` builds in the game heap, for a page that deletes it, the widget of
-// setting `name`, without choice entries, or returns null when it has none or the heap is full.
-void *buildOptionWidget(const char *name);
 
 // `options::installHooks` hooks the General page build, the slider binding and draw, the options
 // load and save, which fill and save the Mod page, and the list update, for wheel scrolling.

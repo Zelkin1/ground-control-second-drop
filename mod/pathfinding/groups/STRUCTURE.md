@@ -1,5 +1,7 @@
 # Structure of pathfinding/groups/
 
+The [map of mod/](../../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that a function reads or writes, the names in parentheses right after a call are the file variables whose entries it passes, and a file name in parentheses after a call names the file that defines the called function. `tools/list_function_links.py` prints the same links from the code.
 
 ```

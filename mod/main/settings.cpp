@@ -1,6 +1,4 @@
 #include <cstddef>
-#include <cstdlib>
-#include <cstring>
 #include <iterator>
 #include <windows.h>
 
@@ -133,7 +131,7 @@ const settings::Setting_ settings::rows[] = {
     {
         .kind = settings::SettingValueKind::ON_OFF,
         .name = "squadboarding",
-        .switchSlot = &switches::IsSquadBoardingOn,
+        .fieldOffset = offsetof(settings::ModConfig_, isSquadBoardingOn),
         .defaultValue = "true",
         .applyTime = settings::ApplyTime::MISSION_START,
         .englishLabel = "Whole-squad boarding",
@@ -541,38 +539,14 @@ const settings::Setting_ settings::rows[] = {
         .frenchLabel = "Contr\xf4les de d\xe9"
                        "bogage dans le journal (plus lent)",
     },
-    // Rows without a control, set only by gcsd_settings.ini lines; for a switch row without a
-    // default, the value from switches.cpp is used. Other menus write the final four rows
-    // (mod/main/README.md).
-    {
-        .kind = settings::SettingValueKind::ON_OFF,
-        .page = settings::OptionsPage::OFF,
-        .name = "fullsearch",
-        .switchSlot = &switches::IsFullSearchOn,
-    },
-    {
-        .kind = settings::SettingValueKind::ON_OFF,
-        .page = settings::OptionsPage::OFF,
-        .name = "parkedpush",
-        .switchSlot = &switches::IsParkedPushOn,
-    },
-    {
-        .kind = settings::SettingValueKind::ON_OFF,
-        .page = settings::OptionsPage::OFF,
-        .name = "squadfriends",
-        .switchSlot = &switches::IsSquadFriendOn,
-    },
-    {
-        .kind = settings::SettingValueKind::ON_OFF,
-        .page = settings::OptionsPage::OFF,
-        .name = "gamelayout",
-        .switchSlot = &switches::IsGameLayoutOn,
-    },
+    // Rows without a control, set only by gcsd_settings.ini lines. Other menus write the final
+    // four rows (mod/main/README.md).
     {
         .kind = settings::SettingValueKind::ON_OFF,
         .page = settings::OptionsPage::OFF,
         .name = "boardingactivetest",
-        .switchSlot = &switches::IsBoardingActiveTestOn,
+        .fieldOffset = offsetof(settings::ModConfig_, isBoardingActiveTestOn),
+        .defaultValue = "true",
         .docSection = "Infantry",
         .help = "Squad boarding skips the units that the game marks inactive. When off, it tests "
                 "only that a unit is alive and rides in no carrier, as in earlier releases.",
@@ -611,26 +585,3 @@ const settings::Setting_ settings::rows[] = {
 
 const int settings::rowCount = ssize(settings::rows);
 static_assert(ssize(settings::rows) <= settings::maxRows, "maxRows is too small");
-
-
-// `settings::findIndex` compares `name` with the name of each table row in turn. Heading
-// rows have no name and never match.
-int settings::findIndex(const char *name) {
-    for (int i = 0; i < settings::rowCount; i++) {
-        const char *rowName = settings::rows[i].name;
-        if (rowName && (strcmp(rowName, name) == 0))
-            return i;
-    }
-    return -1;
-}
-
-
-// `settings::findDefaultNumber` gives option sliders their reset value. It parses the
-// default text of the setting `name` with `strtof`.
-float settings::findDefaultNumber(const char *name) {
-    int index = settings::findIndex(name);
-    if (index < 0)
-        return 0;
-    float defaultNumber = strtof(settings::rows[index].defaultValue, nullptr);
-    return defaultNumber;
-}

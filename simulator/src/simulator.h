@@ -16,6 +16,19 @@ namespace gc {
 
 }
 
+// On/off switches that only the simulator reads (sim.cpp; docs/SIMULATOR_SWITCHES.md).
+namespace switches {
+
+extern bool IsGameLayoutOn;           // final positions ignore parked units, as in the game
+extern bool IsParkedPushOn;           // units without an order are pushed out of overlaps
+extern bool IsFullSearchOn;           // each path search finishes within one tick
+extern bool IsSquadFriendOn;          // base game avoidance: only squad members are friends
+extern bool IsSquadBoardingOn;        // a whole squad boards a carrier with its first member
+extern bool
+    IsParallelNeuralSearchOn;        // neural route searches run on several processor cores
+
+}
+
 // Unit movement along routes (game/movement.cpp).
 namespace movement {
 
@@ -261,6 +274,8 @@ namespace sim {
 constexpr float gameFrameSec = 0.0056f;
 // A unit keeps avoiding for this many ticks after it meets a blocker or slides along terrain.
 constexpr int avoidTicks = 5;
+
+extern float PathPoints[2 * maxWaypoints];        // x, y pairs, from `gc::getSearchPath`
 
 // Mode names that the command line and the output use.
 extern const char *const modeName[static_cast<int>(AvoidMode::COUNT)];

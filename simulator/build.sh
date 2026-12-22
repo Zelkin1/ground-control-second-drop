@@ -13,13 +13,13 @@
 # instruction in place of a library call. sim.exe then needs a processor with SSE4.1.
 #
 # Sources: the script compiles the mod's squad movement code from mod/pathfinding/, the files
-# that sources.txt lists there and route/path_search.cpp: sim.h, the switches, the map clearance
-# fields, the worker threads and the clock; the matching of squads to the target positions of a
-# group order in groups/; the base game steps in game/; the path search and route following in
-# route/; the coordination between squads in coordination/; formation following in formation/;
-# and neural pathing in neural/.
+# that sources.txt lists there: sim.h, the switches, the map clearance fields, the worker
+# threads and the clock; the matching of squads to the target positions of a group order in
+# groups/; the base game steps in game/; the route following in route/; the coordination
+# between squads in coordination/; formation following in formation/; and neural pathing in
+# neural/.
 # simulator/src/ holds the simulator alone: the main loop, the unit types, the scenarios, the
-# metrics, the training rollouts and orders, the path search check, and in
+# metrics, the training rollouts and orders, the path search copy and its check, and in
 # simulator/src/game/ the rebuilt movement of the original game and the mapping of gc.exe.
 # `INCLUDE_FLAGS` lets every file include each header by its plain name, such as "sim.h", also
 # the gc.exe address headers of mod/game/ and the mod/base/ headers that the shared code uses.
@@ -43,7 +43,7 @@ fi
 PATHFINDING_DIR=mod/pathfinding
 INCLUDE_FLAGS=(-Imod/base -Imod/game -I"$PATHFINDING_DIR" -I"$PATHFINDING_DIR/game"
     -I"$PATHFINDING_DIR/formation" -I"$PATHFINDING_DIR/route" -I"$PATHFINDING_DIR/groups"
-    -I"$PATHFINDING_DIR/neural" -Isimulator/src)
+    -I"$PATHFINDING_DIR/coordination" -I"$PATHFINDING_DIR/neural" -Isimulator/src)
 LINK_FLAGS=(-static -Wl,--image-base,0x10000 -Wl,--disable-dynamicbase)
 # UBSan (undefined behavior sanitizer) stops the simulator at the first out-of-bounds index, null
 # pointer use, signed overflow, or bad cast, with its source line, and the libc++ checks stop it at
@@ -75,7 +75,7 @@ SOURCES=(
     simulator/src/game/physics.cpp simulator/src/game/squad.cpp simulator/src/game/boarding.cpp
     "${SHARED_SOURCES[@]}"
     simulator/src/rollout.cpp simulator/src/training_orders.cpp simulator/src/search_check.cpp
-    "$PATHFINDING_DIR/route/path_search.cpp"
+    simulator/src/path_search.cpp
 )
 mkdir -p "$OBJECT_DIR"
 

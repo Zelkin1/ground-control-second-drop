@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# This script runs the checks before a release: the mod and simulator builds, the hook check, the source format check (tools/check_format.py), the lint check (tools/check_lint.py), the
-# duplicate check (tools/check_duplicates.py), and the generated docs/SWITCHES.md. It also lists
+# This script runs the checks before a release: the mod and simulator builds, the hook check, the
+# source format check (tools/check_format.py), the lint check (tools/check_lint.py), the
+# duplicate check (tools/check_duplicates.py), the map check (tools/check_structure.py), and the
+# generated docs/SWITCHES.md. It also lists
 # the simulator runs with outputs that differ from those of the last release simulator,
 # `LAST_RELEASE_SIM_EXE`, and compares the tick computation times of both simulators
 # (tools/simulator/benchmark.py). The script exits with 1 when any check fails, after it has run
@@ -31,6 +33,7 @@ fi
 "$PYTHON" -I tools/check_format.py || is_failed=true
 "$PYTHON" -I tools/check_lint.py || is_failed=true
 "$PYTHON" -I tools/check_duplicates.py || is_failed=true
+"$PYTHON" -I tools/check_structure.py || is_failed=true
 if ! git diff --quiet -- docs/SWITCHES.md; then
     echo "docs/SWITCHES.md differs from the settings table: commit the generated file"
     is_failed=true

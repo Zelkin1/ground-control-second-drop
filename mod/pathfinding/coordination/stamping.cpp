@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "coordination.h"
 #include "grid.h"
 #include "fast_math.h"
 #include "segment.h"

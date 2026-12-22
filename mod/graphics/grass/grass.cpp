@@ -80,6 +80,7 @@
 #include "fast_math.h"
 #include "vector.h"
 #include "timer.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -135,9 +136,6 @@ constinit game_tex::KeptTexture_ KeptGrassTexture = {};
 
 // Vertices of the drawn tuft quads, in the order that `orderEdgeVertices` gives them.
 constinit grass::Vertex_ EdgeVertices[grass::maxVertices] = {};
-
-// Settings stored by `grass::installHooks`, read at each frame.
-constinit const settings::ModConfig_ *GrassConfig = nullptr;
 
 
 // `findBareLevel` returns the noise mix level with the fraction `bareFraction` of the ground below
@@ -367,17 +365,18 @@ void hookDrawLitModels(void *gameView) {
 
     scene::View_ SceneView = {};
     optional<GrassDraw_> Draw;
-    if (GrassConfig->isGrassOn) {
-        Draw = prepareGrassDraw(gameView, SceneView, *GrassConfig, BuildAhead, BuildStatus,
+    const settings::ModConfig_ &Config = settings::getConfig();
+    if (Config.isGrassOn) {
+        Draw = prepareGrassDraw(gameView, SceneView, Config, BuildAhead, BuildStatus,
                                 KeptGrassTexture);
     }
 
     grass::DrawStyle_ Style = {
         .view = &SceneView,
-        .isSoftEdged = GrassConfig->isGrassSoftEdgesOn,
-        .edgeSoftness = GrassConfig->grassEdgeSoftnessPercent / percentPerWhole,
-        .isTrilinear = GrassConfig->isGrassTrilinearOn,
-        .mipBias = GrassConfig->grassMipBias,
+        .isSoftEdged = Config.isGrassSoftEdgesOn,
+        .edgeSoftness = Config.grassEdgeSoftnessPercent / percentPerWhole,
+        .isTrilinear = Config.isGrassTrilinearOn,
+        .mipBias = Config.grassMipBias,
     };
 
     if (Draw) {
@@ -395,7 +394,7 @@ void hookDrawLitModels(void *gameView) {
 
     // The edges write no depth: a model behind them, drawn after them, would cover them.
     profileStartSec = timer::readClockSec();
-    if (Draw && GrassConfig->isGrassSoftEdgesOn) {
+    if (Draw && Config.isGrassSoftEdgesOn) {
         double sortStartSec = timer::readClockSec();
         grass::VertexSlice_ Slice =
             orderEdgeVertices(SceneView, Draw->slices, EdgeSort, EdgeVertices);
@@ -433,12 +432,8 @@ void grass::noteMapLoaded(const char *name) {
 
 
 // `grass::installHooks` hooks the lit model draw, which draws the grass first, and the shadow part
-// draw, which records the unit shadows. The hooks read `grass` from `Config` at each frame.
-void grass::installHooks(api::InstallHookFunction installGameHook,
-                         const settings::ModConfig_ &Config) {
-
-    GrassConfig = &Config;
-
+// draw, which records the unit shadows. The hooks read the `grass` setting at each frame.
+void grass::installHooks(api::InstallHookFunction installGameHook) {
     // The pool has a thread on each logical processor but one; the waiting thread runs jobs too.
     int processorCount = static_cast<int>(thread::hardware_concurrency());
     BuildStatus.jobCount = min(processorCount, grass::maxBuildJobs);

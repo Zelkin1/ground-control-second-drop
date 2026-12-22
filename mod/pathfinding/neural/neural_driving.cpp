@@ -3,6 +3,8 @@
 #include "neural.h"
 #include "distance_field.h"
 #include "formation.h"
+#include "mover_steps.h"
+#include "tuning.h"
 
 using namespace std;
 
@@ -122,7 +124,7 @@ float neural::driveWithPathing(int index) {
         };
     }
     mover::accelerateTowardSpeed(sim::Units[index], sim::Units[index].targetSpeed,
-                                 form::speedTimeConstantSec);
+                                 tuning::speedTimeConstantSec);
     float steering = form::steerToward(sim::Units[index], sim::Units[index].targetDirection);
     return steering;
 }

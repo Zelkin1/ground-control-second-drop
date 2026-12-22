@@ -23,7 +23,7 @@ These namespaces are declared in more than one header:
 | --- | --- |
 | `grass::` | 10 `grass_*.h` headers in `mod/graphics/grass/` (646 lines in total), and `mod/graphics/graphics.h` |
 | `gc::` | 15 headers in `mod/game/` (about 2,900 lines in total) |
-| `coord::` | `mod/pathfinding/coordination/motion_prediction.h`, `mod/pathfinding/coordination/trial_routes.h`, `mod/pathfinding/formation/formation.h`, and `mod/pathfinding/sim.h` |
+| `coord::` | `mod/pathfinding/coordination/motion_prediction.h`, `mod/pathfinding/coordination/trial_routes.h`, and `mod/pathfinding/coordination/coordination.h` |
 | `mod::` | `mod/base/core_api.h`, `mod/base/mod.h`, and `mod/loader/loader.h` |
 
 Some headers declare many namespaces:
@@ -31,10 +31,9 @@ Some headers declare many namespaces:
 | Header | Namespaces |
 | --- | --- |
 | `mod/graphics/graphics.h` | `fonts`, `grass`, `fog`, `terrain`, `beams`, `hardware`, `tex` |
-| `mod/interface/interface.h` | `shot`, `click`, `fire`, `rotate`, `focus`, `res`, `ui`, `layout`, `page`, `title`, `options` |
-| `mod/gameplay/gameplay.h` | `reverse`, `crush`, `slow`, `budget`, `apc`, `boarding`, `drop` |
-| `mod/pathfinding/pathfinding.h` | `sim`, `switches`, `maps`, `bridge`, `workers`, `groups` |
-| `mod/pathfinding/sim.h` | `sim`, `mover`, `move`, `board`, `physics`, `coord`, `squad`, `maps` |
+| `mod/interface/interface.h` | `shot`, `click`, `middle_rotate`, `focus`, `res`, `ui`, `title`, `options` |
+| `mod/gameplay/gameplay.h` | `reverse`, `crush`, `slow`, `budget`, `apc`, `boarding`, `fire`, `drop` |
+| `mod/pathfinding/pathfinding.h` | `sim`, `switches`, `maps`, `bridge`, `groups` |
 
 Other facts that the ideas below use:
 
@@ -57,7 +56,7 @@ Costs:
 
 - `graphics.h` is the public interface of the graphics area, and the `grass_*.h` headers are internal. One `grass.h` either shows the internal declarations to the other areas, or `grass::` stays in two files.
 - `grass.h` has about 650 lines and stays readable. One `gc.h` has about 2,900 lines, brings `windows.h` into every file that includes it, and loses the split by game subsystem that matches `docs/game/`.
-- `coord::`, `route::`, `maps::`, `sim::`, and `mod::` are declared in more than one folder. Each of these namespaces first needs one folder that owns it.
+- `route::`, `sim::`, and `mod::` are declared in more than one folder. Each of these namespaces first needs one folder that owns it.
 
 Proposed scope: merge the internal headers of each namespace into one header, keep the area headers as the public interface, and keep `gc::` split by subsystem.
 

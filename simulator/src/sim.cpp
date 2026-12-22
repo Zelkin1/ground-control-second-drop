@@ -20,6 +20,8 @@
 #include "sim.h"
 #include "simulator.h"
 #include "formation.h"
+#include "coordination.h"
+#include "maps.h"
 #include "neural.h"
 #include "distance_field.h"
 #include "rng.h"
@@ -583,6 +585,13 @@ const char *const sim::modeName[static_cast<int>(sim::AvoidMode::COUNT)] = {
     "form",
     "coord",
 };
+
+bool switches::IsGameLayoutOn = true;
+bool switches::IsParkedPushOn = true;
+bool switches::IsFullSearchOn = true;
+bool switches::IsSquadFriendOn = true;
+bool switches::IsSquadBoardingOn = false;
+bool switches::IsParallelNeuralSearchOn = true;
 
 // Simulated time per tick: the game's frame length, unless `--tick` sets another one.
 float sim::TickSec = sim::gameFrameSec;

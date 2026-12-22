@@ -25,12 +25,14 @@ MOD_FLAGS = [*COMMON_FLAGS, *CPP_STANDARD_FLAGS, "-mstackrealign", "-DGCSD", "-I
              "-Imod/loader", "-Imod/gameplay", "-Imod/graphics", "-Imod/graphics/fog",
              "-Imod/graphics/grass", "-Imod/interface", "-Imod/sound", f"-I{PATHFINDING_DIR}",
              f"-I{PATHFINDING_DIR}/game", f"-I{PATHFINDING_DIR}/formation",
+             f"-I{PATHFINDING_DIR}/coordination", f"-I{PATHFINDING_DIR}/route",
              f"-I{PATHFINDING_DIR}/neural", "-Ibuild/mod/generated"]
 SIMULATOR_FLAGS = [*COMMON_FLAGS, *CPP_STANDARD_FLAGS, "-Imod/base", "-Imod/game",
                    f"-I{PATHFINDING_DIR}", f"-I{PATHFINDING_DIR}/game",
                    f"-I{PATHFINDING_DIR}/formation",
                    f"-I{PATHFINDING_DIR}/route", f"-I{PATHFINDING_DIR}/groups",
-                   f"-I{PATHFINDING_DIR}/neural", "-Isimulator/src"]
+                   f"-I{PATHFINDING_DIR}/coordination", f"-I{PATHFINDING_DIR}/neural",
+                   "-Isimulator/src"]
 # A clang-tidy diagnostic starts with "path:line:column: severity: ". Its other lines show the
 # source line and the notes. Only warnings and errors count as findings.
 DIAGNOSTIC_PATTERN = re.compile(r"^(?:[A-Za-z]:)?[^:\n]+:\d+:\d+: (?:warning|error|note): ")
@@ -57,10 +59,9 @@ def list_jobs():
     """`list_jobs` pairs each source to check with the compiler flags of its build.
 
     The shared pathfinding sources are checked once, with the mod flags. The simulator adds only
-    its own sources and `route/path_search.cpp`, a pathfinding source outside the core.
+    its own sources.
     """
-    simulator_sources = [*sorted((PROJECT_FOLDER / "simulator" / "src").rglob("*.cpp")),
-                         PROJECT_FOLDER / PATHFINDING_DIR / "route" / "path_search.cpp"]
+    simulator_sources = sorted((PROJECT_FOLDER / "simulator" / "src").rglob("*.cpp"))
     jobs = [(path, MOD_FLAGS) for path in list_mod_sources()]
     jobs += [(path, SIMULATOR_FLAGS) for path in simulator_sources]
     return jobs

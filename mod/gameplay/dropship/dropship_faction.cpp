@@ -17,7 +17,7 @@
 #include <cstring>
 
 #include "mod.h"
-#include "gameplay.h"
+#include "dropship.h"
 #include "pathfinding.h"
 #include "fast_math.h"
 #include "text.h"

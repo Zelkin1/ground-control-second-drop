@@ -13,6 +13,11 @@
 #include "sim.h"
 #include "grid.h"
 #include "formation.h"
+#include "coordination.h"
+#include "route.h"
+#include "mover_steps.h"
+#include "maps.h"
+#include "tuning.h"
 #include "fast_math.h"
 #include "workers.h"
 
@@ -82,7 +87,7 @@ tuple<V2, V2> getSlot(const sim::Squad_ &Squad, const sim::Unit_ &Unit) {
     // A zero final facing has no direction to turn to. TODO: confirm when orders set it.
     if (endWeight > 0 && vecLenSquared(Squad.finalFacing) > 0) {
         V2 blended = vecBlend(forward, Squad.finalFacing, endWeight);
-        forward = vecNormalize(blended, form::lengthSquaredEpsilon, forward);
+        forward = vecNormalize(blended, tuning::lengthSquaredEpsilon, forward);
     }
     V2 offset = vecToMap(Unit.slotOffset, forward);
     V2 shapeSlot = vecAdd(anchorPoint, offset);
@@ -99,7 +104,7 @@ tuple<V2, V2> getSlot(const sim::Squad_ &Squad, const sim::Unit_ &Unit) {
     V2 laneForward = get<0>(route::getFormationDirection(Squad, slotDistance));
     V2 laneSlot = form::getLanePoint(Squad, Unit, slotDistance);
     V2 blended = vecBlend(laneForward, forward, endWeight);
-    V2 slotForward = vecNormalize(blended, form::lengthSquaredEpsilon, laneForward);
+    V2 slotForward = vecNormalize(blended, tuning::lengthSquaredEpsilon, laneForward);
     V2 slot = vecBlend(laneSlot, shapeSlot, endWeight);
     return {slot, slotForward};
 }
@@ -184,7 +189,7 @@ float getReorderSpeed(const sim::Squad_ &Squad) {
     if (speed < reorderMinSpeed)
         return 0;
 
-    float squadTopSpeed = form::largeValue;
+    float squadTopSpeed = tuning::largeValue;
     for (const sim::Unit_ &Member : sim::getSquadMembers(Squad)) {
         squadTopSpeed = fmin(squadTopSpeed, Member.topSpeed);
     }
@@ -321,8 +326,8 @@ void smoothFormationRoute(sim::Squad_ &Squad, span<const float> parkingPos, V2 f
     auto [maxRadius, fullSpeedMinRadius, center] = measureMembers(Squad);
 
     V2 end = Squad.route[Squad.routeCount - 1];
-    float xMin = form::largeValue;
-    float xMax = -form::largeValue;
+    float xMin = tuning::largeValue;
+    float xMax = -tuning::largeValue;
     for (int i = 0; i < Squad.unitCount; i++) {
         float x = sim::getParkingOffset(parkingPos, i, end, facing).x;
         xMin = fmin(xMin, x);
@@ -465,7 +470,7 @@ void assignSlots(sim::Squad_ &Squad,
 
     span<sim::Unit_> Members = sim::getSquadMembers(Squad);
     int count = Squad.unitCount;
-    float gapRadii = form::getTuning(*Squad.unitType).columnGapRadii;
+    float gapRadii = tuning::getForType(*Squad.unitType).columnGapRadii;
     float gap = gapRadii * maxRadius + columnGapExtraM;
     for (int i = 0; i < count; i++) {
         // In a column, members are in the front-to-rear order of their parking slots.
@@ -951,8 +956,8 @@ void form::advanceAnchor(sim::Squad_ &Squad) {
     if (isKeepingFormation)
         swapSlots(Squad, false);
 
-    float minTopSpeed = form::largeValue;
-    float friction = form::largeValue;
+    float minTopSpeed = tuning::largeValue;
+    float friction = tuning::largeValue;
     float depth = 0;
     float yMin = 0;
     float yMax = 0;
@@ -973,7 +978,7 @@ void form::advanceAnchor(sim::Squad_ &Squad) {
     }
     // The reforming ends once the members are close to their slots, or in a new column.
     float lag = measureLag(Squad);
-    float lagWaitM = form::getTuning(*Squad.unitType).lagWaitM;
+    float lagWaitM = tuning::getForType(*Squad.unitType).lagWaitM;
     bool isLagSmall = lag <= lagWaitM;
     if (Squad.isReforming && (isLagSmall || Squad.isInColumn))
         Squad.isReforming = false;

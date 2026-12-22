@@ -23,7 +23,6 @@
 #include "gameplay.h"
 #include "gc_input.h"
 #include "graphics.h"
-#include "interface.h"
 #include "gc_markers.h"
 #include "game_textures.h"
 #include "overlay.h"
@@ -35,6 +34,7 @@
 #include "gc_sessions.h"
 #include "gc_entities.h"
 #include "gc_interface.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -97,8 +97,6 @@ constinit bool IsCallPlacing = false;
 constinit bool HasLoggedShownButton = false;
 // True when dropship_guard.cpp hooks the order builder, for the guard order on a right click.
 constinit bool IsGuardClickOn = false;
-// Mod config; `drop::isCallOn` reads its `dropship_reinforce` setting at each call.
-constinit const settings::ModConfig_ *CallConfig = nullptr;
 
 
 // `getDropshipButtons` returns the dropship button widgets of the game interface.
@@ -168,7 +166,7 @@ bool showCallButton(span<void *const> buttons) {
 void __thiscall hookWidgetUpdate(void *gameInterface) {
     Orig.widgetUpdate(gameInterface);
     bool isModActive = bridge::isMissionRunning();
-    if (!isModActive || !drop::isCallOn())
+    if (!isModActive || !settings::getConfig().areCalledDropshipsOn)
         return;
 
     // The game button update (0x4ce7b0) hides the button of an empty dropship in each frame.
@@ -414,11 +412,12 @@ int __thiscall hookNormalModeInput(void *mode, void *order) {
     if (!isLandingChoiceOn(gameInterface)) {
         int nextMode = Orig.normalModeInput(mode, order);
         bool isModActive = bridge::isMissionRunning();
-        bool canRetreat = IsGuardClickOn && isModActive && drop::isCallOn();
+        bool canRetreat =
+            IsGuardClickOn && isModActive && settings::getConfig().areCalledDropshipsOn;
         drop::handleRetreatKey(gameInterface, order, canRetreat, nextMode);
         return nextMode;
     }
-    handleLandingClick(gameInterface, *CallConfig, IsCallPlacing, CallState.usedCount);
+    handleLandingClick(gameInterface, settings::getConfig(), IsCallPlacing, CallState.usedCount);
     int nextMode = gc::handleNormalModeKeys(mode, order);
     return nextMode;
 }
@@ -429,7 +428,7 @@ int __thiscall hookNormalModeInput(void *mode, void *order) {
 int __thiscall hookNormalModeEvents(void *mode, void *order) {
     int nextMode = Orig.normalModeEvents(mode, order);
     bool isModActive = bridge::isMissionRunning();
-    if (nextMode != gc::modeDrop || !isModActive || !drop::isCallOn())
+    if (nextMode != gc::modeDrop || !isModActive || !settings::getConfig().areCalledDropshipsOn)
         return nextMode;
 
     void *gameInterface = gc::readPointer(mode, gc::modeInterface);
@@ -553,7 +552,7 @@ void __thiscall hookCursorUpdate(void *cursor,
         auto [hasGround, hasAircraft] = findSelectedKinds(gameInterface);
         bool hasSelection = hasGround || hasAircraft;
         optional<V2> center;
-        if (hasSelection && drop::isCallOn())
+        if (hasSelection && settings::getConfig().areCalledDropshipsOn)
             center = findHoveredDropship(gameInterface);
         if (center)
             drawDropshipRangeRings(*center, hasGround, hasAircraft, KeptRangeRingTexture,
@@ -570,7 +569,8 @@ void __thiscall hookCursorUpdate(void *cursor,
         return;
 
     V2 point = getCursorGroundPoint();
-    const char *problem = findLandingProblem(gameInterface, point, *CallConfig, IsCallPlacing);
+    const char *problem =
+        findLandingProblem(gameInterface, point, settings::getConfig(), IsCallPlacing);
     bool canLand = problem == nullptr;
     if (!canLand)
         gc::writeInt(cursor, gc::cursorShape, gc::cursorShapeInvalid);
@@ -616,13 +616,6 @@ void drop::noteMapLoaded() {
 }
 
 
-// `drop::isCallOn` tells whether `dropship_reinforce` is on. It reads the setting at each call,
-// so that a change in the options reaches the installed hooks at the next map load.
-bool drop::isCallOn() {
-    return CallConfig->areCalledDropshipsOn;
-}
-
-
 // `drop::queueCallBadge` queues a badge with the calls left on the call button, if the widget
 // update showed it since the previous overlay frame. The badge is queued in interface coordinates.
 void drop::queueCallBadge() {
@@ -636,12 +629,12 @@ void drop::queueCallBadge() {
 }
 
 
-// `drop::installCallHooks` installs the cursor, call, reinforcement, heal, client model, and guard
-// hooks, also with `dropship_reinforce` off. It logs failed hooks and stops at a required one.
-void drop::installCallHooks(api::InstallHookFunction installGameHook,
-                            const settings::ModConfig_ &Config) {
-
-    CallConfig = &Config;
+// `drop::installHooks` installs the hooks of the folder, also with `dropship_reinforce` off, so
+// that an option change needs no restart. It logs failed hooks and stops at a required one.
+void drop::installHooks(api::InstallHookFunction installGameHook) {
+    // These hooks work without the others, which a failed required hook leaves out.
+    drop::installHealHooks(installGameHook);
+    drop::installFactionFix(installGameHook);
 
     // The force-fire range rings, which have no setting, need this hook also with the call off.
     Orig.cursorUpdate = mod::installTypedHook<&hookCursorUpdate>(
@@ -668,7 +661,7 @@ void drop::installCallHooks(api::InstallHookFunction installGameHook,
         mod::writeLog(
             "dropship: hook of the collision object failed: called dropships have a 60 m radius");
 
-    drop::installVisualHooks(installGameHook, Config);
+    drop::installVisualHooks(installGameHook);
     IsGuardClickOn = drop::installGuardHooks(installGameHook);
 
     // Interface hooks; the call needs both normal mode handlers.

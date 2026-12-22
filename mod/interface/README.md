@@ -11,19 +11,18 @@ The interface area changes what the player sees and clicks outside the 3D scene:
 | `menu/mod_options.cpp` | the "second drop" tab of the game options, built from the settings table; mod sliders on the General options page; the options load and save hooks |
 | `menu/resolution.cpp` | modern and borderless screen sizes in the video menu |
 | `menu/title_screen.cpp` | the logo and the version line of the title screen |
-| `ui/force_fire_ring.cpp` | weapon range rings while the force-fire key is held |
 | `ui/ground_click.cpp` | deselects every squad after a left click on empty ground |
 | `ui/ingame_layout.cpp` | repositions the in-game interface after a scale change |
 | `ui/screenshot.cpp` | saves a screenshot when F12 is pressed |
 | `ui/ui_scale.cpp` | the interface scale and the menu scale |
 
-## Public header
+## Headers
 
-`interface.h` declares the install and stop functions of each feature, and the functions that other areas call: `fire::drawRings`, `shot::noteFrame`, `ui::noteFrame`, `middle_rotate::noteFrame`, and the `options::` functions, such as `options::registerSlider`.
+`interface.h` declares the install and stop functions of each feature, and the functions that other areas call: `shot::noteFrame`, `ui::noteFrame`, `middle_rotate::noteFrame`, and the `options::` functions, such as `options::registerSlider`. `interface_internal.h` declares the functions that only the files of this area call, and no other area includes it.
 
 ## Allowed includes
 
-`base`, `game`, `core`, `pathfinding` (`mod/dependencies.txt`).
+`base`, `game`, `core` (`mod/dependencies.txt`).
 
 ## Namespaces
 
@@ -34,7 +33,6 @@ The interface area changes what the player sees and clicks outside the 3D scene:
 | `options::` | `menu/mod_options.cpp` |
 | `res::` | `menu/resolution.cpp` |
 | `title::` | `menu/title_screen.cpp` |
-| `fire::` | `ui/force_fire_ring.cpp` |
 | `click::` | `ui/ground_click.cpp` |
 | `layout::` | `ui/ingame_layout.cpp` |
 | `shot::` | `ui/screenshot.cpp` |

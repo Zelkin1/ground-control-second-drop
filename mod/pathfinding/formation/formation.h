@@ -1,7 +1,6 @@
-// This header exposes formation driving, squad routes, and squad coordination to the other
-// pathfinding files. A squad drives along one route, and an anchor point advances along it. Each
-// member drives toward a slot placed relative to the anchor: in the final parking shape, in lanes
-// beside the route, or in a column.
+// This header exposes formation driving to the other pathfinding files. A squad drives along one
+// route, and an anchor point advances along it. Each member drives toward a slot placed relative
+// to the anchor: in the final parking shape, in lanes beside the route, or in a column.
 //
 // Route distances are measured along the route from its first point, in meters. Slot offsets
 // are (x, y) pairs: `x` points to the right of the forward direction (see `vecTurnRight()`), and
@@ -16,30 +15,9 @@
 // Formation driving: set-up, slots, lanes, steering, and avoidance (the files in formation/).
 namespace form {
 
-constexpr float speedTimeConstantSec = 0.1f;         // time to reach a target speed
-constexpr float largeValue = 1e9f;                   // start value for minimum searches
-constexpr float noLimit = 1e9f;                      // speed cap value that limits nothing
-constexpr float lengthSquaredEpsilon = 1e-6f;        // no direction below this squared length
-constexpr float bendSpeedMargin = 0.8f;              // fraction of the turn rate used for bends
-constexpr float endBlendM = 25.0f;                   // route end where slots blend into parking
-// Member lanes beside the route.
-constexpr float minFreeProbeM = 30.0f;        // smallest sideways free-space probe length
-constexpr float laneStepM = 2.0f;             // cross-section spacing on routes up to 8 km
-constexpr float laneMarginM = 1.5f;           // gap kept between outer lanes and blocked cells
-
-// Driving parameters that can differ by faction, returned by `form::getTuning()`.
-struct FactionTuning_ {
-    float brakeLookSec;                  // look-ahead time of the blocked-heading brake
-    float farBendLookSec;                // look-ahead time of the bend speed limit
-    float headingTimeConstantSec;        // time constant of proportional steering
-    float pursuitSlotM;                  // a member pursues above this slot distance
-    float pursuitLookSec;                // look-ahead time of the pursuit target
-    float orcaMarginM;                   // extra gap added to unit radii in ORCA
-    float squeezedGapM;                  // gap between neighbor members in narrow lanes
-    float columnGapRadii;                // column spacing, in largest member radii
-    float cornerCutMarginM;              // extra width kept free when corners are cut
-    float lagWaitM;                      // the anchor slows down above this member lag
-};
+constexpr float bendSpeedMargin = 0.8f;        // fraction of the turn rate used for bends
+constexpr float endBlendM = 25.0f;             // route end where slots blend into parking
+constexpr float laneStepM = 2.0f;              // cross-section spacing on routes up to 8 km
 
 // Values for the `avoidedUnits` argument of `form::computeOrcaVelocity()`.
 enum class OrcaAvoidedUnits {
@@ -64,19 +42,6 @@ struct ThreadedSetUp_ {
     sim::StampBox_ *stampBox;        // stamped cells contained in `grid`
     bool isWaiting;                  // set by the caller while the set-up is unfinished
 };
-
-// `form::countSpacings` returns how many steps of `spacing` fit best into `length`, rounded to
-// the nearest count and at least 1.
-inline int countSpacings(float length, float spacing) {
-    int count = static_cast<int>(std::round(length / spacing));
-    if (count < 1)
-        return 1;
-    return count;
-}
-
-// `form::getTuning` returns the driving parameters for the faction of `Type`, as a reference
-// into a constant table that is valid for the whole run.
-const FactionTuning_ &getTuning(const sim::UnitType_ &Type);
 
 // `form::computeOrcaVelocity` returns the velocity nearest `preferredVelocity`, up to top speed,
 // that avoids nearby `avoidedUnits` (ORCA, optimal reciprocal collision avoidance).
@@ -175,88 +140,5 @@ bool followDetour(const sim::Squad_ &Squad,
                   V2 slot,
                   float slotDistance,
                   V2 &target);
-
-}
-
-// Squad routes: lookup, shortening, and smoothing (route/route.cpp and route/smoothing.cpp).
-namespace route {
-
-constexpr float epsilonM = 1e-3f;                // shorter route segments count as zero length
-constexpr float freeDistanceStepM = 0.5f;        // probe step of `route::measureFreeDistance()`
-
-// `route::getPoint` returns the route point at route `distance` and the unit direction of the
-// route segment there. Distances outside the route are clamped to its ends.
-std::tuple<V2, V2> getPoint(const sim::Squad_ &Squad, float distance);
-
-// `route::getExtendedPoint` returns the route point at route `distance`; beyond both ends, the
-// route continues in a straight line.
-V2 getExtendedPoint(const sim::Squad_ &Squad, float distance);
-
-// `route::getFormationDirection` returns the formation forward direction at route `distance`, the
-// chord over a few meters around it, and the route point there.
-std::tuple<V2, V2> getFormationDirection(const sim::Squad_ &Squad, float distance);
-
-// `route::measureFreeDistance` returns the distance from `point` along the unit vector `direction`
-// to the first cell that `terrainClass` cannot pass, or `maxDistance` when there is none.
-float measureFreeDistance(V2 point, V2 direction, int terrainClass, float maxDistance);
-
-// `route::moveStart` moves the route start behind `center` by the mean parking offset, to center
-// the formation, else to `center`. If neither point can start the route, the start is not moved.
-void moveStart(sim::Squad_ &Squad,
-               std::span<const float> parkingPos,
-               V2 facing,
-               V2 center,
-               int terrainClass);
-
-// `route::shorten` drops route points that a clear band of half width `maxRadius` skips, then
-// slides each corner along the next segment while a wider band from the preceding point is clear.
-void shorten(sim::Squad_ &Squad, float maxRadius, int terrainClass);
-
-// `route::takeShorterCentered` searches a route from `center`, not the front member, and takes it
-// when clearly shorter than the current route. `cornerGap` goes to the game path search.
-void takeShorterCentered(sim::Squad_ &Squad,
-                         std::span<const float> parkingPos,
-                         V2 facing,
-                         V2 center,
-                         float maxRadius,
-                         int terrainClass,
-                         float cornerGap);
-
-// `route::addLeadInPoints` inserts a turning arc of `turnRadius` after the route start, so that a
-// squad moving along `direction` turns smoothly. A blocked arc, or one with no room, is not added.
-void addLeadInPoints(sim::Squad_ &Squad,
-                     V2 direction,
-                     float turnRadius,
-                     float maxRadius,
-                     int terrainClass);
-
-// `route::smooth` replaces the squad route with a smooth curve, unless it lacks body clearance or
-// has a hairpin bend. `fullSpeedMinRadius` is the members' smallest turn radius at top speed.
-void smooth(sim::Squad_ &Squad,
-            float maxRadius,
-            float halfWidth,        // half width of the formation
-            float fullSpeedMinRadius,
-            int terrainClass);
-
-// `route::tryStartAt` replaces the first route point with `point` when `terrainClass` can pass
-// it and the line to the second route point is clear. Returns true when the start was moved.
-bool tryStartAt(sim::Squad_ &Squad, V2 point, int terrainClass);
-
-// `route::isBandClear` returns whether `terrainClass` can pass a band of `halfWidth` around the
-// segment from `from` to `to`, testing only the center line and the two edges, not between them.
-bool isBandClear(V2 from, V2 to, float halfWidth, int terrainClass);
-
-}
-
-// Squad coordination (coordination/coordination.cpp).
-namespace coord {
-
-// `coord::measureShape` returns the forward reach and half width of the slots of `Squad`, the
-// route distance of its rear member edge, and the top speed of its slowest member.
-std::tuple<float, float, float, float> measureShape(const sim::Squad_ &Squad);
-
-// `coord::coordinateSquads` sets the speed cap of each squad for the current tick from its yield
-// speed cap, and pauses coordination for a squad that the cap held nearly still for too long.
-void coordinateSquads();
 
 }

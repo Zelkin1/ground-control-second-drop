@@ -1,8 +1,10 @@
 # check_dependencies.py checks the includes of the mod and simulator sources against the allowed
 # area dependencies in mod/dependencies.txt. An area is a first-level folder under mod/, or the
 # simulator/ folder. The check fails on an include that the list does not allow,
-# on an include path that starts with `../`, and on a cycle between areas. With `--map`, it also
-# prints the areas that each area includes now, as a Markdown table.
+# on an include path that starts with `../`, and on a cycle between areas. A list line for a
+# subfolder of an area, such as `pathfinding/route`, limits the includes from it into the other
+# subfolders of that area; the headers directly in the area are always allowed. With `--map`, it
+# also prints the areas and subfolders that each one includes now, as a Markdown table.
 
 import pathlib
 import re
@@ -41,6 +43,12 @@ def find_area(path):
     if parts[0] == "simulator":
         return parts[0]
     return None
+
+
+# `find_subfolder` returns the area of the source file at `path` and its subfolder, such as
+# `pathfinding/route`, or the area alone for a file directly in it.
+def find_subfolder(path):
+    return "/".join(path.relative_to(ROOT).parts[1:-1][:2])
 
 
 # `map_headers` maps each header file name to the paths of all headers with that name.
@@ -93,7 +101,7 @@ def find_cycle(graph):
 
 
 # `check_dependencies` checks the includes of every source file and returns the problems found,
-# with a dictionary from each area to the areas it includes now.
+# with a dictionary from each area or listed subfolder to those that it includes now.
 def check_dependencies():
     allowed_dependencies = read_allowed_dependencies()
     sources = check_duplicates.list_sources(SOURCE_ROOTS)
@@ -107,6 +115,7 @@ def check_dependencies():
         if area is None:
             continue
         relative_path = path.relative_to(ROOT).as_posix()
+        subfolder = find_subfolder(path)
         if area not in allowed_dependencies:
             problems.append(f"{relative_path}: area '{area}' is not in {DEPENDENCY_FILE.name}")
             continue
@@ -119,24 +128,31 @@ def check_dependencies():
             # Includes that resolve to no area are not checked: the generated headers in build/
             # (`version.h`, `proxy_names.h`), and file names that several headers share.
             header_area = find_area(header) if header else None
-            if header_area is None or header_area == area:
+            if header_area is None:
                 continue
-            actual_dependencies[area].add(header_area)
-            if header_area not in allowed_dependencies[area]:
-                problems.append(f"{relative_path}: {area} may not include {header_area} "
+            includer, included = area, header_area
+            if header_area == area:
+                includer, included = subfolder, find_subfolder(header)
+                is_limited = includer != area and includer in allowed_dependencies
+                if not is_limited or included in (includer, area):
+                    continue
+            actual_dependencies[includer].add(included)
+            if included not in allowed_dependencies[includer]:
+                problems.append(f"{relative_path}: {includer} may not include {included} "
                                 f"(\"{name}\")")
 
-    # A cycle is reported in the allowed list and in the includes found.
+    # A cycle is reported in the allowed list and in the includes found. The subfolders of an area
+    # may call each other both ways, where the list allows it.
     graphs = ((allowed_dependencies, DEPENDENCY_FILE.name), (actual_dependencies, "the includes"))
     for graph, label in graphs:
-        cycle = find_cycle(graph)
+        cycle = find_cycle({area: graph[area] for area in graph if "/" not in area})
         if cycle:
             problems.append(f"cycle in {label}: {' -> '.join(cycle)}")
     return problems, actual_dependencies
 
 
-# `print_map` prints the areas that each area includes as a Markdown table, with `-` for an area
-# that includes no other area.
+# `print_map` prints the areas or subfolders that each one includes as a Markdown table, with `-`
+# for one that includes no other.
 def print_map(actual_dependencies):
     print("| Area | Includes |")
     print("|---|---|")

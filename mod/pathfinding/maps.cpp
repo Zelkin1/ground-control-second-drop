@@ -10,6 +10,8 @@
 #include <optional>
 
 #include "sim.h"
+#include "coordination.h"
+#include "maps.h"
 #include "grid.h"
 #include "fast_math.h"
 
@@ -29,6 +31,7 @@ constexpr int maxCachedMaps = 8;             // maps whose fields are stored for
 constexpr int sweepNeighborCount = 4;        // neighbors of a cell that a sweep visited before it
 constexpr int maxBlockedDiscs = 32;          // discs recorded at once for unblocking; a choice
 constexpr int maxDiscBoxCells = 16;          // box side; a 30 m disc covers up to 11 cells
+constexpr int mapNameSize = 64;              // stored name with terminator; longer names are cut
 constexpr float sameDiscM = 1.0f;            // largest gap of an unblocked center to its disc
 // Standard constants of the 32-bit FNV-1a hash, used to hash the grid bytes.
 constexpr uint32_t fnvOffsetBasis = 2166136261u;
@@ -37,7 +40,7 @@ constexpr uint32_t fnvPrime = 16777619u;
 // Cached clearance fields of one map, one per terrain class from `firstClearanceClass` on.
 struct MapClearance_ {
     uint32_t gridHash;        // hash of the game grid that the fields describe
-    char mapName[sim::mapNameSize];
+    char mapName[mapNameSize];
     uint8_t *fields[clearanceClassCount];        // distances row by row, border included
 };
 
@@ -64,7 +67,7 @@ constinit ClearanceCache_ ClearanceCache;
 
 constinit MapClearance_ CachedMaps[maxCachedMaps] = {};
 constinit BlockedDisc_ BlockedDiscs[maxBlockedDiscs] = {};
-constinit char MapName[sim::mapNameSize] = {};                      // name of the loaded map
+constinit char MapName[mapNameSize] = {};                           // name of the loaded map
 constinit uint8_t RebuiltField[squared(fieldRowCells)] = {};        // field copy to rebuild
 
 
@@ -358,7 +361,7 @@ float maps::getClearanceM(int x, int y, int terrainClass) {
 // `maps::selectMapClearance` stores the map name, takes the fields of the map from the cache or
 // builds them, and clears the records of the blocked discs.
 void maps::selectMapClearance(const char *name) {
-    // The cache compares names cut to `sim::mapNameSize`, so that it needs the stored copy.
+    // The cache compares names cut to `mapNameSize`, so that it needs the stored copy.
     snprintf(MapName, sizeof MapName, "%s", name);
     ClearanceCache.current = getOrBuildMapClearance(MapName, CachedMaps, ClearanceCache.count);
 

@@ -150,9 +150,8 @@ void applyVolume(float volume) {
 
 // `voice::installHook` installs the announcement hook, then registers the AI voice slider with
 // mod_options.cpp, which hooks the options menu; without the hook, no slider is registered.
-void voice::installHook(api::InstallHookFunction installGameHook,
-                        const settings::ModConfig_ &Config) {
-    AiVoiceVolume = Config.aiVoiceVolume;
+void voice::installHook(api::InstallHookFunction installGameHook) {
+    AiVoiceVolume = settings::getConfig().aiVoiceVolume;
 
     Orig.updateAnnouncements = mod::installTypedHook<&hookUpdateAnnouncements>(
         installGameHook, gc::updateAnnouncementsAddress, gc::updateAnnouncementsStolenBytes);

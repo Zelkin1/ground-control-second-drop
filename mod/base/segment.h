@@ -1,9 +1,10 @@
 // This header gives every area the geometry of 2D line segments: the closest point of a segment
-// to a point, the distance from a point to a segment, the crossing test of two segments, and the
-// length of a polyline.
+// to a point, the distance from a point to a segment, the crossing test of two segments, the
+// length of a polyline, and the count of equal steps along a length.
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <span>
 
@@ -60,6 +61,16 @@ inline float measureTotalLength(std::span<const V2> points) {
         length += vecLen(vecSub(points[i], points[i - 1]));
     }
     return length;
+}
+
+
+// `segment::countSpacings` returns how many steps of `spacing` fit best into `length`, rounded to
+// the nearest count and at least 1.
+inline int countSpacings(float length, float spacing) {
+    int count = static_cast<int>(std::round(length / spacing));
+    if (count < 1)
+        return 1;
+    return count;
 }
 
 }

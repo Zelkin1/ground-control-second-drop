@@ -1,6 +1,6 @@
 # main
 
-The main area starts and stops `gcsd_core.dll`, and it holds the settings table and the code that reads and writes the settings file. It is the only area that may include every feature area.
+The main area starts and stops `gcsd_core.dll`, and it holds the settings table. It is the only area that may include every feature area.
 
 ## Files
 
@@ -8,9 +8,8 @@ The main area starts and stops `gcsd_core.dll`, and it holds the settings table 
 |---|---|
 | `core.cpp` | `start_core`, the export that the loader calls after each core load: it reads the settings, installs the hooks of each feature in a fixed order, and returns the `CoreApi_` functions. `stopCore` runs before each unload. The file also defines the core side of `mod::writeLog`, and the HUD text of each frame. |
 | `settings.cpp` | `settings::rows`, the table with one row per setting: name, type, default, limits, when it takes effect, the label on the "second drop" options tab, and the help text of `docs/SWITCHES.md` |
-| `config.cpp` | reads, applies, and writes `gcsd_settings.ini` |
 
-The area has no public header: `mod/core/settings.h` declares the settings functions, and `mod/base/core_api.h` declares `start_core`.
+The area has no public header: `mod/core/settings.h` declares the settings table, and `mod/base/core_api.h` declares `start_core`.
 
 ## Allowed includes
 
@@ -18,12 +17,12 @@ The area has no public header: `mod/core/settings.h` declares the settings funct
 
 ## Namespaces
 
-- `settings::`: the functions of `settings.cpp` and `config.cpp`
+- `settings::`: the settings table of `settings.cpp`
 - `mod::`: `mod::writeLog` and `mod::getGameFolderPath` of `core.cpp`
 
-## Settings file
+## Settings table
 
-The game options menu writes `gcsd_settings.ini`. Each save adds the line `settings_version = 1` (`settingsVersion` in `config.cpp`) when the file lacks it. A file without the line counts as version 1. A newer version is logged, and the known settings are still read.
+`mod/core/config.cpp` reads and writes the settings file `gcsd_settings.ini` with this table (see the [README of core](../core/README.md)).
 
 The build generates `docs/SWITCHES.md` from `settings::rows` with `tools/mod/write_switches_doc.cpp`. This tool also rejects two rows with the same name. Change the table, not the generated file.
 
@@ -37,7 +36,7 @@ A value from `gcsd_settings.ini` takes effect when the core loads. The `applyTim
 
 ## Set-up and teardown
 
-`start_core` calls the install function of each area, and `stopCore` calls the matching stop functions. The loader then removes all hooks of the core.
+`start_core` calls the install function of each area, and `stopCore` calls the matching stop functions and `core::removeAllPatches`. The loader then removes all hooks of the core.
 
 ## Threads
 

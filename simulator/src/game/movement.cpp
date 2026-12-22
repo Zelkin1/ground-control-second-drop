@@ -3,6 +3,7 @@
 
 #include "simulator.h"
 #include "formation.h"
+#include "mover_steps.h"
 #include "neural.h"
 #include "fast_math.h"
 

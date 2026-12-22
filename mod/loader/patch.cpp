@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include "loader.h"
+#include "mod.h"
 #include "protected_memory.h"
 
 using namespace std;
@@ -45,7 +46,15 @@ void *loader::installHook(uintptr_t address, int stolenLength, const void *hook)
     if (stolenLength < jumpLength || stolenLength > maxStolenLength)
         return nullptr;
 
+    // The trampoline of a second hook would hold a copy of the first jump, with a wrong target.
     auto code = reinterpret_cast<uint8_t *>(address);
+    if (code[0] == jumpOpcode) {
+        mod::writeLog("loader: 0x%x starts with a jump: it is already hooked, and the new hook is "
+                      "not installed",
+                      address);
+        return nullptr;
+    }
+
     auto trampoline = static_cast<uint8_t *>(
         VirtualAlloc(nullptr, trampolineLength, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     if (!trampoline)

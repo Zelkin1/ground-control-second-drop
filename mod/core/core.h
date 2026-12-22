@@ -26,11 +26,13 @@ struct CodePatch_ {
 
 // `core::installPatches` writes the mod bytes of all `Patches`, or none when an address holds
 // other bytes or a write fails, which it logs after `logPrefix`, ending with `unpatchedNote`.
+// The core reads `Patches` and `logPrefix` again at its unload: they must be constants.
 [[nodiscard]] bool installPatches(std::span<const CodePatch_> Patches,
                                   const char *logPrefix,
                                   const char *unpatchedNote);
 
-// `core::removePatches` writes the game bytes of all `Patches` back, and logs each failed write.
-void removePatches(std::span<const CodePatch_> Patches, const char *logPrefix);
+// `core::removeAllPatches`, called once before a core unload, writes the game bytes back over the
+// patches of every successful `core::installPatches` call, and logs each failed write.
+void removeAllPatches();
 
 }

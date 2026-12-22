@@ -7,13 +7,13 @@
 #include <d3d.h>
 
 #include "mod.h"
-#include "graphics.h"
 #include "game_object.h"
 #include "gc_interface.h"
 #include "scene_view.h"
 #include "fog_of_war.h"
 #include "gc_drawing.h"
 #include "directx_vtables.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -113,7 +113,6 @@ constinit CoverVertex_ CoverVertices[maxQuads * quadVertexCount] = {};
 
 // Texture of the queued map image, compared with the texture of each item but never read.
 constinit const void *WaitingTexture = nullptr;
-constinit const settings::ModConfig_ *MinimapConfig = nullptr;
 
 
 // `drawCoverQuads` draws the first `quadCount` cover quads of `CoverVertices`.
@@ -306,7 +305,7 @@ void drawMinimapCover(const MinimapSquare_ &MinimapSquare, span<CoverVertex_> Co
 // for an image copied at once, else after its queued 2D item (`fog::drawImageWithCover`).
 void __thiscall hookDrawMinimap(gc::Minimap_ *MapWidget) {
     Orig.drawMinimap(MapWidget);
-    if (!MinimapConfig->isFogOfWarOn)
+    if (!settings::getConfig().isFogOfWarOn)
         return;
 
     // The image of the current minimap state, as in the minimap draw.
@@ -360,12 +359,9 @@ void fog::drawImageWithCover(gc::DrawImageFunction drawImage, void *renderer, vo
 }
 
 
-// `fog::installMinimapHook` hooks the minimap draw, and stores a pointer to `Config`, whose
-// `fog_of_war` setting the hook reads at each call.
-void fog::installMinimapHook(api::InstallHookFunction installGameHook,
-                             const settings::ModConfig_ &Config) {
-
-    MinimapConfig = &Config;
+// `fog::installMinimapHook` hooks the minimap draw also while `fog_of_war` is off, so that an
+// option change needs no game restart.
+void fog::installMinimapHook(api::InstallHookFunction installGameHook) {
     Orig.drawMinimap = mod::installTypedHook<&hookDrawMinimap>(
         installGameHook, gc::drawMinimapAddress, gc::drawMinimapStolenBytes);
     if (!Orig.drawMinimap)

@@ -8,6 +8,7 @@
 #include "graphics.h"
 #include "gc_application.h"
 #include "gc_drawing.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -32,7 +33,6 @@ struct Originals_ {
 constinit Originals_ Orig;
 
 constinit int HiddenWeedCount = 0;        // left out since the previous `logHiddenWeeds` call
-constinit const settings::ModConfig_ *WeedConfig = nullptr;
 
 
 // `hookCreateProp` creates the prop `Name` at `position` as the game does, but counts and
@@ -44,7 +44,7 @@ void *__thiscall hookCreateProp(void *session,
 
     uintptr_t returnAddress = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
     bool isMapProp = returnAddress == gc::createPropsReturnAddress;
-    bool isHiding = WeedConfig->areGameWeedsHidden;
+    bool isHiding = settings::getConfig().areGameWeedsHidden;
     bool hasText = (Name != nullptr) && (Name->text != nullptr);
     bool isWeed = hasText && containsIgnoringCase(Name->text, weedNamePart);
 
@@ -69,12 +69,9 @@ void grass::logHiddenWeeds() {
 }
 
 
-// `grass::installWeedHook` hooks the prop creation, and stores `Config` for the
-// `grass_hide_game_weeds` setting.
-void grass::installWeedHook(api::InstallHookFunction installGameHook,
-                            const settings::ModConfig_ &Config) {
-
-    WeedConfig = &Config;
+// `grass::installWeedHook` hooks the prop creation also while `grass_hide_game_weeds` is off, so
+// that an option change needs no game restart.
+void grass::installWeedHook(api::InstallHookFunction installGameHook) {
     Orig.createProp = mod::installTypedHook<&hookCreateProp>(
         installGameHook, gc::createPropAddress, gc::createPropStolenBytes);
     if (!Orig.createProp)

@@ -36,6 +36,7 @@
 #include "gc_sessions.h"
 #include "gc_squads.h"
 #include "fast_math.h"
+#include "settings.h"
 
 using namespace std;
 
@@ -106,8 +107,6 @@ struct CameraFollow_ {
 constinit Originals_ Orig;
 constinit GroupPresses_ GroupPresses;
 constinit CameraFollow_ CameraFollow;        // follow of the focused squad
-
-constinit const settings::ModConfig_ *ZoomConfig = nullptr;        // read at each key camera call
 
 
 // `findSquad` returns the squad with the number `squadNumber` in the interface squad list, or
@@ -472,7 +471,7 @@ void applyZoomLevels(void *gameInterface, bool isCloseRange) {
 // `hookCameraKeys` replaces the game's key camera (0x4b0060), applies the zoom levels of
 // `camera_zoom_range`, and inverts the mouse wheel zoom around the game call.
 void __thiscall hookCameraKeys(void *gameInterface) {
-    bool isCloseRange = ZoomConfig->isCameraZoomRangeOn;
+    bool isCloseRange = settings::getConfig().isCameraZoomRangeOn;
     applyZoomLevels(gameInterface, isCloseRange);
     void *mouse = gc::readMouse();
     if (!mouse) {
@@ -501,9 +500,7 @@ void focus::noteMapLoaded() {
 
 // `focus::installHook` hooks the key camera for the zoom, then the group selection and, if that
 // hook succeeds, the camera update for the squad follow.
-void focus::installHook(api::InstallHookFunction installGameHook,
-                        const settings::ModConfig_ &Config) {
-    ZoomConfig = &Config;
+void focus::installHook(api::InstallHookFunction installGameHook) {
     Orig.cameraKeys = mod::installTypedHook<&hookCameraKeys>(
         installGameHook, gc::cameraKeysAddress, gc::cameraKeysStolenBytes);
     if (!Orig.cameraKeys)

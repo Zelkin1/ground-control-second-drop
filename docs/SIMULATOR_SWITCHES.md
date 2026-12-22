@@ -4,7 +4,7 @@ This file lists what docs/SWITCHES.md cannot hold: the switches that act only in
 
 ## Simulator only
 
-The mod reads these switches from `gcsd_settings.ini` too, but they change nothing in the game. Neural pathing is also on the "second drop" tab of the game options; when it is on, the mod logs that neural pathing is not in the mod yet, and keeps the hand-made pathfinding.
+The mod has no setting for these switches, except `squadboarding`, a setting of its own with the default true (docs/SWITCHES.md). A line of `gcsd_settings.ini` with another of these names changes nothing, and the mod logs that it cannot use the line.
 
 | Switch | Default | What it does | Code |
 |---|---|---|---|
@@ -14,12 +14,12 @@ The mod reads these switches from `gcsd_settings.ini` too, but they change nothi
 | `--parkedpush` | true | The units of a squad without an order are pushed out of overlaps, as the game does. | physics.cpp |
 | `--squadfriends` | true | The base game avoidance counts only the units of one squad as friends, as the game does. | movement.cpp |
 | `--gamelayout` | true | The final positions of an order are laid out without the parked units, as the game does. | squad.cpp |
+| `--squadboarding` | false | When one member of a squad boards an APC, the other members that drive to it board at once. The `boarding` scenario tests it. | boarding.cpp |
 
 ## Simulator part of the shared switches
 
 | Switch | In the simulator | Simulator code |
 |---|---|---|
-| `--squadboarding` | The `boarding` scenario tests it. | boarding.cpp |
 | `--formationboarding` | In the `boarding` scenario, both marine squads get an order to board an APC at the start. | boarding.cpp, squad.cpp, movement.cpp, scenarios.cpp |
 | `--setupthreads` | The simulator runs the route smoothing of several squads on several processor cores. | squad.cpp |
 | `--crush` | The simulator kills no units: only the avoidance and route parts of the switch act there. | — |

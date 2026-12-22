@@ -1,5 +1,7 @@
 # Structure of pathfinding/formation/
 
+The [map of mod/](../../STRUCTURE.md) shows the links between this folder and the others.
+
 In the diagrams, `--` is a call, the names after a colon are the file variables that a function reads or writes, and the names in parentheses after a call are the file variables that it passes. `tools/list_function_links.py` prints the same links from the code.
 
 ```
@@ -11,7 +13,6 @@ bridge.cpp                 -- steerMember                                       
 neural_driving.cpp         -- computeTeacherLabel, steerToward                      --> steering.cpp
 bridge.cpp                 -- allocateLanes                                         --> lanes.cpp
 moving_ahead.cpp           -- isWideEnough                                          --> lanes.cpp
-route.cpp                  -- getTuning                                             --> tuning.cpp
 Builds outside mod/ make the calls of bridge.cpp, and also call getLaneCrossSection and getLanePoint.
 
 Calls between the files:
@@ -23,25 +24,25 @@ formation.cpp     -- findCheapestPermutation, findBottleneckPermutation         
 formation.cpp     -- setUpLanes, doLanesFit, getLanePoint                           --> lanes.cpp
 steering.cpp      -- getLanePoint                                                   --> lanes.cpp
 detour.cpp        -- getLanePoint                                                   --> lanes.cpp
-avoidance.cpp, formation.cpp, lanes.cpp, steering.cpp -- getTuning                  --> tuning.cpp
 
 Variables shared between the files: none. Variables shared with other folders:
 coord::StampBox (stamping.cpp, thread-local), read and written by formation.cpp
-sim::Units, sim::UnitCount, sim::Squads, sim::TickSec, sim::PathPoints (sim.h), used by avoidance, detour,
+sim::Units, sim::UnitCount, sim::Squads, sim::TickSec (sim.h), used by avoidance, detour,
   formation, lanes, and steering
 switches:: on/off switches (switches.cpp), read by avoidance, formation, lanes, and steering
 neural::ActiveTeacherMode (neural_driving.cpp), read by steering.cpp
 
-Includes between the files: none. Every file includes the folder header formation.h, which also
-declares the public functions of route/route.cpp, route/smoothing.cpp, and
-coordination/coordination.cpp. formation.cpp includes
+Includes between the files: none. Every file includes the folder header formation.h, and the
+headers of the functions that it calls: route/route.h (all but avoidance.cpp and
+permutation_solver.cpp), game/mover_steps.h (avoidance, detour, formation, steering), and
+coordination/coordination.h (formation). formation.cpp includes
 workers.h, and steering.cpp includes neural/neural.h.
 ```
 
 ## avoidance.cpp: keeps members apart with velocity obstacles (ORCA)
 
 ```
-computeOrcaVelocity -- getTuning (tuning.cpp)
+computeOrcaVelocity -- getForType (tuning.cpp)
   |-- getSeparatedOffset, canReachWithin, getStopSec
   |-- makeOrcaLine -- getConeLegDirection, getCutoffCorrection
   |-- findPermittedVelocity -- findBestOnLine, getLineViolation
@@ -72,7 +73,7 @@ setUp
   `-- finishSetUp -- setUpLanes (lanes.cpp)
         |-- measureMembers, measureRouteDistances, applyReverse
         |-- matchParkingPositions -- findCheapestPermutation (permutation_solver.cpp)
-        |-- assignSlots -- countSlotsAhead, getTuning (tuning.cpp), resetDetour (detour.cpp)
+        |-- assignSlots -- countSlotsAhead, getForType (tuning.cpp), resetDetour (detour.cpp)
         |-- setStartOffsets
         |     `-- getSlot -- vecBlend, getSlotDistance, getLanePoint (lanes.cpp), isLineClear (maps.cpp)
         |           `-- getFormationDirection, getPoint (route.cpp)
@@ -81,12 +82,12 @@ setUp
 noteRerouteAnchor -- getPoint (route.cpp)
   `-- storeRerouteTail -- getPoint (route.cpp)
         `-- isMemberCutOff -- isBandClear (route.cpp)
-submitThreadedSmoothing: sb (stamping.cpp)
+submitThreadedSmoothing: StampBox (stamping.cpp)
   |-- prepareFormationRoute, getTerrainGrid (gc_path_search.h), stampParked, unstampParked (stamping.cpp)
-  `-- submitJob (workers.cpp) -- smoothInThread: sb (stamping.cpp)
+  `-- submitJob (workers.cpp) -- smoothInThread: StampBox (stamping.cpp)
         `-- smoothFormationRoute, useCopy (grid.cpp)
 finishThreadedSetUp -- finishSetUp, stampParked, unstampParked (stamping.cpp)
-advanceAnchor -- getAnchorToSlotDistance, getTuning (tuning.cpp)
+advanceAnchor -- getAnchorToSlotDistance, getForType (tuning.cpp)
   |-- measureLag -- getTargetSlot
   |-- waitForLaggards
   |-- updateColumnFormation -- doLanesFit (lanes.cpp)
@@ -108,7 +109,7 @@ allocateLanes: LaneCrossSections
 setUpLanes: LaneCrossSections
   |-- getLaneSpacing, getSquadCrossSections, getFreeDistanceLimit, findOuterRanges, averageCrossSections
   |-- smoothLaneMaps
-  |-- measureSlotSpread -- getTuning (tuning.cpp)
+  |-- measureSlotSpread -- getForType (tuning.cpp)
   |-- sampleRouteCrossSections -- getFormationDirection, measureFreeDistance (route.cpp)
   |-- limitRangeChanges -- narrowToNeighborRange
   |-- fitRawCrossSections -- getLaneSqueeze
@@ -130,7 +131,7 @@ findBottleneckPermutation -- solveAssignment
 ## steering.cpp: drives each member toward its slot by hand-written rules or the neural driver
 
 ```
-steerMember: teacher_mode (neural_driving.cpp) -- driveWithPathing, recordTeacherDecision (neural_driving.cpp),
+steerMember: ActiveTeacherMode (neural_driving.cpp) -- driveWithPathing, recordTeacherDecision (neural_driving.cpp),
              isPathingActive (neural_net.cpp)
   |-- advanceModState -- driveByHand
   `-- driveByHand -- followDetour (detour.cpp), getSlotDistance, getTargetSlot (formation.cpp), steerTo (mover_steps.cpp)
@@ -139,33 +140,21 @@ steerMember: teacher_mode (neural_driving.cpp) -- driveWithPathing, recordTeache
         |-- getPreferredVelocity -- getVelocityToward
         |-- applyEndSection -- isWayClear (maps.cpp)
         |-- getEndSpeed -- getTurnInSpeed
-        |-- chooseDriveTarget -- getTuning (tuning.cpp), isWayClear (maps.cpp)
+        |-- chooseDriveTarget -- getForType (tuning.cpp), isWayClear (maps.cpp)
         |     |-- findRejoinTarget -- getExtendedPoint (route.cpp), getLanePoint (lanes.cpp), isWayClear (maps.cpp)
         |     |     `-- isRejoinPointUsable -- isCircleClear (maps.cpp)
-        |     |-- findPursuitTarget -- getLanePoint (lanes.cpp), getTuning (tuning.cpp), isWayClear (maps.cpp)
+        |     |-- findPursuitTarget -- getLanePoint (lanes.cpp), getForType (tuning.cpp), isWayClear (maps.cpp)
         |     |-- findRejoinTargetWithoutLanes -- getLanePoint (lanes.cpp), isWayClear (maps.cpp)
         |     `-- getPursuitSpeed -- slowDownAhead
         |-- driveWithAvoidance -- steerToward, accelerateTowardSpeed (mover_steps.cpp)
         |     |-- applyAvoidance -- computeOrcaVelocity (avoidance.cpp), isWayClear (maps.cpp)
         |     `-- getTargetSpeed
-        |           |-- isHeadingBlocked -- getTuning (tuning.cpp), isWayClear (maps.cpp)
-        |           `-- limitSpeedForBend -- getLanePoint (lanes.cpp), getTuning (tuning.cpp)
+        |           |-- isHeadingBlocked -- getForType (tuning.cpp), isWayClear (maps.cpp)
+        |           `-- limitSpeedForBend -- getLanePoint (lanes.cpp), getForType (tuning.cpp)
         `-- steerBackward -- driveWithAvoidance, getEndSpeed, getVelocityToward, steerToward, updateRouteProgress
               |-- findBackwardTarget -- findPursuitTarget, findRejoinTarget, getLanePoint (lanes.cpp)
               `-- steerTo, accelerateTowardSpeed (mover_steps.cpp), isWayClear (maps.cpp)
 computeTeacherLabel -- driveByHand
 steerToward -- steerTo (mover_steps.cpp)
-  `-- steerProportionally -- getTuning (tuning.cpp)
-```
-
-## tuning.cpp: holds the tuning values of each faction
-
-```
-getTuning
-```
-
-## formation.h: the formation types, limits, and spacing count
-
-```
-countSpacings
+  `-- steerProportionally -- getForType (tuning.cpp)
 ```

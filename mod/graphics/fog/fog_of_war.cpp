@@ -21,6 +21,7 @@
 #include "pathfinding.h"
 #include "fog_of_war.h"
 #include "fog_models.h"
+#include "settings.h"
 #include "timer.h"
 
 using namespace std;
@@ -86,7 +87,6 @@ constinit bool IsFogReady = false;
 constinit bool AreTeamsLogged[teamValueCount] = {};
 constinit int LoggedZoneCount = -1;
 
-constinit const settings::ModConfig_ *FogConfig = nullptr;
 constinit const uint8_t *GameHeightmap = nullptr;
 
 
@@ -301,7 +301,8 @@ void revealLandingPoints(fog::CellsVisionLevels_ &CellsVisionLevels, uint8_t pla
 // With the fog off or not ready, or for a terrain of another map, the draw is unchanged.
 void __thiscall hookDrawTerrain(gc::Terrain_ *MapTerrain, void *view, void *modelTree) {
     uint8_t *heightmap = MapTerrain->heightmap;
-    bool isFogShown = FogConfig->isFogOfWarOn && IsFogReady && heightmap == GameHeightmap;
+    bool isFogShown =
+        settings::getConfig().isFogOfWarOn && IsFogReady && heightmap == GameHeightmap;
 
     double startSec = timer::readClockSec();
     prof::markSceneStart(startSec);
@@ -339,7 +340,7 @@ void fog::drawModelsByLight(gc::DrawModelListFunction drawModels,
                             gc::Field_<void **> ModelsField,
                             bool isSceneList) {
 
-    if (!IsFogReady || !FogConfig->isFogOfWarOn) {
+    if (!IsFogReady || !settings::getConfig().isFogOfWarOn) {
         drawModels(view);
         return;
     }
@@ -408,14 +409,14 @@ void fog::noteFrame(bool isMission) {
     revealLandingPoints(CellsVisionLevels, playerTeam);
 
     // Without `fog_of_war_gray`, explored ground must look as without fog of war.
-    if (!FogConfig->isExploredGroundGray)
+    if (!settings::getConfig().isExploredGroundGray)
         memcpy(CellsVisionLevels.seen, CellsVisionLevels.explored, sizeof CellsVisionLevels.seen);
 
     array<int, gc::cloudEntryCount> cloudsHiddenLevel = findHiddenLightLevels(*MapTerrain);
     updateShownLight(CellsVisionLevels, ShownHeightmap, GameHeightmap, cloudsHiddenLevel,
-                     FogConfig->isUnexploredGroundGray);
+                     settings::getConfig().isUnexploredGroundGray);
 
-    fog::noteModelFrame(CellsVisionLevels, *FogConfig, playerTeam, isNewMap);
+    fog::noteModelFrame(CellsVisionLevels, settings::getConfig(), playerTeam, isNewMap);
     IsFogReady = true;
 }
 
@@ -434,7 +435,7 @@ const uint8_t *fog::readGameHeightmap(const void *terrain) {
 // `fog::isGroundExplored` compares the explored level, interpolated between the cells around the
 // position, with one half.
 bool fog::isGroundExplored(float x, float y) {
-    if (!IsFogReady || !FogConfig->isFogOfWarOn)
+    if (!IsFogReady || !settings::getConfig().isFogOfWarOn)
         return true;
 
     float exploredFraction = fog::interpolateLevelFraction(CellsVisionLevels.explored, x, y);
@@ -446,7 +447,7 @@ bool fog::isGroundExplored(float x, float y) {
 // `fog::findLightFactor` blends the light levels of the cells around the map position (`x`,
 // `y`), and returns 1 while the fog of war is off or not ready.
 float fog::findLightFactor(float x, float y) {
-    if (!IsFogReady || !FogConfig->isFogOfWarOn)
+    if (!IsFogReady || !settings::getConfig().isFogOfWarOn)
         return 1;
 
     float lightFactor = fog::interpolateLevelFraction(CellsVisionLevels.light, x, y);
@@ -457,11 +458,11 @@ float fog::findLightFactor(float x, float y) {
 // `fog::findCloudlessLightFactor` computes the light fraction from the explored and seen levels,
 // with `hiddenLightFraction` on all hidden ground, or returns 1 while the fog is off or not ready.
 float fog::findCloudlessLightFactor(float x, float y) {
-    if (!IsFogReady || !FogConfig->isFogOfWarOn)
+    if (!IsFogReady || !settings::getConfig().isFogOfWarOn)
         return 1;
 
     float exploredFraction = 1;
-    if (!FogConfig->isUnexploredGroundGray)
+    if (!settings::getConfig().isUnexploredGroundGray)
         exploredFraction = fog::interpolateLevelFraction(CellsVisionLevels.explored, x, y);
 
     float seenFraction = fog::interpolateLevelFraction(CellsVisionLevels.seen, x, y);
@@ -474,7 +475,7 @@ float fog::findCloudlessLightFactor(float x, float y) {
 // `fog::findSeenFraction` blends the seen levels of the cells around the map position (`x`, `y`),
 // and returns `fogOffFraction` while the fog of war is off or not ready.
 float fog::findSeenFraction(float x, float y, float fogOffFraction) {
-    if (!IsFogReady || !FogConfig->isFogOfWarOn)
+    if (!IsFogReady || !settings::getConfig().isFogOfWarOn)
         return fogOffFraction;
 
     float seenFraction = fog::interpolateLevelFraction(CellsVisionLevels.seen, x, y);
@@ -485,7 +486,7 @@ float fog::findSeenFraction(float x, float y, float fogOffFraction) {
 // `fog::isUnitHidden` tells whether the unit is an animal or not allied with the local player's
 // team, and stands on ground that the team does not see.
 bool fog::isUnitHidden(uint8_t team, const void *typeObject, float x, float y) {
-    if (!IsFogReady || !FogConfig->isFogOfWarOn)
+    if (!IsFogReady || !settings::getConfig().isFogOfWarOn)
         return false;
 
     const uint8_t *playerTeamField = findPlayerTeamField();
@@ -501,12 +502,9 @@ bool fog::isUnitHidden(uint8_t team, const void *typeObject, float x, float y) {
 }
 
 
-// `fog::installHooks` stores `Config` and hooks the terrain draw, the scene model draw, and the
-// polygon draw of slot 37. A failed hook is logged, and its draw is left unchanged.
-void fog::installHooks(api::InstallHookFunction installGameHook,
-                       const settings::ModConfig_ &Config) {
-    FogConfig = &Config;
-
+// `fog::installHooks` hooks the terrain draw, the scene model draw, the polygon draw of slot 37,
+// and the minimap draw. A failed hook is logged, and its draw is left unchanged.
+void fog::installHooks(api::InstallHookFunction installGameHook) {
     Orig.drawTerrain = mod::installTypedHook<&hookDrawTerrain>(
         installGameHook, gc::terrainDrawAddress, gc::terrainDrawStolenBytes);
     if (!Orig.drawTerrain)
@@ -519,4 +517,5 @@ void fog::installHooks(api::InstallHookFunction installGameHook,
                       "shown on unexplored ground");
 
     fog::installPolygonHook(installGameHook);
+    fog::installMinimapHook(installGameHook);
 }
