@@ -2950,7 +2950,7 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - viewport set through `screen_scale_set_prescaled_viewport`; the viewport hook would scale the read-back viewport twice under interface scaling
   - worker ring: `workers_submit_job` waits when 128 jobs are queued; grass build ahead (64) plus route set-ups (128) could overwrite a queued job
   - standing tuft with lean past `groundLean` 0.5: top rises to the sunk ground when higher; at lean 1.2 the top cut into slopes above 0.23
-  - open: issue 2 tile cap, 2047 tiles per terrain draw; user: keep it open
+  - GitHub issue 2, tile cap per terrain draw: section "Terrain renderer"; user: keep it open
 #### Fog of war (`fog_of_war`)
 - Fog of war, `fog_of_war`: mod/graphics/fog/fog_of_war.cpp, fog_models.cpp, fog_minimap.cpp.
   - split 2026-12-19 (user): fog_of_war.cpp keeps the cells, hooks, and queries; fog_models.cpp the model light stages.
@@ -3282,6 +3282,19 @@ Values of the main units (radius, acceleration, friction, top speed, turn rate, 
   - rest about 2.2 ms.
 
 ##### Terrain renderer (`terrain_renderer`)
+- Open: GitHub issue 2 "Fast map render bug?", single ground tiles missing with `terrain_renderer` on; cause unknown, no fix recorded.
+  - Reporter: v1.4, not v1.5, because the settings screenshots show "Detailed trees"; RTX 5070 laptop; any map, at random.
+  - Screenshots: the holes sit in the middle of patches of another ground material → inferred: the tiles of one texture are not drawn.
+  - Ruled out: tile bytes without a tile name; none in the 56 maps of Missions.sdf.
+  - Attached gcsd.log: no "draw failed" line, but its older lines were removed, so that this proves nothing.
+  - Lead: the texture array of the game loses its name order before v1.5, "Texture table crash"; TODO: confirm with the reporter on v1.5.
+  - Main lead: too many indices per draw; v1.4 and v1.5 put up to 2621 tiles in one draw, 251616 indices.
+    - DirectX 7 limits: 65535 indices, 682 tiles; 65535 triangles, 2047 tiles; index limit from a Direct3D book, TODO: confirm.
+    - Corrected 2026-12-16: `maxDrawTiles` 682 keeps each draw within both limits; first in release candidate v1.6-rc1.
+    - Estimate, flat map, 90° view: about 1000 tiles in view at horizon 1500 m, 470 at 1000 m.
+      - One texture above 682 tiles: 20 to 80 % of the views at 1500 m on 4 of 5 maps, none at 1000 m; never above 2047.
+    - Against it: a cut draw would lose many tiles in most such views; the screenshots show 1 to 3 holes.
+    - TODO: confirm with v1.6-rc1 on the reporter's machine, and ask for their horizon value.
 - Terrain renderer, `terrain_renderer`: mod/graphics/terrain/terrain_renderer.c.
   - 2026-12-02, in progress; user: "implement 1"; answers: "Full detail everywhere", "On, under MAP"; check box "Fast terrain draw" / "Dessin rapide du terrain" after Turned ground tiles, Accept, default true
   - Game facts: docs/game/drawing.md "Terrain".

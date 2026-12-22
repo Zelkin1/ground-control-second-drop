@@ -2,6 +2,30 @@
 
 Each release has one section here, newest first. Each GitHub release has the same notes as its section.
 
+## v1.6-rc1 (2026-12-22)
+
+This version is a release candidate. It is for tests of the fix for missing ground tiles.
+
+### Fixes
+
+- Tentative fix: single ground tiles were missing while "Fast terrain draw" was on. The mod now draws the ground and the grass in smaller parts, within the DirectX 7 limits. No test on an affected computer confirmed this fix yet.
+- An order that you give to a new squad right after it arrives is no longer lost.
+- A unit that a dropship brings back is no longer left out of the formation of its squad.
+- A squad no longer drives a small loop at the start of some routes.
+- When a squad boards an APC, the mod no longer gives the boarding order to units that the game marks as inactive.
+
+### Diagnostics
+
+- The setting "Debug checks in the log (slower)" loads `gcsd_core_debug.dll`, a slower core with more checks. It writes the failed checks to `gcsd.log`.
+
+### Code
+
+- The mod is now written in C++.
+
+### Install
+
+- Replace both `wsock32.dll` and `gcsd_core.dll`, and add `gcsd_core_debug.dll` and the `data` folder.
+
 ## v1.5 (2026-12-05)
 
 ### Display
