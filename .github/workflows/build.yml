@@ -31,7 +31,7 @@ jobs:
             "$release_url/${LLVM_MINGW_RELEASE}/${archive_name}.zip"
           echo "${LLVM_MINGW_SHA256}  $RUNNER_TEMP/llvm-mingw.zip" | sha256sum --check
           mkdir -p tools/toolchain
-          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP/llvm-mingw"
+          python -m zipfile -e "$RUNNER_TEMP/llvm-mingw.zip" "$RUNNER_TEMP/llvm-mingw"
           mv "$RUNNER_TEMP/llvm-mingw/$archive_name" tools/toolchain/llvm-mingw
 
       - name: Check the formatting
